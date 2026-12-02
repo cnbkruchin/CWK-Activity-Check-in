@@ -1,2 +1,73 @@
-# CWK-Activity-Check-in
-CWK Activity Check-in
+# CWK Activity Check-in
+
+ระบบบันทึกการเข้าร่วมกิจกรรมนักเรียน งานกิจการนักเรียน **โรงเรียนจุนวิทยาคม จ.พะเยา**
+PWA + Firebase · ยืนยันตัวตน 3 ชั้น **QR + ใบหน้า + GPS** · คำนวณชั่วโมงสาธารณประโยชน์ · ตัดสินผ่าน/ไม่ผ่านพร้อมเหตุผล · คะแนนเชิงบวก · รายงาน PDF/Excel แยกห้อง
+
+## เอกสาร
+
+| เอกสาร | เนื้อหา |
+| --- | --- |
+| [docs/01-คู่มือติดตั้ง.md](docs/01-คู่มือติดตั้ง.md) | สร้างโปรเจกต์ เปิด Blaze ตั้ง Budget alert ตั้งค่าบริการ deploy เพิ่มบัญชีโรงเรียนเป็น Owner คนที่สอง |
+| [docs/02-คู่มือผู้ใช้.md](docs/02-คู่มือผู้ใช้.md) | คู่มือแยกตามบทบาท: นักเรียน ครูประจำชั้น ครูผู้รับผิดชอบกิจกรรม ฝ่ายกิจการฯ ผู้บริหาร ผู้ดูแลระบบ iPad |
+| [docs/03-แบบฟอร์มความยินยอมผู้ปกครอง.md](docs/03-แบบฟอร์มความยินยอมผู้ปกครอง.md) | แบบฟอร์มให้ผู้ปกครองลงนาม (พิมพ์จากแอปเป็น PDF ได้ด้วย) |
+| [docs/04-data-dictionary.md](docs/04-data-dictionary.md) | โครงสร้างข้อมูล Firestore / Realtime Database / Storage ทุกฟิลด์ |
+| [docs/05-ตารางสิทธิ์.md](docs/05-ตารางสิทธิ์.md) | Permission matrix ตามบทบาท และการบังคับใช้ใน Security Rules / Cloud Functions |
+| [docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md](docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md) | ชุดทดสอบทั้งหมด และการตรวจเกณฑ์ยอมรับงานทีละข้อ |
+
+## โครงสร้างโปรเจกต์
+
+```
+├── firebase.json, .firebaserc        การตั้งค่า Firebase (Hosting, Functions, Emulator)
+├── firestore.rules                   Security Rules ของ Firestore
+├── firestore.indexes.json            ดัชนี Firestore
+├── database.rules.json               Rules ของ Realtime Database (presence)
+├── storage.rules                     Rules ของ Cloud Storage
+├── functions/                        Cloud Functions (Node.js 22, TypeScript)
+│   ├── src/handlers/                 Callable / Scheduled / Trigger แยกตามเรื่อง
+│   ├── src/lib/                      ตรรกะหลัก (สูตร iPad, ผ่าน/ไม่ผ่าน, QR HMAC, ช่วงเวลา, ใบหน้า ฯลฯ)
+│   ├── assets/fonts/                 TH Sarabun New (ฝังใน PDF รายงานประจำวัน)
+│   └── test/unit/                    Unit tests (vitest)
+├── web/                              PWA (Vite + Vue 3 + Workbox)
+│   ├── src/views/{student,teacher,admin,kiosk}/
+│   ├── src/lib/                      Firebase, session/presence, ใบหน้า, รายงาน PDF/Excel, kiosk IndexedDB
+│   └── src/sw.js                     Service Worker (precache, แคชโมเดลใบหน้า, Web Push)
+├── tests/                            ทดสอบบน Emulator: Security Rules + Cloud Functions
+├── seed/seed.mjs                     ข้อมูลตัวอย่าง (32 ห้อง 1,200 คน) สำหรับ Emulator
+└── docs/                             เอกสารภาษาไทย
+```
+
+## เริ่มใช้งานบนเครื่อง (Emulator)
+
+ต้องมี Node.js 22 และ Java 21 ขึ้นไป (สำหรับ Firebase Emulator)
+
+```bash
+npm run setup          # ติดตั้ง dependencies ทุกส่วน
+npm run emulators      # เปิด Firebase Emulator (Auth, Firestore, RTDB, Storage, Functions)
+npm run seed           # (อีกหน้าต่าง) ใส่ข้อมูลตัวอย่าง
+npm --prefix web run dev   # เปิดแอปที่ http://127.0.0.1:5173
+```
+
+บัญชีตัวอย่างหลังรัน seed (รหัสผ่าน `cwk-demo-2569`): `admin@demo-cwk.test`, `affairs@demo-cwk.test`, `director@demo-cwk.test`, `owner@demo-cwk.test`, `hr-m1-1@demo-cwk.test`
+นักเรียน: รหัส 10001–11200 (seed พิมพ์วันเกิดตัวอย่างไว้ท้ายผลลัพธ์) · PIN iPad ของทุกกิจกรรม `135790`
+
+> หากเครื่องใช้ HTTP proxy ให้ปิดตัวแปร `HTTPS_PROXY` ขณะรัน Emulator เพราะ Firebase CLI ส่งคำขอไปยัง Emulator ผ่าน proxy
+
+## คำสั่งตรวจสอบก่อนส่งมอบ
+
+```bash
+npm run lint           # ESLint ทั้งโปรเจกต์ (TS + Vue + JS)
+npm run typecheck      # TypeScript ของ Cloud Functions
+npm run test:unit      # สูตร iPad, เกณฑ์ผ่าน/ไม่ผ่าน, QR, ช่วงเวลา, ใบหน้า, วันเกิด
+npm run test:emulator  # Security Rules + Cloud Functions บน Emulator
+npm run build          # build Functions และ PWA
+```
+
+## หมายเหตุการออกแบบ (ส่วนที่ต่างจากพรอมต์ต้นฉบับ)
+
+- **Node.js 22** แทน Node.js 20: Node.js 20 สิ้นสุดระยะสนับสนุน (EOL) 30 เม.ย. 2569 จึงใช้ Node.js 22 LTS ที่ Cloud Functions รองรับ
+- **แฮชวันเกิดเก็บแยกใน `studentSecrets`** (ไม่อยู่ใน `students`) เพราะ Firestore อ่านได้ทั้งเอกสาร หากอยู่ใน `students` ครูทุกคนจะอ่านแฮชได้ ซึ่งเดาวันเกิดย้อนกลับได้ง่าย
+- **สถานะ "อยู่ระหว่างสะสมชั่วโมง" (`in_progress`)** เพิ่มจาก 4 สถานะในพรอมต์ ใช้ระหว่างภาคเรียนสำหรับนักเรียนที่ยังเข้าร่วมกิจกรรมที่เหลือได้ทัน เมื่อประมวลผลปลายภาคจะเหลือเพียง ผ่าน / ผ่าน (ซ่อม) / ไม่ผ่าน
+- **เช็กเอาต์ในช่วงเวลาเช็กเอาต์ถือว่าอยู่จนจบกิจกรรม** (ตั้งปิดได้ในหน้าตั้งค่า) มิฉะนั้นกิจกรรม 1 ชั่วโมงที่เปิดเช็กเอาต์ก่อนจบ 15 นาทีจะได้เพียง 75% และไม่มีใครผ่านเกณฑ์ 80%
+- **ไม่เก็บภาพขณะเช็กอินเลย** (เก็บเฉพาะ descriptor) จึงไม่มีภาพที่ต้องลบหลัง 30 วัน ภาพเดียวที่เก็บคือภาพย่อตอนลงทะเบียนให้ครูตรวจ ซึ่งลบเมื่อถอนความยินยอม จบการศึกษา หรือย้ายออก
+- **SheetJS ใช้แพ็กเกจ `xlsx@0.18.5` จาก npm** (เวอร์ชันล่าสุดบน npm) ใช้อ่านเฉพาะไฟล์รายชื่อที่ผู้ดูแลระบบนำเข้าเอง หากต้องการเวอร์ชันใหม่กว่าให้เปลี่ยนเป็น `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` ใน `web/package.json`
+- **โลโก้เก็บเป็น data URL ขนาดเล็กในหน้าตั้งค่า** เพื่อให้ฝังในรายงาน PDF ได้ทันทีโดยไม่ต้องตั้งค่า CORS ของ Storage

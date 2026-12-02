@@ -1,0 +1,273 @@
+# Data Dictionary
+
+ฐานข้อมูลหลักคือ **Cloud Firestore** (`asia-southeast1`) · presence ใช้ **Realtime Database** · ไฟล์ใช้ **Cloud Storage**
+เวลาทั้งหมดเป็น Firestore `Timestamp` (UTC) แสดงผลเป็นเวลาประเทศไทยและปี พ.ศ.
+คอลัมน์ “เขียนโดย”: **CF** = Cloud Functions เท่านั้น, **Client** = เขียนจากแอปได้ภายใต้ Security Rules
+
+## รหัสอ้างอิงที่ใช้ทั่วระบบ
+
+| รหัส | รูปแบบ | ตัวอย่าง |
+| --- | --- | --- |
+| `studentId` | ตัวเลข/อักษร 3–15 ตัว | `10001` |
+| `classId` | `m<ชั้น>-<ห้อง>` | `m1-1` = ม.1/1 |
+| `semesterId` | `<ปี พ.ศ.>-<ภาค>` | `2569-2` |
+| `teacherId` | Firestore auto ID | `a1B2c3…` |
+| uid นักเรียน | `stu_<studentId>` (เหมือนกันทั้ง Google และรหัส+วันเกิด) | `stu_10001` |
+| uid iPad | `kiosk_<kioskId>` | `kiosk_ipad-01` |
+
+## Custom claims (ID token)
+
+| ผู้ใช้ | claims |
+| --- | --- |
+| นักเรียน | `roles: ["student"]`, `sid`, `classId`, `grade` |
+| ครู | `roles: [...]` (homeroom, activity_owner, affairs, executive, admin), `tid`, `hc` (ห้องที่ปรึกษา), `admin` (boolean สำหรับ RTDB rules) |
+| iPad | `roles: ["kiosk"]`, `kiosk` (kioskId) |
+
+---
+
+## Cloud Firestore
+
+### `settings/app` — ค่าตั้งค่าระบบ (CF: `saveSettings`)
+
+| ฟิลด์ | ชนิด | ค่าเริ่มต้น | ความหมาย |
+| --- | --- | --- | --- |
+| schoolName, schoolShortName, schoolAddress | string | โรงเรียนจุนวิทยาคม | ข้อมูลโรงเรียน |
+| logoUrl | string | "" | โลโก้ (data URL PNG/JPEG ≤ 256 px หรือ https URL) |
+| logoPath | string | "" | (ทางเลือก) ตำแหน่งไฟล์ใน Storage `branding/…` |
+| themeColor | string | `#5b2a86` | สีธีม |
+| qr.rotationSec / qr.graceSec | number | 20 / 40 | รอบหมุน QR และเวลาผ่อนผันหลังหมดรอบ (วินาที) |
+| face.threshold / face.kioskThreshold | number | 0.5 / 0.45 | เกณฑ์ระยะ Euclidean (1:1 และ 1:N บน iPad) |
+| gps.maxAccuracyM / gps.defaultRadiusM | number | 30 / 30 | ความแม่นยำ GPS สูงสุด และรัศมีเริ่มต้น (ม.) |
+| windows.{openBeforeMin, onTimeMin, lateUntilMin, checkoutBeforeEndMin, checkoutAfterEndMin} | number | 30, 10, 30, 15, 30 | ช่วงเวลาเริ่มต้น (นาที) |
+| presence.minPercent | number | 80 | ร้อยละเวลาที่ต้องอยู่ร่วม |
+| presence.checkoutWindowCountsAsEnd | boolean | true | เช็กเอาต์ในช่วงเช็กเอาต์ถือว่าอยู่จนจบ |
+| hoursByGrade | map "1"…"6" → number | 3 ทุกชั้น | ชั่วโมงเริ่มต้นเมื่อสร้างภาคเรียน |
+| passPercent / riskMarginHours | number | 80 / 1 | เกณฑ์ผ่าน (%) และช่วงเสี่ยง (ชม.) |
+| points.perActivity | number | 5 | คะแนนต่อการเข้าร่วม 1 ครั้ง |
+| points.onTimeBonus {enabled, points} | map | false, 1 | โบนัสตรงเวลา |
+| points.streakBonus {enabled, streak, points} | map | false, 3, 3 | โบนัสตรงเวลาต่อเนื่อง |
+| maxDevicesByRole | map role → number | student 1, homeroom 2, activity_owner 2, affairs 3, executive 3, admin 3 | จำนวนเครื่องพร้อมกัน |
+| sessionTtlDays | number | 7 | session ไม่ใช้งานเกินกี่วันหมดอายุ |
+| maxKiosks | number | 10 | จำนวน iPad สูงสุด |
+| kiosk.{rateFacePerMin, rateQrPerMin, defaultSharePercent, spare, historyMinActivities, utilization} | number | 8, 12, 10, 1, 5, 0.8 | ค่าเริ่มต้นของสูตร iPad |
+| behaviorExport.columns.{studentId, fullName, classLabel, number, points, detail, dateRange} | string | ชื่อคอลัมน์ภาษาไทย | การจับคู่คอลัมน์ส่งออกคะแนนพฤติกรรม |
+| behaviorExport.sheetName | string | คะแนนพฤติกรรม | ชื่อชีต |
+| consent.{version, title, text} | string | 1.0 / … | ข้อความความยินยอม (เปลี่ยน version = ขอความยินยอมใหม่) |
+
+### `settings/public` — ค่าที่อ่านได้ก่อนเข้าสู่ระบบ (CF)
+`schoolName`, `schoolShortName`, `schoolAddress`, `logoUrl`, `themeColor`, `updatedAt`
+
+### `students/{studentId}` (CF: `importStudents`, `setStudentStatus` ฯลฯ)
+
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| studentId | string | รหัสประจำตัว |
+| prefix, firstName, lastName, fullName | string | ชื่อ-สกุล |
+| gradeLevel | number 1–6 | ชั้น (ม.) |
+| room, number | number | ห้อง, เลขที่ |
+| classId | string | `m<ชั้น>-<ห้อง>` |
+| schoolEmail, personalEmail | string \| null | อีเมลโรงเรียน / Gmail ส่วนตัวที่ผูก (ผูกได้ 1) |
+| boundDeviceId, boundAt | string \| null, Timestamp | เครื่องที่ผูกกับบัญชี |
+| faceStatus | `none` \| `pending` \| `approved` \| `rejected` | สถานะใบหน้า |
+| faceNote | string \| null | เหตุผลที่ไม่อนุมัติ |
+| consent | map \| null | `{version, at, deviceId, guardianConfirmed, declined, withdrawnAt}` |
+| status | `active` \| `graduated` \| `transferred` \| `suspended` | สถานะนักเรียน |
+| statusReason, statusAt | string, Timestamp | เหตุผล/เวลาเปลี่ยนสถานะ |
+| onTimeStreak | number | จำนวนครั้งตรงเวลาต่อเนื่อง (โบนัส) |
+| uid | string | `stu_<studentId>` |
+| createdAt, updatedAt | Timestamp | |
+
+### `studentSecrets/{studentId}` (CF เท่านั้น ไม่มี client เข้าถึง)
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| birthDateHash | `s1$<salt base64>$<scrypt hash base64>` (scrypt N=16384, r=8, p=1, salt สุ่มรายคน) |
+
+> แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด
+
+### `teachers/{teacherId}` (CF: `upsertTeacher`)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| name, email | string | |
+| roles | string[] | homeroom, activity_owner, affairs, executive, admin |
+| homeroomClasses | string[] | ห้องที่ปรึกษา |
+| maxDevices | number \| null | ตั้งทับจำนวนเครื่องรายบุคคล |
+| active | boolean | เปิดใช้งาน |
+| authUids | string[] | บัญชี Auth ที่ผูก (Google / อีเมล+รหัสผ่าน) |
+
+### `classes/{classId}` (CF)
+`classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId), `studentCount` (นักเรียนสถานะใช้งาน)
+
+### `semesters/{semesterId}` (CF: `upsertSemester`, `processSemester`)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| year, term, label | number, number, string | ปีการศึกษา พ.ศ., ภาค, “ภาคเรียนที่ 2/2569” |
+| startDate, endDate | string YYYY-MM-DD | |
+| requiredHours | map "1"…"6" → number | ชั่วโมงที่กำหนดต่อระดับชั้น |
+| passPercent, riskMarginHours | number | |
+| status | `active` \| `closed` | ปัจจุบัน / ปิดภาคแล้ว |
+| finalizedAt, finalizedBy | Timestamp, teacherId | ประมวลผลปลายภาค |
+
+### `activities/{activityId}` (CF: `upsertActivity`, `setActivityStatus`, `extendActivity`, `setKioskOverride`)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| name, type, description | string | |
+| semesterId | string | |
+| start, end | Timestamp | เวลาเริ่ม/จบ |
+| location | `{lat, lng, name}` | จุดกิจกรรม |
+| radiusM | number 20–50 | รัศมีที่อนุญาต |
+| modes | ("A"\|"B"\|"C"\|"D")[] | รูปแบบการเช็กอิน |
+| hours | number | ชั่วโมงที่ได้เมื่อเข้าร่วมครบ |
+| points | number \| null | คะแนน (null = ค่ากลาง) |
+| targets | string[] classId | ห้องเป้าหมาย |
+| targetGrades | number[] | ระดับชั้น (แสดงผล) |
+| targetStudents | string[] | นักเรียนรายบุคคล (กิจกรรมซ่อม) |
+| targetCount | number | จำนวนกลุ่มเป้าหมาย |
+| owner, ownerName | teacherId, string | ครูผู้รับผิดชอบ |
+| status | `draft` \| `published` \| `closed` \| `cancelled` | |
+| windows | map | ช่วงเวลา + `extendInMin`, `extendOutMin` |
+| windowStart, windowEnd | Timestamp | ช่วงที่เครื่อง iPad ถูกใช้ (ใช้ตรวจเวลาทับกัน) |
+| kioskShare | number \| null | สัดส่วนผู้ใช้ iPad (%) ที่ตั้งเอง |
+| noPhones | boolean | ห้ามนำมือถือ (iPad 100%) |
+| kioskMethod | `face` \| `qr` | วิธีบน iPad |
+| kioskSpare | number \| null | เครื่องสำรอง |
+| kioskCountAuto | number | จำนวนจากสูตร |
+| kioskCountOverride | number \| null | ครูกำหนดเอง |
+| assignedKiosks | string[] | เครื่องที่จอง |
+| kioskPlan | map | รายละเอียดสูตร (users, rate, nCheckIn, nCheckOut, spare, total, shortage, requiredMinutesWithAvailable, message) |
+| isRemedial | boolean | กิจกรรมซ่อม |
+| photos | string[] | ตำแหน่งรูปใน Storage |
+| actual | map | สถิติหลังปิด: checkedIn, checkedOut, completed, onTime, late, kioskUsers, kioskSharePercent, kioskRates, perClass |
+| createdBy, createdAt, updatedBy, updatedAt, closedAt, closedBy, cancelReason | | |
+
+#### `activities/{id}/attendance/{studentId}` (CF เท่านั้น)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| studentId, studentName, classId, number, semesterId | | ข้อมูลอ้างอิง |
+| checkInAt, checkOutAt | Timestamp \| null | เวลาเซิร์ฟเวอร์ (คิวออฟไลน์ของ iPad ใช้เวลาเครื่องที่ปรับตามเซิร์ฟเวอร์และติดธง) |
+| mode, modeOut | `A`,`B`,`C`,`D`,`M`(ครูบันทึกแทน),`R`(คำร้อง) | วิธีเช็กอิน/เช็กเอาต์ |
+| distanceM, distanceOutM, accuracyM | number \| null | ระยะจากจุดกิจกรรม / ความแม่นยำ GPS |
+| kioskId, kioskIdOut | string \| null | iPad ที่ใช้ |
+| faceScore, faceScoreOut | number \| null | ระยะ Euclidean ที่วัดได้ |
+| onTime, late | boolean | |
+| presencePercent | number \| null | ร้อยละเวลาที่อยู่ร่วม |
+| hoursEarned, pointsEarned | number | |
+| recordedBy, recordedByOut | `self` \| teacherId \| `kiosk:<id>` | |
+| reason | string \| null | เหตุผล (เช็กอินแทน/คำร้อง) |
+| flags | string[] | `shared_device`, `manual`, `teacher_scan`, `no_checkout`, `fraud_confirmed`, `offline_sync`, `card_visual_check`, `face_1to1`, `appeal`, `hours_adjusted`, `kiosk_far_from_site` |
+| deviceId | string \| null | เครื่องที่ใช้ |
+| fraudReason | string \| null | |
+
+#### `activities/{id}/private/secrets` (CF) — `kioskPin` (PIN เปิดกิจกรรมบน iPad)
+#### `activities/{id}/rejections/{auto}` (CF) — `studentId`, `kind`, `code`, `message`, `mode`, `meta`, `at` (ความพยายามที่ถูกปฏิเสธ)
+#### `activities/{id}/kioskSites/{kioskId}` (CF) — `lat`, `lng`, `accuracy`, `distanceM`, `at` (พิกัดจุดตั้ง iPad)
+
+### `faceProfiles/{studentId}` (CF เท่านั้น)
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| descriptors | `[{angle: "front"\|"left"\|"right", v: number[128]}]` |
+| consent | `{version, deviceId, guardianConfirmed}` |
+| status | `pending` \| `approved` |
+| thumbPath | `faces/{studentId}/thumb.jpg` |
+| approvedBy, approverName, approvedAt, enrolledAt, classId | |
+
+### `leaves/{id}` (Client สร้าง: นักเรียน · CF: อนุมัติ/บันทึกแทน)
+`studentId`, `studentName`, `classId`, `activityId`, `activityName`, `semesterId`, `leaveType` (`sick`/`personal`/`official`/`other`), `reason`, `attachmentPath`, `status` (`pending`/`approved`/`rejected`), `createdAt`, `reviewedBy`, `reviewerName`, `reviewedAt`, `reviewNote`, `recordedBy`
+
+### `appeals/{id}` (Client สร้าง: นักเรียน · CF: พิจารณา)
+`studentId`, `studentName`, `classId`, `activityId`, `activityName`, `semesterId`, `type` (`missing_checkin`/`missing_checkout`/`wrong_status`/`other`), `detail`, `evidencePath`, `status`, `createdAt`, `decision`, `granted`, `reviewedBy`, `reviewerName`, `reviewedAt`
+
+### `notes/{id}` (Client: ครูประจำชั้น)
+`studentId`, `classId`, `text`, `by` (teacherId), `byName`, `at`
+
+### `pointsLedger/{id}` (CF)
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| studentId, classId, semesterId | |
+| activityId, activityName | null เมื่อปรับด้วยมือ |
+| points | คะแนน (ติดลบได้ เมื่อหักคืน) |
+| source | `attendance`, `ontime_bonus`, `streak_bonus`, `manual`, `reversal` |
+| reason, createdAt, createdBy | ที่มา |
+| exportedBatchId, exportedAt | ชุดการส่งออกคะแนนพฤติกรรม (null = ยังไม่ส่ง) |
+| reversalOf | อ้างถึงรายการเดิมที่หักคืน |
+
+รหัสเอกสารของคะแนนจากกิจกรรม: `<activityId>_<studentId>_<source>` (กันบันทึกซ้ำ)
+
+### `results/{semesterId}_{studentId}` (CF)
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| status, statusLabel | `pass`, `pass_remedial`, `at_risk`, `fail`, `in_progress` |
+| requiredHours, leaveHours, baseHours, thresholdHours | ชั่วโมงที่กำหนด, ชั่วโมงที่ลา, ฐาน (=กำหนด−ลา), เกณฑ์ (=ฐาน×passPercent) |
+| earnedHours, remedialHours, remainingHours, shortHours, percent | |
+| reasons | `[{code: "F1"\|"F2"\|"F3", text, activities[]}]` |
+| activities | `[{id, name, hours, earned, state, remedial}]` state: attended, partial, no_checkout, absent, leave, fraud, upcoming |
+| points | คะแนนรวมในภาค |
+| studentName, classId, classLabel, gradeLevel, number, semesterId, studentId, finalized, computedAt | |
+
+### `summaries/sem_{semesterId}` (CF) — สรุปสำหรับ Dashboard
+`totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`
+(e = เป้าหมาย, a = เข้าร่วม, o = ตรงเวลา, c = ได้ชั่วโมง)
+
+### `summaries/day_{YYYY-MM-DD}` (CF) — สรุปประจำวัน
+`date`, `activities[]`, `totals`, `participationRate`, `onTimeRate`, `pdfPath`, `pdfAt`, `updatedAt`
+
+### `kiosks/{kioskId}` (CF · iPad อัปเดตได้เฉพาะ `stats`)
+`name`, `status` (`unpaired`/`active`/`revoked`), `publicKeyJwk` (ECDSA P-256 ใช้ตรวจลายมือชื่อคิว), `deviceLabel`, `pairedAt`, `measuredRate` {face, qr} (คน/นาที ค่าเฉลี่ยถ่วงน้ำหนัก), `measuredSamples`, `stats` {lastSeen, activityId, openedAt, lastSyncAt, ratePerMin, queue, processed, online, mode}
+
+### ข้อมูลที่ client เข้าถึงไม่ได้ (CF เท่านั้น)
+
+| คอลเลกชัน | ข้อมูล |
+| --- | --- |
+| `kioskSecrets/{kioskId}` | `exitPin` {salt, iterations, hash} (PBKDF2-SHA256) |
+| `kioskPairings/{code}` | `kioskId`, `expiresAt` (ใช้ครั้งเดียว 15 นาที) |
+| `kioskItems/{itemId}` | ผลของรายการจาก iPad (กันส่งซ้ำ ลบอัตโนมัติหลัง 30 วัน) |
+| `emailIndex/{email}` | `{type: "teacher", teacherId}` หรือ `{type: "student", studentId}` |
+| `deviceIndex/{deviceId}` | `studentIds[]` (ติดธงเมื่อเครื่องเดียวใช้หลายรหัส) |
+| `loginAttempts/{key}` | `fails`, `lockedUntil` (ล็อก 15 นาทีเมื่อผิด 5 ครั้ง) |
+| `fcmTokens/{token}` | `uid`, `topics[]` |
+
+### `deviceRequests/{studentId}` (CF)
+`studentId`, `studentName`, `classId`, `fromDeviceId`, `toDeviceId`, `toLabel`, `reason`, `status`, `createdAt`, `reviewedBy`, `reviewerName`, `reviewedAt`, `note`
+
+### `auditLogs/{id}` (CF) — ทุกการแก้ไขโดยครู/ผู้ดูแลระบบ
+`at`, `actorUid`, `actorName`, `action`, `target` (path), `reason`, `before`, `after`, `meta`
+
+### `exportBatches/{batchId}` (CF)
+`createdAt`, `createdBy`, `createdByName`, `semesterId` / `from` / `to`, `rangeText`, `columns`, `sheetName`, `rows[]` {studentId, fullName, classLabel, classId, number, points, detail, dateRange}, `count`, `entryCount`
+
+---
+
+## Realtime Database
+
+### `/presence/{uid}/{sessionId}`
+
+| ฟิลด์ | ชนิด | เขียนโดย | ความหมาย |
+| --- | --- | --- | --- |
+| deviceId | string | CF (`registerSession`) | รหัสเครื่อง (สุ่มครั้งแรกเก็บในเครื่อง) |
+| label, platform | string | CF | ชื่อเครื่อง เช่น “iPhone · Safari (แอป)” |
+| createdAt | number (ms) | CF | |
+| lastActive | number (ms) | Client (`onDisconnect`) / CF | ใช้งานล่าสุด (เกิน 7 วันหมดอายุ) |
+| online | boolean | Client (`onDisconnect`) | ออนไลน์อยู่หรือไม่ |
+
+session ที่ยังใช้งาน = มี `deviceId` และ `lastActive` ไม่เกิน `sessionTtlDays` · เครื่อง iPad ไม่ลงทะเบียน session
+
+---
+
+## Cloud Storage
+
+| ตำแหน่ง | เนื้อหา | เขียนโดย |
+| --- | --- | --- |
+| `faces/{studentId}/thumb.jpg` | ภาพย่อใบหน้าตอนลงทะเบียน (≤120 KB) | CF |
+| `leaves/{studentId}/{file}` | ไฟล์แนบใบลา (รูป/PDF ≤5 MB) | นักเรียน |
+| `appeals/{studentId}/{file}` | หลักฐานคำร้อง | นักเรียน |
+| `activities/{activityId}/photos/{file}` | รูปกิจกรรม (≤10 MB) | ครูผู้รับผิดชอบ/ฝ่ายกิจการฯ |
+| `reports/daily/{YYYY-MM-DD}.pdf` | รายงานประจำวัน 17:00 น. | CF |
+| `branding/{file}` | โลโก้ (ทางเลือก) | ผู้ดูแลระบบ |
+
+## ข้อมูลบน iPad (IndexedDB `cwk-kiosk`)
+
+| key | เนื้อหา |
+| --- | --- |
+| `signKey` | คู่กุญแจ ECDSA P-256 (private key ส่งออกไม่ได้) |
+| `config` | `{kioskId, name, exitPin}` |
+| `pkg` + `pkgKey` | แพ็กเกจ descriptor ของกิจกรรม เข้ารหัส AES-GCM 256 (กุญแจใหม่ทุกครั้ง ลบเมื่อปิดกิจกรรม) |
+| `queue` (store) | รายการเช็กอินที่ลงเวลาและลายมือชื่อเครื่อง รอส่ง |

@@ -1,0 +1,124 @@
+import type { CallableRequest } from "firebase-functions/v2/https";
+import { db } from "./firebase";
+import { fail, MSG } from "./errors";
+import type { Role } from "./settings";
+
+export interface Ctx {
+  uid: string;
+  roles: Role[];
+  sid?: string;
+  classId?: string;
+  tid?: string;
+  hc: string[];
+  kioskId?: string;
+  email?: string;
+  emailVerified: boolean;
+  provider?: string;
+  name?: string;
+}
+
+export function ctxOf(req: CallableRequest): Ctx {
+  const a = req.auth;
+  if (!a) fail("unauthenticated", MSG.unauthenticated);
+  const t = a.token as Record<string, unknown>;
+  const firebase = (t.firebase ?? {}) as { sign_in_provider?: string };
+  return {
+    uid: a.uid,
+    roles: Array.isArray(t.roles) ? (t.roles as Role[]) : [],
+    sid: typeof t.sid === "string" ? t.sid : undefined,
+    classId: typeof t.classId === "string" ? t.classId : undefined,
+    tid: typeof t.tid === "string" ? t.tid : undefined,
+    hc: Array.isArray(t.hc) ? (t.hc as string[]) : [],
+    kioskId: typeof t.kiosk === "string" ? t.kiosk : undefined,
+    email: typeof t.email === "string" ? t.email.toLowerCase() : undefined,
+    emailVerified: t.email_verified === true,
+    provider: firebase.sign_in_provider,
+    name: typeof t.name === "string" ? t.name : undefined,
+  };
+}
+
+export interface TeacherDoc {
+  name: string;
+  email: string;
+  roles: Role[];
+  homeroomClasses: string[];
+  maxDevices?: number | null;
+  active: boolean;
+  authUids?: string[];
+}
+
+export interface Teacher {
+  id: string;
+  data: TeacherDoc;
+  roles: Role[];
+}
+
+/**
+ * ตรวจสิทธิ์ครูจากเอกสาร teachers (แหล่งข้อมูลจริง) ไม่ใช่จาก claim อย่างเดียว
+ * เพื่อให้การถอดบทบาทมีผลทันที
+ */
+export async function requireTeacher(ctx: Ctx, ...roles: Role[]): Promise<Teacher> {
+  if (!ctx.tid) fail("permission-denied", MSG.forbidden);
+  const snap = await db.doc(`teachers/${ctx.tid}`).get();
+  if (!snap.exists) fail("permission-denied", MSG.forbidden);
+  const data = snap.data() as TeacherDoc;
+  if (!data.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
+  if (roles.length > 0 && !roles.some((r) => data.roles.includes(r))) {
+    fail("permission-denied", MSG.forbidden);
+  }
+  return { id: snap.id, data, roles: data.roles };
+}
+
+export function canManageClass(t: Teacher, classId: string): boolean {
+  if (t.roles.includes("affairs") || t.roles.includes("admin")) return true;
+  return t.roles.includes("homeroom") && (t.data.homeroomClasses ?? []).includes(classId);
+}
+
+export interface StudentDoc {
+  studentId: string;
+  prefix: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  gradeLevel: number;
+  room: number;
+  classId: string;
+  number: number;
+  schoolEmail?: string | null;
+  personalEmail?: string | null;
+  boundDeviceId?: string | null;
+  faceStatus: "none" | "pending" | "approved" | "rejected";
+  consent?: {
+    version: string;
+    at: unknown;
+    deviceId: string;
+    guardianConfirmed: boolean;
+    declined?: boolean;
+    withdrawnAt?: unknown;
+  } | null;
+  status: "active" | "graduated" | "transferred" | "suspended";
+  onTimeStreak?: number;
+  uid?: string;
+}
+
+export async function requireStudent(ctx: Ctx): Promise<{ id: string; data: StudentDoc }> {
+  if (!ctx.sid || !ctx.roles.includes("student")) fail("permission-denied", MSG.forbidden);
+  const snap = await db.doc(`students/${ctx.sid}`).get();
+  if (!snap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
+  const data = snap.data() as StudentDoc;
+  if (data.status !== "active") fail("permission-denied", MSG.studentInactive);
+  return { id: snap.id, data };
+}
+
+export async function requireKiosk(ctx: Ctx): Promise<{ id: string; data: Record<string, unknown> }> {
+  if (!ctx.kioskId) fail("permission-denied", MSG.forbidden);
+  const snap = await db.doc(`kiosks/${ctx.kioskId}`).get();
+  if (!snap.exists || snap.get("status") !== "active") {
+    fail("permission-denied", "เครื่อง iPad นี้ถูกยกเลิกแล้ว กรุณาติดต่อผู้ดูแลระบบ");
+  }
+  return { id: snap.id, data: snap.data() ?? {} };
+}
+
+export function actorName(ctx: Ctx, teacher?: Teacher): string {
+  return teacher?.data.name ?? ctx.name ?? ctx.email ?? ctx.uid;
+}

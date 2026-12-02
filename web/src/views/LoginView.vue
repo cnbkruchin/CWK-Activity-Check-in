@@ -1,7 +1,7 @@
 <template>
   <main class="container narrow login">
     <div class="center hero">
-      <img :src="state.publicSettings.logoUrl || '/icons/icon-192.png'" alt="โลโก้โรงเรียน" width="88" height="88" />
+      <img :src="state.publicSettings.logoUrl || `${BASE}icons/icon-192.png`" alt="โลโก้โรงเรียน" width="88" height="88" />
       <h1>{{ state.publicSettings.schoolName }}</h1>
       <p class="muted">ระบบบันทึกการเข้าร่วมกิจกรรม งานกิจการนักเรียน</p>
     </div>
@@ -83,6 +83,7 @@ import { linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword,
 import { errorText } from "../lib/api";
 import { toast } from "../lib/toast";
 
+const BASE = import.meta.env.BASE_URL;
 const tab = ref("student");
 const sid = ref("");
 const birth = ref("");

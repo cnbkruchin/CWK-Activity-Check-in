@@ -1,6 +1,6 @@
 <template>
   <div v-if="!state.ready" class="boot">
-    <img src="/icons/icon-192.png" alt="" width="96" height="96" />
+    <img :src="`${BASE}icons/icon-192.png`" alt="" width="96" height="96" />
     <div class="spinner dark"></div>
     <p>กำลังเตรียมระบบ…</p>
   </div>
@@ -9,7 +9,7 @@
     <header v-if="showShell" class="app-header">
       <div class="inner">
         <RouterLink :to="homePath()" class="brand">
-          <img :src="state.publicSettings.logoUrl || '/icons/icon-192.png'" alt="โลโก้" width="36" height="36" />
+          <img :src="state.publicSettings.logoUrl || `${BASE}icons/icon-192.png`" alt="โลโก้" width="36" height="36" />
           <span>
             <strong>{{ state.publicSettings.schoolName }}</strong>
             <small>ระบบเช็กอินกิจกรรม</small>
@@ -64,6 +64,7 @@ import { refreshPush } from "./lib/push";
 
 const route = useRoute();
 const router = useRouter();
+const BASE = import.meta.env.BASE_URL;
 
 const showShell = computed(() => !!state.user && state.kind && state.kind !== "kiosk" && state.kind !== "unlinked" && !route.meta.public && !route.meta.full && !route.meta.kiosk);
 
@@ -101,8 +102,11 @@ const teacherNav = computed(() => {
 // เปลี่ยนหน้าอัตโนมัติเมื่อสถานะการเข้าสู่ระบบเปลี่ยน
 watch(
   () => [state.ready, state.user?.uid, state.kind, state.session.status],
-  ([ready, uid, kind, session]) => {
+  async ([ready, uid, kind, session]) => {
     if (!ready) return;
+    // รอให้ router รู้หน้าแรกก่อน (เช่น เปิด /kiosk โดยตรงขณะยังไม่ได้เข้าสู่ระบบ)
+    await router.isReady();
+    const route = router.currentRoute.value;
     if (route.meta.kiosk) return;
     if (!uid || kind === "unlinked") {
       if (route.name !== "login") router.replace({ path: "/login" });

@@ -10,13 +10,17 @@ import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 
-registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/__\//, /^\/api\//] }));
+// ที่อยู่ฐานของแอป (เช่น "/" บน Firebase Hosting หรือ "/<repo>/" บน GitHub Pages)
+const SCOPE = new URL(self.registration.scope).pathname;
+const at = (path) => `${SCOPE}${path}`;
+
+registerRoute(new NavigationRoute(createHandlerBoundToURL(at("index.html")), { denylist: [/^\/__\//, /^\/api\//] }));
 
 const DAY = 24 * 60 * 60;
 
 // โมเดลใบหน้า (~6.8 MB) โหลดครั้งแรกแล้วเก็บไว้ใช้ออฟไลน์
 registerRoute(
-  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith("/models/"),
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith(at("models/")),
   new CacheFirst({
     cacheName: "face-models-v1",
     plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 180 * DAY })],
@@ -25,7 +29,7 @@ registerRoute(
 
 // ฟอนต์ TH Sarabun New สำหรับสร้าง PDF
 registerRoute(
-  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith("/fonts/"),
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith(at("fonts/")),
   new CacheFirst({
     cacheName: "pdf-fonts-v1",
     plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 365 * DAY })],
@@ -64,10 +68,10 @@ if (import.meta.env.VITE_USE_EMULATORS !== "true" && firebaseConfig.apiKey) {
       const data = payload.data ?? {};
       self.registration.showNotification(data.title ?? "CWK เช็กอิน", {
         body: data.body ?? "",
-        icon: "/icons/icon-192.png",
-        badge: "/icons/badge-72.png",
+        icon: at("icons/icon-192.png"),
+        badge: at("icons/badge-72.png"),
         lang: "th",
-        data: { link: data.link ?? "/" },
+        data: { link: data.link ?? "" },
       });
     });
   } catch (e) {
@@ -77,7 +81,9 @@ if (import.meta.env.VITE_USE_EMULATORS !== "true" && firebaseConfig.apiKey) {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const link = event.notification.data?.link ?? event.notification.data?.FCM_MSG?.data?.link ?? "/";
+  const raw = event.notification.data?.link ?? event.notification.data?.FCM_MSG?.data?.link ?? "";
+  // ลิงก์จากเซิร์ฟเวอร์เป็นเส้นทางในแอป เช่น "/s" → แปลงให้อยู่ใต้ที่อยู่ฐานของแอป
+  const link = /^https?:/.test(raw) ? raw : new URL(String(raw).replace(/^\//, ""), self.registration.scope).href;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const c of list) {

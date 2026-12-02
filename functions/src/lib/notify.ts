@@ -1,5 +1,6 @@
 import { logger } from "firebase-functions/v2";
 import { db, messaging } from "./firebase";
+import { APP_URL } from "../config";
 
 export interface PushMessage {
   title: string;
@@ -7,12 +8,25 @@ export interface PushMessage {
   link?: string;
 }
 
+/** URL เต็มของหน้าในแอป (APP_URL อาจมี path เช่น GitHub Pages: https://<user>.github.io/<repo>) */
+export function appLink(path = "/"): string | null {
+  const base = APP_URL.value().trim().replace(/\/$/, "");
+  if (!/^https:\/\//.test(base)) return null;
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 function webpush(m: PushMessage) {
+  const link = appLink(m.link ?? "/");
   return {
     notification: { title: m.title, body: m.body },
     webpush: {
-      notification: { icon: "/icons/icon-192.png", badge: "/icons/badge-72.png", lang: "th" },
-      fcmOptions: m.link ? { link: m.link } : undefined,
+      notification: {
+        icon: appLink("/icons/icon-192.png") ?? undefined,
+        badge: appLink("/icons/badge-72.png") ?? undefined,
+        lang: "th",
+      },
+      // FCM ต้องการลิงก์ https แบบเต็ม ถ้าไม่ได้ตั้ง APP_URL ให้ Service Worker จัดการจาก data.link
+      fcmOptions: link ? { link } : undefined,
     },
     data: { link: m.link ?? "/" },
   };

@@ -21,7 +21,7 @@ async function pdfMake() {
     const vfs = {};
     await Promise.all(
       files.map(async (f) => {
-        const res = await fetch(`/fonts/${f}`);
+        const res = await fetch(`${import.meta.env.BASE_URL}fonts/${f}`);
         if (!res.ok) throw new Error("โหลดฟอนต์ภาษาไทยสำหรับ PDF ไม่สำเร็จ");
         vfs[f] = await toBase64(await res.arrayBuffer());
       }),

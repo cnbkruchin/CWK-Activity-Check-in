@@ -12,7 +12,8 @@
     "test:emulator": "node scripts/prepare-emulator.mjs && npm --prefix functions run build && firebase emulators:exec --only auth,firestore,database,storage,functions --project demo-cwk-activity \"npm --prefix tests test\"",
     "emulators": "node scripts/prepare-emulator.mjs && npm --prefix functions run build && firebase emulators:start --project demo-cwk-activity",
     "seed": "node seed/seed.mjs",
-    "check": "npm run lint && npm run typecheck && npm run test"
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "deploy:backend": "npm --prefix functions run build && firebase deploy --only functions,firestore,database,storage"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

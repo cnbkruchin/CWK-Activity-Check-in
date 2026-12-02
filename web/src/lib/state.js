@@ -224,7 +224,10 @@ export async function loginStudent(studentId, birthDate) {
 export async function loginGoogle() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  if (isStandalone && isIOS) {
+  // redirect ใช้ได้ดีเฉพาะเมื่อ authDomain เป็นโดเมนเดียวกับแอป (Firebase Hosting)
+  // บน GitHub Pages ใช้ popup เพราะ /__/auth/handler อยู่ที่ <project>.firebaseapp.com
+  const sameOriginAuth = auth.config.authDomain === location.host;
+  if (isStandalone && isIOS && sameOriginAuth) {
     await signInWithRedirect(auth, provider);
     return;
   }

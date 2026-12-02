@@ -61,7 +61,7 @@ const pin = ref("");
 const busy = ref(false);
 const pairing = ref(null);
 const qr = ref(null);
-const origin = location.origin;
+const origin = new URL(import.meta.env.BASE_URL, location.origin).href.replace(/\/$/, "");
 const maxKiosks = computed(() => state.settings?.maxKiosks ?? 10);
 let unsub = () => {};
 

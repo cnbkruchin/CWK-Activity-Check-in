@@ -13,10 +13,19 @@ PWA + Firebase · ยืนยันตัวตน 3 ชั้น **QR + ใบ
 | [docs/04-data-dictionary.md](docs/04-data-dictionary.md) | โครงสร้างข้อมูล Firestore / Realtime Database / Storage ทุกฟิลด์ |
 | [docs/05-ตารางสิทธิ์.md](docs/05-ตารางสิทธิ์.md) | Permission matrix ตามบทบาท และการบังคับใช้ใน Security Rules / Cloud Functions |
 | [docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md](docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md) | ชุดทดสอบทั้งหมด และการตรวจเกณฑ์ยอมรับงานทีละข้อ |
+| [docs/07-โฮสต์บน-GitHub-Pages.md](docs/07-โฮสต์บน-GitHub-Pages.md) | โฮสต์หน้าเว็บบน GitHub Pages (deploy อัตโนมัติด้วย GitHub Actions) โดย backend ยังอยู่บน Firebase |
+
+## การโฮสต์
+
+| ทางเลือก | หน้าเว็บ (PWA) | Backend | คำสั่ง/ขั้นตอน |
+| --- | --- | --- | --- |
+| **GitHub Pages** | `https://cnbkruchin.github.io/CWK-Activity-Check-in/` | Firebase | คัดลอก [ต้นแบบ workflow](deploy/github-pages-workflow.yml) ไปที่ `.github/workflows/deploy-pages.yml` ครั้งเดียว แล้ว push/merge เข้า `main` → build และ deploy ให้ · backend: `npm run deploy:backend` |
+| Firebase Hosting | `https://<project-id>.web.app` | Firebase | `npx firebase deploy` |
 
 ## โครงสร้างโปรเจกต์
 
 ```
+├── deploy/github-pages-workflow.yml  ต้นแบบ GitHub Actions: ตรวจโค้ด build และ deploy PWA ขึ้น GitHub Pages
 ├── firebase.json, .firebaserc        การตั้งค่า Firebase (Hosting, Functions, Emulator)
 ├── firestore.rules                   Security Rules ของ Firestore
 ├── firestore.indexes.json            ดัชนี Firestore

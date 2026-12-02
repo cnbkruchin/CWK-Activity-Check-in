@@ -2,7 +2,11 @@ import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 
+// base path: "/" สำหรับ Firebase Hosting หรือโดเมนของตนเอง, "/<ชื่อ repo>/" สำหรับ GitHub Pages แบบ project site
+const base = process.env.VITE_BASE_PATH || "/";
+
 export default defineConfig({
+  base,
   plugins: [
     vue(),
     VitePWA({
@@ -23,17 +27,17 @@ export default defineConfig({
         description: "ระบบบันทึกการเข้าร่วมกิจกรรมนักเรียน งานกิจการนักเรียน โรงเรียนจุนวิทยาคม จ.พะเยา",
         lang: "th",
         dir: "ltr",
-        start_url: "/",
-        scope: "/",
+        start_url: base,
+        scope: base,
         display: "standalone",
         orientation: "any",
         theme_color: "#5b2a86",
         background_color: "#ffffff",
         categories: ["education"],
         icons: [
-          { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-          { src: "/icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+          { src: "icons/icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "icons/icon-512.png", sizes: "512x512", type: "image/png" },
+          { src: "icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
       devOptions: { enabled: false },

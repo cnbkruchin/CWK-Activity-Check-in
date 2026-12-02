@@ -1,5 +1,6 @@
 // การจดจำใบหน้าบนเครื่อง (face-api.js) — ส่งเฉพาะ descriptor ไม่ส่งรูป
 let faceapi = null;
+const MODELS = `${import.meta.env.BASE_URL}models`;
 let loading = null;
 
 /** โหลดโมเดล (~6.8 MB ครั้งแรก จากนั้น Service Worker แคชไว้) */
@@ -14,9 +15,9 @@ export function loadFaceModels() {
     }
     await fa.tf.ready();
     await Promise.all([
-      fa.nets.tinyFaceDetector.loadFromUri("/models"),
-      fa.nets.faceLandmark68Net.loadFromUri("/models"),
-      fa.nets.faceRecognitionNet.loadFromUri("/models"),
+      fa.nets.tinyFaceDetector.loadFromUri(MODELS),
+      fa.nets.faceLandmark68Net.loadFromUri(MODELS),
+      fa.nets.faceRecognitionNet.loadFromUri(MODELS),
     ]);
     faceapi = fa;
     return fa;

@@ -9,3 +9,6 @@ functions/.env.local
 .firebase/
 .DS_Store
 coverage/
+# ค่าของโปรเจกต์จริง (มีอีเมลผู้ดูแลระบบ) ไม่ต้อง commit · Firebase CLI อ่านจากเครื่องตอน deploy
+functions/.env.*
+!functions/.env.demo-cwk-activity

@@ -1,0 +1,380 @@
+import { webcrypto } from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  aauth,
+  adb,
+  artdb,
+  clearAll,
+  clientFor,
+  expectError,
+  faceVector,
+  jitter,
+  northOf,
+  readSecret,
+  seedStudent,
+  seedTeacher,
+  signQr,
+  Timestamp,
+} from "./helpers.js";
+
+const SEM = "2569-2";
+const LOC = { lat: 19.4197, lng: 100.1355, name: "หอประชุม" };
+const FACE_A = faceVector(1);
+const FACE_B = faceVector(2);
+const MIN = 60_000;
+
+let owner; // ครูผู้รับผิดชอบ + ครูประจำชั้น ม.1/1
+let affairs; // ฝ่ายกิจการฯ + ผู้ดูแลระบบ
+let student; // 10001 (มีใบหน้า A)
+const now = Date.now();
+
+async function seedActivity(id, { start, end, status = "published", targets = ["m1-1"], hours = 2, semesterId = SEM, modes = ["A", "B", "C", "D"] }) {
+  const w = { openBeforeMin: 30, onTimeMin: 10, lateUntilMin: 30, checkoutBeforeEndMin: 15, checkoutAfterEndMin: 30, extendInMin: 0, extendOutMin: 0 };
+  await adb.doc(`activities/${id}`).set({
+    name: `กิจกรรม ${id}`,
+    type: "อบรมคุณธรรม",
+    description: "",
+    semesterId,
+    start: Timestamp.fromMillis(start),
+    end: Timestamp.fromMillis(end),
+    location: LOC,
+    radiusM: 30,
+    modes,
+    hours,
+    points: null,
+    targets,
+    targetGrades: [1],
+    targetStudents: [],
+    targetCount: 2,
+    owner: "t-owner",
+    ownerName: "ครูผู้รับผิดชอบ",
+    status,
+    windows: w,
+    windowStart: Timestamp.fromMillis(start - 30 * MIN),
+    windowEnd: Timestamp.fromMillis(end + 30 * MIN),
+    kioskShare: null,
+    noPhones: false,
+    kioskMethod: "face",
+    kioskSpare: null,
+    kioskCountAuto: 0,
+    kioskCountOverride: null,
+    assignedKiosks: [],
+    isRemedial: false,
+    photos: [],
+  });
+  await adb.doc(`activities/${id}/private/secrets`).set({ kioskPin: "246810" });
+}
+
+const checkPayload = (over = {}) => ({
+  activityId: "act-in",
+  mode: "A",
+  lat: northOf(LOC, 5).lat,
+  lng: LOC.lng,
+  accuracy: 10,
+  descriptor: jitter(FACE_A, 0.01),
+  liveness: { passed: true, challenge: "blink" },
+  deviceId: "dev-aaaa-0001",
+  sessionId: "sess-aaaa-0001",
+  ...over,
+});
+
+beforeAll(async () => {
+  await clearAll();
+  await adb.doc("settings/app").set({ maxKiosks: 20 });
+  await adb.doc(`semesters/${SEM}`).set({ year: 2569, term: 2, label: "ภาคเรียนที่ 2/2569", startDate: "2026-11-01", endDate: "2027-03-31", requiredHours: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 }, passPercent: 80, riskMarginHours: 1, status: "active" });
+  await adb.doc("classes/m1-1").set({ classId: "m1-1", gradeLevel: 1, room: 1, label: "ม.1/1", studentCount: 2 });
+  await adb.doc("classes/m1-2").set({ classId: "m1-2", gradeLevel: 1, room: 2, label: "ม.1/2", studentCount: 2 });
+  owner = await seedTeacher("t-owner", { roles: ["activity_owner", "homeroom"], homeroomClasses: ["m1-1"], name: "ครูผู้รับผิดชอบ" });
+  affairs = await seedTeacher("t-affairs", { roles: ["affairs", "admin"], name: "ฝ่ายกิจการ" });
+  await seedStudent("10001", "m1-1", 1, { birth: "2012-05-20", face: FACE_A });
+  await seedStudent("10002", "m1-1", 2, { birth: "2012-06-01", face: FACE_B });
+  await seedStudent("10003", "m1-2", 1, { birth: "2012-07-07" });
+  await seedActivity("act-in", { start: now + 10 * MIN, end: now + 130 * MIN });
+  await seedActivity("act-out", { start: now - 120 * MIN, end: now + 5 * MIN, hours: 2 });
+  await adb.doc("activities/act-out/attendance/10001").set({
+    studentId: "10001", studentName: "x", classId: "m1-1", number: 1, semesterId: SEM,
+    checkInAt: Timestamp.fromMillis(now - 125 * MIN), checkOutAt: null, mode: "A", onTime: true, late: false,
+    hoursEarned: 0, pointsEarned: 0, flags: [], recordedBy: "self", kioskId: null, faceScore: 0.1, distanceM: 3, accuracyM: 8,
+  });
+}, 120_000);
+
+describe("เข้าสู่ระบบนักเรียน (รหัส + วันเกิด)", () => {
+  it("วันเกิดผิดแจ้งจำนวนครั้งที่เหลือ และใส่ผิด 5 ครั้งล็อก 15 นาที", async () => {
+    const anon = await clientFor();
+    await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-01-01" }), /เหลืออีก 4 ครั้ง/);
+    for (let i = 0; i < 3; i++) await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-01-01" }));
+    await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-01-01" }), /ล็อก/);
+    await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-07-07" }), /ล็อก/);
+  });
+
+  it("รหัส + วันเกิดถูกต้อง ได้บัญชีนักเรียน uid เดียว (stu_รหัส)", async () => {
+    const anon = await clientFor();
+    const { token } = await anon.call("studentLogin", { studentId: "10001", birthDate: "2012-05-20" });
+    student = await clientFor(token);
+    expect(student.auth.currentUser.uid).toBe("stu_10001");
+    const claims = (await student.auth.currentUser.getIdTokenResult()).claims;
+    expect(claims.sid).toBe("10001");
+    expect(claims.classId).toBe("m1-1");
+  });
+});
+
+describe("จำกัดจำนวนเครื่อง", () => {
+  it("นักเรียนผูกเครื่องแรก และเครื่องที่ 2 ถูกปฏิเสธ (ต้องขอย้ายเครื่อง)", async () => {
+    await student.call("registerSession", { deviceId: "dev-aaaa-0001", sessionId: "sess-aaaa-0001", label: "iPhone (Safari)", platform: "ios" });
+    expect((await adb.doc("students/10001").get()).get("boundDeviceId")).toBe("dev-aaaa-0001");
+    const e = await expectError(
+      student.call("registerSession", { deviceId: "dev-bbbb-0002", sessionId: "sess-bbbb-0002", label: "Android" }),
+      /ผูกกับเครื่องอื่น/,
+    );
+    expect(e.details.canRequestTransfer).toBe(true);
+  });
+
+  it("ครู (ลิมิต 2 เครื่อง) เครื่องที่ 3 ถูกปฏิเสธพร้อมบอกว่าเข้าระบบอยู่ที่เครื่องใด", async () => {
+    await owner.call("registerSession", { deviceId: "tdev-0001-aaaa", sessionId: "tses-0001-aaaa", label: "iPad ครู" });
+    await owner.call("registerSession", { deviceId: "tdev-0002-bbbb", sessionId: "tses-0002-bbbb", label: "Android ครู" });
+    const e = await expectError(owner.call("registerSession", { deviceId: "tdev-0003-cccc", sessionId: "tses-0003-cccc", label: "PC" }), /ครบ 2 เครื่อง.*iPad ครู/);
+    expect(e.details.sessions).toHaveLength(2);
+    await owner.call("endSession", { sessionId: "tses-0002-bbbb" });
+    await owner.call("registerSession", { deviceId: "tdev-0003-cccc", sessionId: "tses-0003-cccc", label: "PC" });
+  });
+
+  it("ผู้ดูแลระบบบังคับออกจากระบบได้ทุก session", async () => {
+    await affairs.call("endSession", { uid: "uid-t-owner", all: true, reason: "ทดสอบ" });
+    expect((await artdb.ref("presence/uid-t-owner").get()).exists()).toBe(false);
+  });
+});
+
+describe("เช็กอินรูปแบบ A (QR + ใบหน้า + GPS)", () => {
+  it("เช็กอินสำเร็จภายใน 30 วินาที พร้อมข้อความภาษาไทย", async () => {
+    const t0 = Date.now();
+    const qr = await owner.call("getQrToken", { activityId: "act-in", kind: "in" });
+    const res = await student.call("checkIn", checkPayload({ qrToken: qr.url }));
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(res.message).toMatch(/^เช็กอินสำเร็จ \d{2}:\d{2} น\. ตรงเวลา/);
+    const att = await adb.doc("activities/act-in/attendance/10001").get();
+    expect(att.get("mode")).toBe("A");
+    expect(att.get("distanceM")).toBeLessThanOrEqual(30);
+  });
+
+  it("เช็กอินซ้ำถูกปฏิเสธ", async () => {
+    const qr = await owner.call("getQrToken", { activityId: "act-in", kind: "in" });
+    await expectError(student.call("checkIn", checkPayload({ qrToken: qr.token })), /เช็กอินกิจกรรมนี้ไปแล้ว/);
+  });
+
+  it("นอกรัศมีถูกปฏิเสธ: \"อยู่ห่างจากจุดกิจกรรม 86 ม.\"", async () => {
+    const anon = await clientFor();
+    const { token } = await anon.call("studentLogin", { studentId: "10002", birthDate: "2012-06-01" });
+    const s2 = await clientFor(token);
+    await s2.call("registerSession", { deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0003", label: "Android" });
+    const qr = await owner.call("getQrToken", { activityId: "act-in", kind: "in" });
+    const far = northOf(LOC, 86);
+    await expectError(
+      s2.call("checkIn", checkPayload({ qrToken: qr.token, lat: far.lat, lng: far.lng, descriptor: jitter(FACE_B, 0.01), deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0003" })),
+      /อยู่ห่างจากจุดกิจกรรม 86 ม\./,
+    );
+  });
+
+  it("QR หมดอายุถูกปฏิเสธ", async () => {
+    const anon = await clientFor();
+    const { token } = await anon.call("studentLogin", { studentId: "10002", birthDate: "2012-06-01" });
+    const s2 = await clientFor(token);
+    await s2.call("registerSession", { deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0004", label: "Android" });
+    const oldSlot = Math.floor((Date.now() - 5 * MIN) / 20_000);
+    await expectError(
+      s2.call("checkIn", checkPayload({ qrToken: signQr(readSecret(), "act-in", "in", oldSlot), descriptor: jitter(FACE_B, 0.01), deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0004" })),
+      /QR หมดอายุ/,
+    );
+    await expectError(
+      s2.call("checkIn", checkPayload({ qrToken: signQr("wrong-secret", "act-in", "in", Math.floor(Date.now() / 20_000)), descriptor: jitter(FACE_B, 0.01), deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0004" })),
+      /QR ไม่ถูกต้อง/,
+    );
+  });
+
+  it("ใช้ใบหน้าคนอื่นถูกปฏิเสธ และบันทึกให้ครูเห็น", async () => {
+    const anon = await clientFor();
+    const { token } = await anon.call("studentLogin", { studentId: "10002", birthDate: "2012-06-01" });
+    const s2 = await clientFor(token);
+    await s2.call("registerSession", { deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0005", label: "Android" });
+    const qr = await owner.call("getQrToken", { activityId: "act-in", kind: "in" });
+    await expectError(
+      s2.call("checkIn", checkPayload({ qrToken: qr.token, descriptor: jitter(FACE_A, 0.01), deviceId: "dev-cccc-0003", sessionId: "sess-cccc-0005" })),
+      /ใบหน้าไม่ตรงกับข้อมูลที่ลงทะเบียน/,
+    );
+    const rej = await adb.collection("activities/act-in/rejections").where("code", "==", "face_mismatch").get();
+    expect(rej.size).toBe(1);
+  });
+
+  it("เช็กเอาต์ได้ชั่วโมง + คะแนน และบันทึก pointsLedger", async () => {
+    const qr = await owner.call("getQrToken", { activityId: "act-out", kind: "out" });
+    const res = await student.call("checkOut", checkPayload({ activityId: "act-out", qrToken: qr.token }));
+    expect(res.message).toMatch(/เช็กเอาต์สำเร็จ .* ได้ 2 ชม\. \+5 คะแนน/);
+    const ledger = await adb.doc("pointsLedger/act-out_10001_attendance").get();
+    expect(ledger.get("points")).toBe(5);
+    expect(ledger.get("exportedBatchId")).toBeNull();
+  });
+});
+
+describe("รูปแบบ C (ครูสแกนบัตร) และเช็กอินแทน", () => {
+  it("ครูสแกน QR บัตรนักเรียนแล้วบันทึกเช็กอิน", async () => {
+    const { cards } = await owner.call("getStudentCards", { classId: "m1-1" });
+    const card = cards.find((c) => c.studentId === "10002");
+    const res = await owner.call("teacherCheckIn", { activityId: "act-in", kind: "in", cardToken: card.token });
+    expect(res.student.studentId).toBe("10002");
+    expect((await adb.doc("activities/act-in/attendance/10002").get()).get("mode")).toBe("C");
+  });
+  it("เช็กอินแทนต้องระบุเหตุผล และบันทึก audit log", async () => {
+    await expectError(owner.call("teacherCheckIn", { activityId: "act-out", kind: "in", studentId: "10002" }), /ต้องระบุเหตุผล/);
+    await owner.call("teacherCheckIn", { activityId: "act-out", kind: "in", studentId: "10002", reason: "โทรศัพท์แบตหมด" });
+    const logs = await adb.collection("auditLogs").where("action", "==", "manual_check_in").get();
+    expect(logs.size).toBe(1);
+    expect(logs.docs[0].get("reason")).toBe("โทรศัพท์แบตหมด");
+  });
+});
+
+describe("คำนวณจำนวน iPad และจองเครื่อง", () => {
+  it("1,200 คน, 100%, 30 นาที, ใบหน้า → 7 + 1 และแจ้งเตือนเมื่อเครื่องไม่พอ", async () => {
+    let batch = adb.batch();
+    for (let i = 0; i < 1200; i++) {
+      batch.set(adb.doc(`students/6${String(i).padStart(4, "0")}`), { studentId: `6${String(i).padStart(4, "0")}`, classId: "m6-1", gradeLevel: 6, number: (i % 40) + 1, status: "active", fullName: `นักเรียน ${i}`, faceStatus: "none" });
+      if (i % 400 === 399) {
+        await batch.commit();
+        batch = adb.batch();
+      }
+    }
+    await batch.commit();
+    for (let k = 1; k <= 10; k++) await adb.doc(`kiosks/ipad-${String(k).padStart(2, "0")}`).set({ name: `iPad-${k}`, status: "active", measuredRate: {}, stats: {} });
+    const base = {
+      name: "วันต้านยาเสพติด",
+      type: "วันสำคัญ",
+      semesterId: SEM,
+      start: new Date(now + 3 * 86_400_000).toISOString(),
+      end: new Date(now + 3 * 86_400_000 + 120 * MIN).toISOString(),
+      location: LOC,
+      radiusM: 40,
+      modes: ["D"],
+      hours: 2,
+      targets: ["m6-1"],
+      owner: "t-owner",
+      noPhones: true,
+      kioskMethod: "face",
+      status: "published",
+      windows: { openBeforeMin: 0, onTimeMin: 10, lateUntilMin: 30, checkoutBeforeEndMin: 0, checkoutAfterEndMin: 30 },
+    };
+    const r1 = await affairs.call("upsertActivity", base);
+    expect(r1.targetCount).toBe(1200);
+    expect(r1.plan.users).toBe(1200);
+    expect(r1.plan.base).toBe(7);
+    expect(r1.plan.spare).toBe(1);
+    expect(r1.plan.total).toBe(8);
+    expect(r1.assigned).toHaveLength(8);
+
+    // กิจกรรมเวลาทับกัน: เหลือเครื่องว่าง 2 เครื่อง → แจ้งเตือนพร้อมเวลาที่ต้องใช้
+    const r2 = await affairs.call("upsertActivity", { ...base, name: "กิจกรรมทับเวลา" });
+    expect(r2.assigned).toHaveLength(2);
+    expect(r2.plan.shortage).toBe(true);
+    expect(r2.assigned.some((k) => r1.assigned.includes(k))).toBe(false);
+    expect(r2.plan.message).toMatch(/iPad ไม่พอ: ต้องใช้ 8 เครื่อง แต่ว่าง 2 เครื่อง .* 94 นาที/);
+  }, 120_000);
+});
+
+describe("ประมวลผลผ่าน/ไม่ผ่าน", () => {
+  it("ได้ 2.4/3 ชม. ผ่าน และ 2/3 ชม. ไม่ผ่านพร้อมเหตุผล F1", async () => {
+    const S = "2568-2";
+    await adb.doc(`semesters/${S}`).set({ year: 2568, term: 2, label: "ภาคเรียนที่ 2/2568", startDate: "2025-11-01", endDate: "2026-03-31", requiredHours: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 }, passPercent: 80, riskMarginHours: 1, status: "active" });
+    await seedStudent("20001", "m1-2", 2);
+    await seedStudent("20002", "m1-2", 3);
+    const past = now - 60 * 86_400_000;
+    const acts = [["p1", 1], ["p2", 1], ["p3", 1], ["p4", 0.4]];
+    for (const [id, hours] of acts) {
+      await seedActivity(id, { start: past, end: past + 60 * MIN, status: "closed", targets: ["m1-2"], hours, semesterId: S });
+      await adb.doc(`activities/${id}`).update({ name: `กิจกรรม ${id}` });
+    }
+    const attend = async (aid, sid, hours) =>
+      adb.doc(`activities/${aid}/attendance/${sid}`).set({ studentId: sid, classId: "m1-2", checkInAt: Timestamp.fromMillis(past), checkOutAt: Timestamp.fromMillis(past + 55 * MIN), hoursEarned: hours, flags: [], onTime: true });
+    await attend("p1", "20001", 1);
+    await attend("p2", "20001", 1);
+    await attend("p4", "20001", 0.4);
+    await attend("p1", "20002", 1);
+    await attend("p2", "20002", 1);
+
+    const res = await affairs.call("processSemester", { semesterId: S, finalize: true });
+    expect(res.count).toBeGreaterThanOrEqual(2);
+    const pass = (await adb.doc(`results/${S}_20001`).get()).data();
+    expect(pass.earnedHours).toBe(2.4);
+    expect(pass.status).toBe("pass");
+    const fail = (await adb.doc(`results/${S}_20002`).get()).data();
+    expect(fail.status).toBe("fail");
+    expect(fail.reasons[0].code).toBe("F1");
+    expect(fail.reasons[0].text).toBe("ได้ 2/3 ชม. (67%) ขาด 0.4 ชม. กิจกรรมที่ขาด: กิจกรรม p3, กิจกรรม p4");
+    const summary = await adb.doc(`summaries/sem_${S}`).get();
+    expect(summary.get("totals.pass")).toBeGreaterThanOrEqual(1);
+    expect(summary.get("totals.fail")).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+});
+
+describe("ส่งออกคะแนนพฤติกรรม", () => {
+  it("บันทึก exportedBatchId และไม่ส่งซ้ำ", async () => {
+    const r1 = await affairs.call("exportBehaviorScores", { semesterId: SEM });
+    expect(r1.batchId).toBeTruthy();
+    expect(r1.rows.find((r) => r.studentId === "10001").points).toBe(5);
+    expect((await adb.doc("pointsLedger/act-out_10001_attendance").get()).get("exportedBatchId")).toBe(r1.batchId);
+    const r2 = await affairs.call("exportBehaviorScores", { semesterId: SEM });
+    expect(r2.batchId).toBeNull();
+  });
+});
+
+describe("iPad ส่วนกลาง (รูปแบบ D)", () => {
+  it("จับคู่เครื่อง เปิดกิจกรรมด้วย PIN สแกนใบหน้า 1:N และกันส่งซ้ำ", async () => {
+    const created = await affairs.call("createKiosk", { name: "iPad-K1", exitPin: "1234" });
+    const keys = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const jwk = await webcrypto.subtle.exportKey("jwk", keys.publicKey);
+    const anon = await clientFor();
+    const paired = await anon.call("kioskPair", { code: created.code, publicKeyJwk: jwk, deviceLabel: "iPad" });
+    expect(paired.exitPin.hash).toBeTruthy();
+    await expectError(anon.call("kioskPair", { code: created.code, publicKeyJwk: jwk }), /ถูกใช้ไปแล้ว/);
+    const kiosk = await clientFor(paired.token);
+
+    await expectError(kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+    const pkg = await kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "246810", lat: LOC.lat, lng: LOC.lng, accuracy: 5 });
+    const s2 = pkg.students.find((s) => s.sid === "10002");
+    expect(s2.d).toHaveLength(3);
+    expect(pkg.students.find((s) => s.sid === "10003")).toBeUndefined();
+
+    const descriptor = Buffer.from(new Float32Array(jitter(FACE_B, 0.01)).buffer).toString("base64");
+    const item = { id: "item-0001-aaaa", activityId: "act-out", studentId: "10002", kind: "out", method: "face", descriptor, cardToken: "", at: Date.now(), offline: false };
+    const canon = [item.id, item.activityId, item.studentId, item.kind, item.method, item.descriptor, item.cardToken, item.at, 0].join("|");
+    const sig = Buffer.from(await webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, new TextEncoder().encode(canon))).toString("base64url");
+    const r1 = await kiosk.call("kioskSubmit", { items: [{ ...item, sig }] });
+    expect(r1.results[0].ok).toBe(true);
+    expect(r1.results[0].message).toMatch(/เช็กเอาต์สำเร็จ/);
+    const att = (await adb.doc("activities/act-out/attendance/10002").get()).data();
+    expect(att.modeOut).toBe("D");
+    expect(att.mode).toBe("M"); // เช็กอินโดยครู แล้วเช็กเอาต์ที่ iPad รวมเป็นรายการเดียว
+
+    const again = await kiosk.call("kioskSubmit", { items: [{ ...item, sig }] });
+    expect(again.results[0].ok).toBe(true);
+    const forged = await kiosk.call("kioskSubmit", { items: [{ ...item, id: "item-0002-bbbb", sig }] });
+    expect(forged.results[0].code).toBe("bad_signature");
+
+    await affairs.call("revokeKiosk", { kioskId: created.kioskId, reason: "ทดสอบยกเลิก" });
+    await expectError(kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "246810" }), /ถูกยกเลิก/);
+  });
+});
+
+describe("ความยินยอมและข้อมูลใบหน้า (PDPA)", () => {
+  it("ถอนความยินยอมแล้วลบข้อมูลใบหน้าทันที", async () => {
+    await student.call("withdrawConsent", {});
+    expect((await adb.doc("faceProfiles/10001").get()).exists).toBe(false);
+    const s = (await adb.doc("students/10001").get()).data();
+    expect(s.faceStatus).toBe("none");
+    expect(s.consent.withdrawnAt).toBeTruthy();
+  });
+  it("นักเรียนขอย้ายเครื่อง ครูประจำชั้นอนุมัติแล้วผูกเครื่องใหม่", async () => {
+    await student.call("requestDeviceTransfer", { deviceId: "dev-new-9999", label: "Android ใหม่" });
+    await owner.call("reviewDeviceTransfer", { studentId: "10001", approve: true });
+    expect((await adb.doc("students/10001").get()).get("boundDeviceId")).toBe("dev-new-9999");
+    expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(false);
+    const u = await aauth.getUser("stu_10001");
+    expect(u.uid).toBe("stu_10001");
+  });
+});

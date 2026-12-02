@@ -1,0 +1,11 @@
+node_modules/
+dist/
+functions/lib/
+*.log
+.secret.local
+functions/.env.local
+.env.local
+.emulator-data/
+.firebase/
+.DS_Store
+coverage/

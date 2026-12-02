@@ -1,0 +1,17 @@
+{
+  "name": "cwk-activity-emulator-tests",
+  "private": true,
+  "type": "module",
+  "description": "ชุดทดสอบ Security Rules และ Cloud Functions บน Firebase Emulator",
+  "scripts": {
+    "test": "vitest run --no-file-parallelism",
+    "test:rules": "vitest run rules --no-file-parallelism",
+    "test:functions": "vitest run functions --no-file-parallelism"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "^12.0.0",
+    "firebase-admin": "^14.5.1",
+    "vitest": "^5.1.2"
+  }
+}

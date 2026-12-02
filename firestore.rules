@@ -1,0 +1,203 @@
+rules_version = '2';
+
+// Security Rules: ระบบบันทึกการเข้าร่วมกิจกรรม โรงเรียนจุนวิทยาคม
+// หลักการ: client อ่านได้ตามบทบาท (custom claims) และเขียนได้เฉพาะใบลา/คำร้อง/หมายเหตุ/สถานะ iPad
+// การเช็กอิน คะแนน ผลการประเมิน และการตั้งค่าทั้งหมดเขียนผ่าน Cloud Functions เท่านั้น
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- ฟังก์ชันช่วย ----------
+    function signedIn() { return request.auth != null; }
+    function roles() { return signedIn() ? request.auth.token.get('roles', []) : []; }
+    function hasRole(r) { return signedIn() && roles().hasAny([r]); }
+    function hasAnyRole(rs) { return signedIn() && roles().hasAny(rs); }
+    function sid() { return request.auth.token.get('sid', ''); }
+    function tid() { return request.auth.token.get('tid', ''); }
+    function myClass() { return request.auth.token.get('classId', ''); }
+    function isStudent() { return hasRole('student') && sid() != ''; }
+    function isStaff() { return hasAnyRole(['homeroom', 'activity_owner', 'affairs', 'executive', 'admin']); }
+    function isAffairs() { return hasAnyRole(['affairs', 'admin']); }
+    function isAdmin() { return hasRole('admin'); }
+    function schoolWide() { return hasAnyRole(['affairs', 'executive', 'admin']); }
+    function isHomeroomOf(classId) { return hasRole('homeroom') && request.auth.token.get('hc', []).hasAny([classId]); }
+    function canSeeClass(classId) { return schoolWide() || isHomeroomOf(classId); }
+    function isKiosk() { return signedIn() && request.auth.token.get('kiosk', '') != ''; }
+    function activity(id) { return get(/databases/$(database)/documents/activities/$(id)).data; }
+    function ownsActivity(id) { return hasRole('activity_owner') && activity(id).owner == tid(); }
+    function isStr(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function targetedTo(a) { return a.targets.hasAny([myClass()]) || a.targetStudents.hasAny([sid()]); }
+
+    // ---------- การตั้งค่า ----------
+    match /settings/{doc} {
+      allow read: if doc == 'public' || signedIn();
+      allow write: if false;
+    }
+
+    // ---------- ผู้ใช้ ----------
+    match /students/{studentId} {
+      allow read: if (isStudent() && sid() == studentId) || isStaff();
+      allow write: if false;
+    }
+    match /teachers/{teacherId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+    match /classes/{classId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+    match /semesters/{semesterId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ---------- กิจกรรม ----------
+    match /activities/{activityId} {
+      allow read: if isStaff()
+        || isKiosk()
+        || (isStudent() && resource.data.status in ['published', 'closed'] && targetedTo(resource.data));
+      allow write: if false;
+
+      match /attendance/{studentId} {
+        allow read: if isStaff() || (isStudent() && sid() == studentId);
+        allow write: if false;
+      }
+      match /private/{doc} {
+        allow read: if isAffairs() || ownsActivity(activityId);
+        allow write: if false;
+      }
+      match /rejections/{id} {
+        allow read: if isAffairs() || ownsActivity(activityId);
+        allow write: if false;
+      }
+      match /kioskSites/{kioskId} {
+        allow read: if isStaff();
+        allow write: if false;
+      }
+    }
+
+    // ประวัติการเข้าร่วมของนักเรียนข้ามกิจกรรม (collection group)
+    match /{path=**}/attendance/{studentId} {
+      allow read: if isStaff() || (isStudent() && resource.data.studentId == sid());
+    }
+
+    // ---------- ใบลา (นักเรียนยื่นเอง ครูอนุมัติผ่าน Cloud Function) ----------
+    match /leaves/{leaveId} {
+      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow create: if isStudent()
+        && request.resource.data.keys().hasOnly(['studentId', 'studentName', 'classId', 'activityId', 'activityName', 'semesterId', 'leaveType', 'reason', 'attachmentPath', 'status', 'createdAt'])
+        && request.resource.data.studentId == sid()
+        && request.resource.data.classId == myClass()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.leaveType in ['sick', 'personal', 'official', 'other']
+        && isStr(request.resource.data.reason, 3, 500)
+        && isStr(request.resource.data.studentName, 1, 150)
+        && (request.resource.data.attachmentPath == null
+            || (request.resource.data.attachmentPath is string
+                && request.resource.data.attachmentPath.matches('^leaves/' + sid() + '/[A-Za-z0-9._-]{1,100}$')))
+        && exists(/databases/$(database)/documents/activities/$(request.resource.data.activityId))
+        && activity(request.resource.data.activityId).semesterId == request.resource.data.semesterId
+        && activity(request.resource.data.activityId).name == request.resource.data.activityName
+        && targetedTo(activity(request.resource.data.activityId));
+      allow delete: if isStudent() && resource.data.studentId == sid() && resource.data.status == 'pending';
+      allow update: if false;
+    }
+
+    // ---------- คำร้อง ----------
+    match /appeals/{appealId} {
+      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow create: if isStudent()
+        && request.resource.data.keys().hasOnly(['studentId', 'studentName', 'classId', 'activityId', 'activityName', 'semesterId', 'type', 'detail', 'evidencePath', 'status', 'createdAt'])
+        && request.resource.data.studentId == sid()
+        && request.resource.data.classId == myClass()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.type in ['missing_checkin', 'missing_checkout', 'wrong_status', 'other']
+        && isStr(request.resource.data.detail, 5, 1000)
+        && isStr(request.resource.data.studentName, 1, 150)
+        && (request.resource.data.evidencePath == null
+            || (request.resource.data.evidencePath is string
+                && request.resource.data.evidencePath.matches('^appeals/' + sid() + '/[A-Za-z0-9._-]{1,100}$')))
+        && exists(/databases/$(database)/documents/activities/$(request.resource.data.activityId))
+        && activity(request.resource.data.activityId).semesterId == request.resource.data.semesterId
+        && activity(request.resource.data.activityId).name == request.resource.data.activityName
+        && targetedTo(activity(request.resource.data.activityId));
+      allow delete: if isStudent() && resource.data.studentId == sid() && resource.data.status == 'pending';
+      allow update: if false;
+    }
+
+    // ---------- หมายเหตุของครูประจำชั้น ----------
+    match /notes/{noteId} {
+      allow read: if canSeeClass(resource.data.classId);
+      allow create: if (isHomeroomOf(request.resource.data.classId) || isAffairs())
+        && request.resource.data.keys().hasOnly(['studentId', 'classId', 'text', 'by', 'byName', 'at'])
+        && request.resource.data.by == tid()
+        && request.resource.data.at == request.time
+        && isStr(request.resource.data.text, 1, 1000)
+        && isStr(request.resource.data.byName, 1, 150)
+        && request.resource.data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.studentId))
+        && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.classId == request.resource.data.classId;
+      allow delete: if (signedIn() && resource.data.by == tid()) || isAdmin();
+      allow update: if false;
+    }
+
+    // ---------- คะแนน ผลการประเมิน และสรุป ----------
+    match /pointsLedger/{entryId} {
+      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow write: if false;
+    }
+    match /results/{resultId} {
+      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow write: if false;
+    }
+    match /summaries/{summaryId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // ---------- iPad ส่วนกลาง ----------
+    match /kiosks/{kioskId} {
+      allow read: if isStaff() || (isKiosk() && request.auth.token.kiosk == kioskId);
+      // iPad อัปเดตได้เฉพาะสถิติของตนเอง (คิว ความเร็ว เวลาออนไลน์ล่าสุด)
+      allow update: if isKiosk()
+        && request.auth.token.kiosk == kioskId
+        && resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats'])
+        && request.resource.data.stats is map
+        && request.resource.data.stats.keys().hasOnly(['lastSeen', 'activityId', 'openedAt', 'lastSyncAt', 'ratePerMin', 'queue', 'processed', 'online', 'mode'])
+        && request.resource.data.stats.get('ratePerMin', 0) is number
+        && request.resource.data.stats.get('queue', 0) is int
+        && request.resource.data.stats.get('processed', 0) is int;
+      allow create, delete: if false;
+    }
+
+    // ---------- คำขอย้ายเครื่อง ----------
+    match /deviceRequests/{studentId} {
+      allow read: if (isStudent() && sid() == studentId) || canSeeClass(resource.data.classId);
+      allow write: if false;
+    }
+
+    // ---------- สำหรับผู้ดูแลระบบ ----------
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /exportBatches/{batchId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ---------- ข้อมูลที่ client เข้าถึงไม่ได้ (ผ่าน Cloud Functions เท่านั้น) ----------
+    match /faceProfiles/{studentId} { allow read, write: if false; }
+    match /studentSecrets/{studentId} { allow read, write: if false; }
+    match /emailIndex/{email} { allow read, write: if false; }
+    match /deviceIndex/{deviceId} { allow read, write: if false; }
+    match /loginAttempts/{key} { allow read, write: if false; }
+    match /kioskPairings/{code} { allow read, write: if false; }
+    match /kioskSecrets/{kioskId} { allow read, write: if false; }
+    match /kioskItems/{itemId} { allow read, write: if false; }
+    match /fcmTokens/{token} { allow read, write: if false; }
+  }
+}

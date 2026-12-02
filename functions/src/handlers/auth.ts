@@ -1,0 +1,203 @@
+import { onCall } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions/v2";
+import { BOOTSTRAP_ADMIN_EMAIL, callOpts } from "../config";
+import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
+import { fail } from "../lib/errors";
+import { ctxOf, type StudentDoc, type TeacherDoc } from "../lib/ctx";
+import { normalizeBirthDate, verifyBirthDate } from "../lib/birthdate";
+import { issueStudentToken, syncTeacherClaims, teacherClaims } from "../lib/claims";
+import { obj, RE, str } from "../lib/validate";
+import { writeAudit } from "../lib/audit";
+import { thaiTime } from "../lib/time";
+
+const MAX_FAILS = 5;
+const LOCK_MS = 15 * 60_000;
+
+async function assertNotLocked(key: string): Promise<void> {
+  const snap = await db.doc(`loginAttempts/${key}`).get();
+  const until = snap.get("lockedUntil") as Timestamp | undefined;
+  if (until && until.toMillis() > Date.now()) {
+    fail(
+      "resource-exhausted",
+      `ใส่ข้อมูลผิดเกิน ${MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาที กรุณาลองใหม่หลังเวลา ${thaiTime(until.toMillis())}`,
+      { lockedUntil: until.toMillis() },
+    );
+  }
+}
+
+/** บันทึกการใส่ผิด คืนจำนวนครั้งที่เหลือ (0 = ถูกล็อกแล้ว) */
+async function recordFailure(key: string): Promise<number> {
+  const ref = db.doc(`loginAttempts/${key}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const fails = ((snap.get("fails") as number) ?? 0) + 1;
+    if (fails >= MAX_FAILS) {
+      tx.set(ref, { fails: 0, lockedUntil: Timestamp.fromMillis(Date.now() + LOCK_MS), updatedAt: FieldValue.serverTimestamp() });
+      return 0;
+    }
+    tx.set(ref, { fails, lockedUntil: null, updatedAt: FieldValue.serverTimestamp() });
+    return MAX_FAILS - fails;
+  });
+}
+
+async function clearFailures(key: string): Promise<void> {
+  await db.doc(`loginAttempts/${key}`).delete();
+}
+
+/** ตรวจรหัสประจำตัว + วันเกิด (นับครั้งผิดและล็อก 15 นาที) */
+async function verifyStudentCredentials(studentIdRaw: unknown, birthRaw: unknown): Promise<{ id: string; data: StudentDoc }> {
+  const studentId = str(studentIdRaw, "รหัสประจำตัวนักเรียน", { pattern: RE.studentId, max: 15 });
+  const key = `sid_${studentId}`;
+  await assertNotLocked(key);
+  const iso = normalizeBirthDate(birthRaw);
+  const [stuSnap, secretSnap] = await Promise.all([
+    db.doc(`students/${studentId}`).get(),
+    db.doc(`studentSecrets/${studentId}`).get(),
+  ]);
+  const hash = secretSnap.get("birthDateHash") as string | undefined;
+  const ok = !!iso && stuSnap.exists && !!hash && verifyBirthDate(iso, hash);
+  if (!ok) {
+    const left = await recordFailure(key);
+    if (left === 0) {
+      fail("resource-exhausted", `ใส่ข้อมูลผิดครบ ${MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาที`);
+    }
+    fail("permission-denied", `รหัสประจำตัวหรือวันเกิดไม่ถูกต้อง (เหลืออีก ${left} ครั้ง)`);
+  }
+  const data = stuSnap.data() as StudentDoc;
+  if (data.status !== "active") {
+    fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูประจำชั้น");
+  }
+  await clearFailures(key);
+  return { id: studentId, data };
+}
+
+/** เข้าสู่ระบบนักเรียนด้วยรหัสประจำตัว + วันเกิด → custom token */
+export const studentLogin = onCall(callOpts(), async (req) => {
+  const d = obj(req.data);
+  const s = await verifyStudentCredentials(d.studentId, d.birthDate);
+  const token = await issueStudentToken(s.id, s.data);
+  return { token };
+});
+
+async function deleteTempUser(uid: string): Promise<void> {
+  if (uid.startsWith("stu_") || uid.startsWith("kiosk_")) return;
+  try {
+    await auth.deleteUser(uid);
+  } catch (e) {
+    logger.warn("ลบบัญชีชั่วคราวไม่สำเร็จ", { uid, error: String(e) });
+  }
+}
+
+/**
+ * เรียกหลังเข้าสู่ระบบด้วย Google หรืออีเมล/รหัสผ่าน
+ * - ครู: ตั้ง custom claims ตามบทบาท
+ * - นักเรียน (อีเมลโรงเรียน/Gmail ที่ผูกแล้ว): ออก custom token ของบัญชีนักเรียน (uid เดียวกับทางรหัส+วันเกิด)
+ * - Gmail ที่ยังไม่ผูก: ให้ยืนยันด้วยรหัส + วันเกิดเพื่อผูก
+ */
+export const resolveLogin = onCall(callOpts(), async (req) => {
+  const ctx = ctxOf(req);
+  if (ctx.sid) return { type: "student" };
+  if (ctx.kioskId) return { type: "kiosk" };
+  const email = ctx.email;
+  if (!email) fail("failed-precondition", "บัญชีนี้ไม่มีอีเมล ไม่สามารถใช้งานระบบได้");
+  const isGoogle = ctx.provider === "google.com";
+  if (isGoogle && !ctx.emailVerified) fail("failed-precondition", "อีเมล Google นี้ยังไม่ได้รับการยืนยัน");
+
+  const idx = await db.doc(`emailIndex/${email}`).get();
+  if (!idx.exists) {
+    const bootstrap = BOOTSTRAP_ADMIN_EMAIL.value().trim().toLowerCase();
+    if (bootstrap && bootstrap === email && ctx.emailVerified) {
+      const any = await db.collection("teachers").limit(1).get();
+      if (any.empty) {
+        const ref = db.collection("teachers").doc();
+        const t: TeacherDoc = {
+          name: ctx.name ?? email,
+          email,
+          roles: ["admin", "affairs"],
+          homeroomClasses: [],
+          maxDevices: null,
+          active: true,
+          authUids: [ctx.uid],
+        };
+        await db.runTransaction(async (tx) => {
+          tx.set(ref, { ...t, createdAt: FieldValue.serverTimestamp() });
+          tx.set(db.doc(`emailIndex/${email}`), { type: "teacher", teacherId: ref.id });
+        });
+        await auth.setCustomUserClaims(ctx.uid, teacherClaims(ref.id, t));
+        await writeAudit({ actorUid: ctx.uid, actorName: t.name, action: "bootstrap_admin", target: `teachers/${ref.id}` });
+        return { type: "teacher", roles: t.roles, refresh: true };
+      }
+    }
+    if (isGoogle) return { type: "unlinked", email };
+    fail("not-found", "ไม่พบบัญชีนี้ในระบบ กรุณาติดต่อผู้ดูแลระบบ");
+  }
+
+  const type = idx.get("type") as string;
+  if (type === "teacher") {
+    const teacherId = idx.get("teacherId") as string;
+    const tSnap = await db.doc(`teachers/${teacherId}`).get();
+    if (!tSnap.exists) fail("not-found", "ไม่พบข้อมูลครู กรุณาติดต่อผู้ดูแลระบบ");
+    const t = tSnap.data() as TeacherDoc;
+    if (!t.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
+    await syncTeacherClaims(teacherId, t, ctx.uid);
+    return { type: "teacher", roles: t.roles, refresh: true };
+  }
+  if (type === "student") {
+    if (!ctx.emailVerified) fail("failed-precondition", "อีเมลนี้ยังไม่ได้รับการยืนยัน");
+    const studentId = idx.get("studentId") as string;
+    const sSnap = await db.doc(`students/${studentId}`).get();
+    if (!sSnap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
+    const s = sSnap.data() as StudentDoc;
+    if (s.status !== "active") fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูประจำชั้น");
+    const token = await issueStudentToken(studentId, s);
+    await deleteTempUser(ctx.uid);
+    return { type: "student", token };
+  }
+  fail("not-found", "ไม่พบบัญชีนี้ในระบบ");
+});
+
+/** ผูก Gmail ส่วนตัว 1 บัญชีกับนักเรียน หลังยืนยันรหัสประจำตัว + วันเกิด */
+export const linkPersonalEmail = onCall(callOpts(), async (req) => {
+  const ctx = ctxOf(req);
+  if (ctx.provider !== "google.com" || !ctx.email || !ctx.emailVerified) {
+    fail("failed-precondition", "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ต้องการผูกก่อน");
+  }
+  const email = ctx.email;
+  const d = obj(req.data);
+  const existing = await db.doc(`emailIndex/${email}`).get();
+  if (existing.exists) fail("already-exists", "อีเมลนี้ผูกกับบัญชีอื่นในระบบแล้ว");
+  const s = await verifyStudentCredentials(d.studentId, d.birthDate);
+  if (s.data.schoolEmail && s.data.schoolEmail === email) fail("already-exists", "อีเมลนี้เป็นอีเมลโรงเรียนของนักเรียนอยู่แล้ว");
+  const old = s.data.personalEmail;
+  await db.runTransaction(async (tx) => {
+    if (old) tx.delete(db.doc(`emailIndex/${old}`));
+    tx.set(db.doc(`emailIndex/${email}`), { type: "student", studentId: s.id });
+    tx.update(db.doc(`students/${s.id}`), { personalEmail: email, updatedAt: FieldValue.serverTimestamp() });
+  });
+  await writeAudit({
+    actorUid: `stu_${s.id}`,
+    actorName: s.data.fullName,
+    action: "link_personal_email",
+    target: `students/${s.id}`,
+    before: { personalEmail: old ?? null },
+    after: { personalEmail: email },
+  });
+  const token = await issueStudentToken(s.id, { ...s.data, personalEmail: email });
+  await deleteTempUser(ctx.uid);
+  return { token, message: `ผูก ${email} กับบัญชีนักเรียนเรียบร้อยแล้ว` };
+});
+
+/** นักเรียนยกเลิกการผูก Gmail ส่วนตัว */
+export const unlinkPersonalEmail = onCall(callOpts(), async (req) => {
+  const ctx = ctxOf(req);
+  if (!ctx.sid) fail("permission-denied", "เฉพาะนักเรียนเท่านั้น");
+  const ref = db.doc(`students/${ctx.sid}`);
+  const snap = await ref.get();
+  const email = snap.get("personalEmail") as string | undefined;
+  if (!email) return { ok: true };
+  await db.runTransaction(async (tx) => {
+    tx.delete(db.doc(`emailIndex/${email}`));
+    tx.update(ref, { personalEmail: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true, message: "ยกเลิกการผูก Gmail ส่วนตัวแล้ว" };
+});

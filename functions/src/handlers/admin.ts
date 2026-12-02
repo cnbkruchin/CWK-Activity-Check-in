@@ -245,7 +245,7 @@ function validateSettings(input: Record<string, unknown>, cur: AppSettings): App
     schoolName: str(s.schoolName, "ชื่อโรงเรียน", { max: 120 }),
     schoolShortName: str(s.schoolShortName, "ชื่อย่อโรงเรียน", { optional: true, max: 30 }),
     schoolAddress: str(s.schoolAddress, "ที่อยู่โรงเรียน", { optional: true, max: 200 }),
-    logoUrl: str(s.logoUrl, "โลโก้", { optional: true, max: 1000, pattern: /^https:\/\// }),
+    logoUrl: str(s.logoUrl, "โลโก้", { optional: true, max: 400_000, pattern: /^(https:\/\/\S+|data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+)$/ }),
     logoPath: str(s.logoPath, "ตำแหน่งไฟล์โลโก้", { optional: true, max: 200, pattern: /^branding\/[A-Za-z0-9._-]+$/ }),
     themeColor: str(s.themeColor, "สีธีม", { pattern: /^#[0-9a-fA-F]{6}$/ }),
     qr: { rotationSec: n(s.qr.rotationSec, "รอบหมุน QR (วินาที)", 10, 120, true), graceSec: n(s.qr.graceSec, "เวลาผ่อนผัน QR (วินาที)", 0, 120, true) },

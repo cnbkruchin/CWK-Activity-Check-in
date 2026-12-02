@@ -1,0 +1,50 @@
+import { collection, documentId, getDocs, query, where } from "firebase/firestore";
+import { db } from "../firebase";
+import { classSort } from "./labels";
+
+/** ห้องเรียนทั้งหมด เรียง ม.1/1 → ม.6/x */
+export async function loadClasses() {
+  const snap = await getDocs(collection(db, "classes"));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => classSort(a.id, b.id));
+}
+
+export async function loadTeachers() {
+  const snap = await getDocs(collection(db, "teachers"));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name).localeCompare(String(b.name), "th"));
+}
+
+/** นักเรียน (สถานะใช้งาน) ของหลายห้อง */
+export async function studentsOfClasses(classIds, { includeInactive = false } = {}) {
+  const out = [];
+  for (let i = 0; i < classIds.length; i += 30) {
+    const snap = await getDocs(query(collection(db, "students"), where("classId", "in", classIds.slice(i, i + 30))));
+    snap.forEach((d) => {
+      const s = { id: d.id, ...d.data() };
+      if (includeInactive || s.status === "active") out.push(s);
+    });
+  }
+  return out.sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
+}
+
+export async function studentsByIds(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 30) {
+    const snap = await getDocs(query(collection(db, "students"), where(documentId(), "in", ids.slice(i, i + 30))));
+    snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
+  }
+  return out;
+}
+
+/** รายชื่อกลุ่มเป้าหมายของกิจกรรม */
+export async function targetStudents(activity) {
+  const list = await studentsOfClasses(activity.targets ?? []);
+  const extra = (activity.targetStudents ?? []).filter((id) => !list.some((s) => s.studentId === id));
+  if (extra.length) list.push(...(await studentsByIds(extra)).filter((s) => s.status === "active"));
+  return list.sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
+}
+
+export function groupBy(list, key) {
+  const m = {};
+  for (const x of list) (m[x[key]] ??= []).push(x);
+  return m;
+}

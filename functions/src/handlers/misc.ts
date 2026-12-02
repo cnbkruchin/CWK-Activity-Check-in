@@ -5,9 +5,16 @@ import { db, FieldValue, messaging } from "../lib/firebase";
 import { ctxOf } from "../lib/ctx";
 import { obj, str } from "../lib/validate";
 import { topicsFor } from "../lib/notify";
+import { getSettings } from "../lib/settings";
 
 /** เวลาเซิร์ฟเวอร์ (ใช้ปรับนาฬิกาฝั่ง client) */
 export const serverTime = onCall(callOpts(), () => ({ now: Date.now() }));
+
+/** ค่าตั้งค่าที่มีผลจริง (รวมค่าเริ่มต้น) ใช้เมื่อผู้ดูแลระบบยังไม่เคยบันทึกหน้าตั้งค่า */
+export const getAppSettings = onCall(callOpts(), async (req) => {
+  ctxOf(req);
+  return getSettings();
+});
 
 /** ลงทะเบียน Web Push token และสมัครหัวข้อตามบทบาท/ห้อง */
 export const registerPushToken = onCall(callOpts(), async (req) => {

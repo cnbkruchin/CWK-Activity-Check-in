@@ -23,7 +23,6 @@ const PROJECT_ID = "demo-cwk-activity";
 let env;
 
 const STUDENT = { roles: ["student"], sid: "10001", classId: "m1-1", grade: 1 };
-const OTHER_STUDENT = { roles: ["student"], sid: "10002", classId: "m1-2", grade: 1 };
 const HOMEROOM = { roles: ["homeroom"], tid: "t-home", hc: ["m1-1"] };
 const OWNER = { roles: ["activity_owner"], tid: "t-owner", hc: [] };
 const OTHER_OWNER = { roles: ["activity_owner"], tid: "t-owner2", hc: [] };

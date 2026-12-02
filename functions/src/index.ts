@@ -31,4 +31,4 @@ export { upsertSemester, processSemester, adjustPoints, refreshClassResults } fr
 export { importStudents, upsertTeacher, setStudentStatus, saveSettings } from "./handlers/admin";
 export { dailyReport, runDailyReport, exportBehaviorScores } from "./handlers/reports";
 export { autoCloseActivities, nightlyProcessing, dailyCleanup } from "./handlers/scheduled";
-export { serverTime, registerPushToken, unregisterPushToken } from "./handlers/misc";
+export { serverTime, getAppSettings, registerPushToken, unregisterPushToken } from "./handlers/misc";

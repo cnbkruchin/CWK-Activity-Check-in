@@ -139,6 +139,7 @@ describe("จำกัดจำนวนเครื่อง", () => {
   });
 
   it("ผู้ดูแลระบบบังคับออกจากระบบได้ทุก session", async () => {
+    expect((await artdb.ref("presence/uid-t-owner").get()).numChildren()).toBe(2);
     await affairs.call("endSession", { uid: "uid-t-owner", all: true, reason: "ทดสอบ" });
     expect((await artdb.ref("presence/uid-t-owner").get()).exists()).toBe(false);
   });
@@ -371,6 +372,7 @@ describe("ความยินยอมและข้อมูลใบหน�
   });
   it("นักเรียนขอย้ายเครื่อง ครูประจำชั้นอนุมัติแล้วผูกเครื่องใหม่", async () => {
     await student.call("requestDeviceTransfer", { deviceId: "dev-new-9999", label: "Android ใหม่" });
+    expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(true);
     await owner.call("reviewDeviceTransfer", { studentId: "10001", approve: true });
     expect((await adb.doc("students/10001").get()).get("boundDeviceId")).toBe("dev-new-9999");
     expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(false);

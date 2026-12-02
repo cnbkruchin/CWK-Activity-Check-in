@@ -16,7 +16,7 @@ const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? "127.0.0.1:9000";
 if (getAdminApps().length === 0) {
   initAdmin({
     projectId: PROJECT_ID,
-    databaseURL: `http://${DB_HOST}?ns=${PROJECT_ID}-default-rtdb`,
+    databaseURL: `http://${DB_HOST}?ns=${PROJECT_ID}`,
     storageBucket: `${PROJECT_ID}.appspot.com`,
   });
 }

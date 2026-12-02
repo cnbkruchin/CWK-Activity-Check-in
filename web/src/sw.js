@@ -1,0 +1,92 @@
+// Service Worker: precache แอป, แคชโมเดลใบหน้า/ฟอนต์/แผนที่ และรับ Web Push (FCM)
+import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
+import { NavigationRoute, registerRoute } from "workbox-routing";
+import { CacheFirst, StaleWhileRevalidate } from "workbox-strategies";
+import { ExpirationPlugin } from "workbox-expiration";
+import { CacheableResponsePlugin } from "workbox-cacheable-response";
+import { initializeApp } from "firebase/app";
+import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
+
+precacheAndRoute(self.__WB_MANIFEST);
+cleanupOutdatedCaches();
+
+registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/__\//, /^\/api\//] }));
+
+const DAY = 24 * 60 * 60;
+
+// โมเดลใบหน้า (~6.8 MB) โหลดครั้งแรกแล้วเก็บไว้ใช้ออฟไลน์
+registerRoute(
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith("/models/"),
+  new CacheFirst({
+    cacheName: "face-models-v1",
+    plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 180 * DAY })],
+  }),
+);
+
+// ฟอนต์ TH Sarabun New สำหรับสร้าง PDF
+registerRoute(
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith("/fonts/"),
+  new CacheFirst({
+    cacheName: "pdf-fonts-v1",
+    plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 365 * DAY })],
+  }),
+);
+
+// แผนที่ OpenStreetMap
+registerRoute(
+  ({ url }) => url.hostname.endsWith("tile.openstreetmap.org"),
+  new StaleWhileRevalidate({
+    cacheName: "osm-tiles",
+    plugins: [new CacheableResponsePlugin({ statuses: [0, 200] }), new ExpirationPlugin({ maxEntries: 400, maxAgeSeconds: 14 * DAY })],
+  }),
+);
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
+});
+
+// ---------- Web Push ----------
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+};
+
+if (import.meta.env.VITE_USE_EMULATORS !== "true" && firebaseConfig.apiKey) {
+  try {
+    const messaging = getMessaging(initializeApp(firebaseConfig));
+    onBackgroundMessage(messaging, (payload) => {
+      // ข้อความที่มี notification จะถูกแสดงโดย FCM อัตโนมัติ
+      if (payload.notification) return;
+      const data = payload.data ?? {};
+      self.registration.showNotification(data.title ?? "CWK เช็กอิน", {
+        body: data.body ?? "",
+        icon: "/icons/icon-192.png",
+        badge: "/icons/badge-72.png",
+        lang: "th",
+        data: { link: data.link ?? "/" },
+      });
+    });
+  } catch (e) {
+    console.warn("ตั้งค่า Web Push ไม่สำเร็จ", e);
+  }
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const link = event.notification.data?.link ?? event.notification.data?.FCM_MSG?.data?.link ?? "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ("focus" in c) {
+          c.navigate(link);
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(link);
+    }),
+  );
+});

@@ -24,5 +24,6 @@
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.74.0",
     "vue-eslint-parser": "^10.5.1"
-  }
+  },
+  "type": "module"
 }

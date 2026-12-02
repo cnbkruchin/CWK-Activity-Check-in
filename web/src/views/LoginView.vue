@@ -1,0 +1,127 @@
+<template>
+  <main class="container narrow login">
+    <div class="center hero">
+      <img :src="state.publicSettings.logoUrl || '/icons/icon-192.png'" alt="โลโก้โรงเรียน" width="88" height="88" />
+      <h1>{{ state.publicSettings.schoolName }}</h1>
+      <p class="muted">ระบบบันทึกการเข้าร่วมกิจกรรม งานกิจการนักเรียน</p>
+    </div>
+
+    <div v-if="state.user && !state.ready" class="card center"><div class="spinner dark"></div></div>
+
+    <!-- Gmail ส่วนตัวที่ยังไม่ผูก -->
+    <form v-else-if="state.kind === 'unlinked'" class="card stack" @submit.prevent="doLink">
+      <h2>ผูก Gmail ส่วนตัวกับบัญชีนักเรียน</h2>
+      <p class="small">
+        อีเมล <strong>{{ state.unlinkedEmail }}</strong> ยังไม่อยู่ในระบบ หากเป็น Gmail ส่วนตัวของนักเรียน
+        ยืนยันตัวตนด้วยรหัสประจำตัว + วันเกิด เพื่อผูก (ผูกได้ 1 บัญชี)
+      </p>
+      <label class="field">รหัสประจำตัวนักเรียน
+        <input v-model="sid" inputmode="numeric" autocomplete="username" maxlength="15" required />
+      </label>
+      <div class="field"><span>วันเกิด</span><BirthDateInput v-model="birth" /></div>
+      <p v-if="err" class="err">{{ err }}</p>
+      <button class="btn primary block xl" :disabled="busy || !birth">ยืนยันและผูกบัญชี</button>
+      <button class="btn ghost" type="button" @click="cancelLink">ใช้บัญชีอื่น</button>
+      <p class="small muted">หากเป็นครู กรุณาติดต่อผู้ดูแลระบบเพื่อเพิ่มอีเมลนี้</p>
+    </form>
+
+    <template v-else>
+      <div class="tabs" role="tablist">
+        <button :class="{ active: tab === 'student' }" type="button" role="tab" @click="tab = 'student'">นักเรียน</button>
+        <button :class="{ active: tab === 'teacher' }" type="button" role="tab" @click="tab = 'teacher'">ครู/บุคลากร</button>
+      </div>
+
+      <section v-if="tab === 'student'" class="card stack">
+        <button class="btn primary block xl" type="button" :disabled="busy" @click="google">
+          <span aria-hidden="true">G</span> เข้าสู่ระบบด้วย Google
+        </button>
+        <p class="small muted center">ใช้อีเมลโรงเรียน หรือ Gmail ส่วนตัวที่ผูกไว้แล้ว</p>
+        <hr />
+        <form class="stack" @submit.prevent="studentLoginSubmit">
+          <h3>หรือใช้รหัสประจำตัว + วันเกิด</h3>
+          <label class="field">รหัสประจำตัวนักเรียน
+            <input v-model="sid" inputmode="numeric" autocomplete="username" maxlength="15" required />
+          </label>
+          <div class="field"><span>วันเกิด</span><BirthDateInput v-model="birth" /></div>
+          <button class="btn block" :disabled="busy || !sid || !birth">เข้าสู่ระบบ</button>
+        </form>
+      </section>
+
+      <section v-else class="card stack">
+        <button class="btn primary block xl" type="button" :disabled="busy" @click="google">
+          <span aria-hidden="true">G</span> เข้าสู่ระบบด้วย Google
+        </button>
+        <hr />
+        <form class="stack" @submit.prevent="teacherSubmit">
+          <h3>หรือใช้อีเมล + รหัสผ่าน</h3>
+          <label class="field">อีเมล
+            <input v-model="email" type="email" autocomplete="username" required />
+          </label>
+          <label class="field">รหัสผ่าน
+            <input v-model="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button class="btn block" :disabled="busy">เข้าสู่ระบบ</button>
+          <button class="btn ghost sm" type="button" :disabled="busy" @click="forgot">ลืมรหัสผ่าน</button>
+        </form>
+      </section>
+
+      <p v-if="err || state.loginError" class="alert bad">{{ err || state.loginError }}</p>
+      <p v-if="info" class="alert ok">{{ info }}</p>
+      <p v-if="busy" class="center"><span class="spinner dark"></span></p>
+
+      <InstallHint />
+      <p class="center small"><RouterLink to="/kiosk">เปิดโหมด iPad ส่วนกลาง (kiosk)</RouterLink></p>
+    </template>
+  </main>
+</template>
+
+<script setup>
+import { ref } from "vue";
+import BirthDateInput from "../components/BirthDateInput.vue";
+import InstallHint from "../components/InstallHint.vue";
+import { linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword, signOut, state } from "../lib/state";
+import { errorText } from "../lib/api";
+import { toast } from "../lib/toast";
+
+const tab = ref("student");
+const sid = ref("");
+const birth = ref("");
+const email = ref("");
+const password = ref("");
+const busy = ref(false);
+const err = ref("");
+const info = ref("");
+
+async function run(fn) {
+  err.value = "";
+  info.value = "";
+  state.loginError = null;
+  busy.value = true;
+  try {
+    await fn();
+  } catch (e) {
+    err.value = e?.message && /[\u0E00-\u0E7F]/.test(e.message) ? e.message : errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+const google = () => run(loginGoogle);
+const studentLoginSubmit = () => run(() => loginStudent(sid.value, birth.value));
+const teacherSubmit = () => run(() => loginTeacherEmail(email.value, password.value));
+const doLink = () => run(async () => toast(await linkGmail(sid.value, birth.value), "ok"));
+const cancelLink = () => run(() => signOut());
+const forgot = () =>
+  run(async () => {
+    if (!email.value) throw new Error("กรุณากรอกอีเมลก่อนกด ลืมรหัสผ่าน");
+    await resetPassword(email.value);
+    info.value = "ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว";
+  });
+</script>
+
+<style scoped>
+.login { padding-top: 28px; }
+.hero img { border-radius: 20px; background: #fff; box-shadow: var(--shadow); object-fit: contain; }
+.hero h1 { margin-top: 12px; }
+hr { border: 0; border-top: 1px solid var(--line); width: 100%; }
+</style>

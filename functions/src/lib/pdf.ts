@@ -20,6 +20,7 @@ pdfmake.setUrlAccessPolicy(() => false);
 
 /** โหลดโลโก้จาก Storage เป็น data URL (ถ้าไม่มีคืน null) */
 export async function loadLogo(settings: AppSettings): Promise<string | null> {
+  if (/^data:image\/(png|jpeg);base64,/.test(settings.logoUrl)) return settings.logoUrl;
   if (!settings.logoPath) return null;
   try {
     const file = bucket().file(settings.logoPath);

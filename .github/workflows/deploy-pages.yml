@@ -1,0 +1,105 @@
+# ไฟล์ต้นแบบ: คัดลอกไปไว้ที่ .github/workflows/deploy-pages.yml (ดู docs/07-โฮสต์บน-GitHub-Pages.md หัวข้อ 1)
+#
+# Build PWA แล้ว deploy ขึ้น GitHub Pages
+# ส่วน backend (Cloud Functions, Firestore, RTDB, Storage) ยังอยู่บน Firebase: deploy ด้วย `npm run deploy:backend`
+#
+# ต้องตั้งค่าก่อนใช้งาน (ดู docs/07-โฮสต์บน-GitHub-Pages.md):
+#   Settings → Pages → Build and deployment → Source: GitHub Actions
+#   Settings → Secrets and variables → Actions → Variables: VITE_FIREBASE_* และอื่น ๆ
+name: Deploy PWA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: ตรวจโค้ด (lint, typecheck, unit test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+            web/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: functions
+      - run: npm ci
+        working-directory: web
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:unit
+
+  build:
+    name: Build PWA
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      VITE_USE_EMULATORS: "false"
+      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_DATABASE_URL: ${{ vars.VITE_FIREBASE_DATABASE_URL }}
+      VITE_RECAPTCHA_ENTERPRISE_KEY: ${{ vars.VITE_RECAPTCHA_ENTERPRISE_KEY }}
+      VITE_FCM_VAPID_KEY: ${{ vars.VITE_FCM_VAPID_KEY }}
+      # project site: /<ชื่อ repo>/ · ถ้าใช้โดเมนของโรงเรียน (custom domain) ตั้งตัวแปร PAGES_BASE_PATH เป็น /
+      VITE_BASE_PATH: ${{ vars.PAGES_BASE_PATH || format('/{0}/', github.event.repository.name) }}
+    steps:
+      - name: ตรวจค่าที่จำเป็น
+        run: |
+          missing=""
+          for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET \
+                   VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID VITE_FIREBASE_DATABASE_URL; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::ยังไม่ได้ตั้ง Repository variables:$missing (Settings → Secrets and variables → Actions → Variables)"
+            exit 1
+          fi
+          if [ -z "$VITE_RECAPTCHA_ENTERPRISE_KEY" ]; then echo "::warning::ยังไม่ได้ตั้ง VITE_RECAPTCHA_ENTERPRISE_KEY (App Check) Cloud Functions จะปฏิเสธคำขอถ้าเปิด ENFORCE_APP_CHECK"; fi
+          if [ -z "$VITE_FCM_VAPID_KEY" ]; then echo "::warning::ยังไม่ได้ตั้ง VITE_FCM_VAPID_KEY ปุ่มเปิดการแจ้งเตือนจะใช้ไม่ได้"; fi
+          echo "base path: $VITE_BASE_PATH"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build:pages
+        working-directory: web
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+          include-hidden-files: true
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,5 +1,7 @@
 # โฮสต์เว็บแอปบน GitHub Pages
 
+> วิธีที่ง่ายที่สุดคือใช้ Firebase Hosting ผ่าน [ติดตั้งแบบง่าย](00-ติดตั้งแบบง่าย.md) (คำสั่งเดียว) คู่มือนี้สำหรับกรณีที่ต้องการให้หน้าเว็บอยู่บน GitHub Pages โดยเฉพาะ ซึ่งมีขั้นตอนเพิ่มประมาณ 6 ขั้น
+
 ใช้ GitHub Pages โฮสต์ **หน้าเว็บ (PWA)** แทน Firebase Hosting ส่วน **backend ยังอยู่บน Firebase** ทั้งหมด (Cloud Functions, Firestore, Realtime Database, Storage, Authentication, App Check, Cloud Messaging) จึงยังต้องทำขั้นที่ 2–6 ของ [คู่มือติดตั้ง](01-คู่มือติดตั้ง.md) ให้ครบ
 
 ```

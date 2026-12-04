@@ -1,0 +1,657 @@
+#!/usr/bin/env node
+// ติดตั้งระบบ CWK Activity Check-in ลงโปรเจกต์ Firebase แบบอัตโนมัติ (รันซ้ำได้ ขั้นที่ทำแล้วจะข้าม)
+//
+//   node scripts/install.mjs                 ถามทีละข้อ
+//   node scripts/install.mjs --project ID --admin you@gmail.com --yes
+//
+// สิ่งที่ทำให้อัตโนมัติ: ติดตั้ง dependencies, เลือก/สร้างโปรเจกต์, ตรวจแพ็กเกจ Blaze, เปิด API,
+// สร้าง Web app, Firestore, Realtime Database, Storage, Hosting site, secret ของ QR, App Check,
+// Budget alert, เปิด Google/อีเมล Sign-in, เขียนไฟล์ค่า .env และ deploy ทั้งระบบ
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const REGION = "asia-southeast1";
+export const APP_DISPLAY_NAME = "CWK Check-in";
+export const BUDGET_NAME = "CWK Activity Check-in";
+export const RECAPTCHA_NAME = "CWK Check-in App Check";
+export const INSTALL_CONFIG = "firebase.install.json";
+
+/** API ที่เปิดได้โดยไม่ต้องมีบัญชีเรียกเก็บเงิน */
+export const FREE_APIS = [
+  "cloudbilling.googleapis.com",
+  "firestore.googleapis.com",
+  "firebasedatabase.googleapis.com",
+  "firebasestorage.googleapis.com",
+  "storage.googleapis.com",
+  "identitytoolkit.googleapis.com",
+  "firebasehosting.googleapis.com",
+  "firebaserules.googleapis.com",
+  "firebaseappcheck.googleapis.com",
+  "fcm.googleapis.com",
+  "fcmregistrations.googleapis.com",
+  "firebaseinstallations.googleapis.com",
+];
+/** API ที่ต้องเปิดหลังเปิดแพ็กเกจ Blaze */
+export const BILLED_APIS = [
+  "cloudfunctions.googleapis.com",
+  "cloudbuild.googleapis.com",
+  "artifactregistry.googleapis.com",
+  "run.googleapis.com",
+  "eventarc.googleapis.com",
+  "pubsub.googleapis.com",
+  "cloudscheduler.googleapis.com",
+  "secretmanager.googleapis.com",
+  "recaptchaenterprise.googleapis.com",
+  "billingbudgets.googleapis.com",
+];
+
+// ---------------------------------------------------------------- ส่วนที่ทดสอบได้ (ไม่แตะเครือข่าย)
+
+export function parseArgs(argv) {
+  const o = { yes: false, appCheck: true, budget: true, deploy: true, enforceAppCheck: true };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) throw new Error(`ตัวเลือก ${a} ต้องมีค่า`);
+      return v;
+    };
+    if (a === "--project" || a === "-p") o.project = next();
+    else if (a === "--admin") o.admin = next();
+    else if (a === "--budget") o.budgetAmount = next();
+    else if (a === "--vapid") o.vapid = next();
+    else if (a === "--yes" || a === "-y") o.yes = true;
+    else if (a === "--no-app-check") o.appCheck = false;
+    else if (a === "--app-check-monitor") o.enforceAppCheck = false;
+    else if (a === "--no-budget") o.budget = false;
+    else if (a === "--skip-deploy") o.deploy = false;
+    else if (a === "--help" || a === "-h") o.help = true;
+    else throw new Error(`ไม่รู้จักตัวเลือก ${a} (ดู --help)`);
+  }
+  return o;
+}
+
+export const HELP = `ติดตั้งระบบ CWK Activity Check-in ลง Firebase
+
+  node scripts/install.mjs [ตัวเลือก]
+
+ตัวเลือก
+  --project <id>         Project ID ของ Firebase (ไม่ใส่ = เลือกจากรายการ หรือสร้างใหม่)
+  --admin <email>        Gmail ของผู้ดูแลระบบคนแรก (ไม่ใส่ = บัญชีที่เข้าสู่ระบบอยู่)
+  --budget <จำนวน>       งบแจ้งเตือนรายเดือน ในสกุลเงินของบัญชีเรียกเก็บเงิน (ค่าเริ่มต้น 300 บาท)
+  --vapid <key>          Web Push key pair (ใส่ภายหลังได้ด้วยการรันซ้ำ)
+  --yes                  ใช้ค่าเริ่มต้นทุกข้อ ไม่ถามซ้ำ
+  --no-app-check         ไม่ตั้งค่า App Check
+  --app-check-monitor    ตั้ง App Check แต่ยังไม่บังคับใน Cloud Functions
+  --no-budget            ไม่สร้าง Budget alert
+  --skip-deploy          ตั้งค่าทุกอย่างแต่ยังไม่ deploy
+`;
+
+export function isValidProjectId(id) {
+  return typeof id === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id);
+}
+
+export const isValidEmail = (e) => typeof e === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+export function rtdbUrl(projectId) {
+  return `https://${projectId}-default-rtdb.${REGION}.firebasedatabase.app`;
+}
+
+export function projectNumberFromAppId(appId) {
+  const n = String(appId ?? "").split(":")[1];
+  return /^\d+$/.test(n ?? "") ? n : null;
+}
+
+/** web/.env.production.local */
+export function webEnvFile(cfg, { recaptchaKey = "", vapidKey = "" } = {}) {
+  const p = cfg.projectId;
+  const lines = {
+    VITE_USE_EMULATORS: "false",
+    VITE_FIREBASE_API_KEY: cfg.apiKey,
+    // ใช้โดเมน Hosting เพื่อให้ Google Sign-In แบบ redirect ทำงานบน iPhone
+    VITE_FIREBASE_AUTH_DOMAIN: `${p}.web.app`,
+    VITE_FIREBASE_PROJECT_ID: p,
+    VITE_FIREBASE_STORAGE_BUCKET: cfg.storageBucket || `${p}.firebasestorage.app`,
+    VITE_FIREBASE_MESSAGING_SENDER_ID: cfg.messagingSenderId,
+    VITE_FIREBASE_APP_ID: cfg.appId,
+    VITE_FIREBASE_DATABASE_URL: cfg.databaseURL || rtdbUrl(p),
+    VITE_RECAPTCHA_ENTERPRISE_KEY: recaptchaKey,
+    VITE_FCM_VAPID_KEY: vapidKey,
+  };
+  return `# สร้างโดย scripts/install.mjs (${new Date().toISOString().slice(0, 10)})\n${Object.entries(lines)
+    .map(([k, v]) => `${k}=${v ?? ""}`)
+    .join("\n")}\n`;
+}
+
+/** functions/.env.<projectId> */
+export function functionsEnvFile({ projectId, adminEmail, enforceAppCheck }) {
+  return [
+    "# สร้างโดย scripts/install.mjs",
+    `APP_URL=https://${projectId}.web.app`,
+    `BOOTSTRAP_ADMIN_EMAIL=${adminEmail}`,
+    `ENFORCE_APP_CHECK=${enforceAppCheck ? "true" : "false"}`,
+    "",
+  ].join("\n");
+}
+
+/** firebase.json + ส่วน auth (เปิด Google และอีเมล/รหัสผ่าน) สำหรับ deploy ครั้งนี้ */
+export function installConfig(base, { projectId, schoolName, supportEmail }) {
+  return {
+    ...base,
+    auth: {
+      providers: {
+        emailPassword: true,
+        googleSignIn: {
+          oAuthBrandDisplayName: schoolName,
+          supportEmail,
+          authorizedRedirectUris: [`https://${projectId}.firebaseapp.com/__/auth/handler`, `https://${projectId}.web.app/__/auth/handler`],
+        },
+      },
+    },
+  };
+}
+
+export function defaultBudget(currency) {
+  return { THB: 300, USD: 10, EUR: 10, JPY: 1500 }[currency] ?? 300;
+}
+
+// ---------------------------------------------------------------- ขั้นตอนติดตั้ง
+
+/**
+ * io: { log, ok, warn, fail, ask(q, def), pause(msg), fb(args, opts), account(), enableApis, billingInfo,
+ *       billingCurrency, rtdb: { list, createDefault }, storageBucket, createStorageBucket, setupAppCheck,
+ *       ensureBudget, readFile, writeFile, needsInstall(dir), npmCi(dir), sleep }
+ */
+export async function runInstall(o, io) {
+  const todo = [];
+  const done = [];
+  const total = 12;
+  let n = 0;
+  const step = (title) => io.log(`\n[${++n}/${total}] ${title}`);
+
+  // 1) dependencies
+  step("ติดตั้งโปรแกรมที่ระบบต้องใช้");
+  for (const dir of [".", "functions", "web"]) {
+    if (io.needsInstall(dir)) await io.npmCi(dir);
+  }
+  io.ok("พร้อม");
+
+  // 2) เข้าสู่ระบบ Google
+  step("ตรวจบัญชี Google");
+  const accountEmail = await io.account();
+  io.ok(accountEmail ? `ใช้บัญชี ${accountEmail}` : "เข้าสู่ระบบแล้ว");
+
+  // 3) โปรเจกต์
+  step("เลือกโปรเจกต์ Firebase");
+  let project = o.project;
+  if (!project) {
+    const list = io.fb(["projects:list"], { json: true });
+    const projects = list.ok ? list.result ?? [] : [];
+    if (projects.length) {
+      io.log("โปรเจกต์ที่มีอยู่:");
+      projects.forEach((p, i) => io.log(`  ${i + 1}) ${p.projectId}  (${p.displayName ?? ""})`));
+    }
+    const ans = await io.ask(
+      projects.length ? "พิมพ์หมายเลขโปรเจกต์ หรือพิมพ์ Project ID ใหม่เพื่อสร้าง" : "พิมพ์ Project ID ที่ต้องการสร้าง (a-z ตัวเลข และ - ยาว 6–30 ตัว เช่น cwk-checkin-2569)",
+      projects.length === 1 ? "1" : "",
+    );
+    const idx = Number(ans);
+    project = Number.isInteger(idx) && idx >= 1 && idx <= projects.length ? projects[idx - 1].projectId : ans.trim();
+    if (!projects.some((p) => p.projectId === project)) {
+      if (!isValidProjectId(project)) throw new Error("Project ID ไม่ถูกต้อง (ใช้ a-z ตัวเลข และ - ยาว 6–30 ตัว ขึ้นต้นด้วยตัวอักษร)");
+      io.log(`กำลังสร้างโปรเจกต์ ${project} …`);
+      const r = io.fb(["projects:create", project, "--display-name", "CWK Activity Check-in"], { inherit: true });
+      if (!r.ok) {
+        throw new Error(
+          "สร้างโปรเจกต์ไม่สำเร็จ ให้สร้างที่ https://console.firebase.google.com (Add project) แล้วรันคำสั่งนี้อีกครั้ง",
+        );
+      }
+      done.push(`สร้างโปรเจกต์ ${project}`);
+    }
+  }
+  if (!isValidProjectId(project)) throw new Error(`Project ID "${project}" ไม่ถูกต้อง`);
+  io.setProject?.(project);
+  io.ok(`โปรเจกต์ ${project}`);
+
+  // 4) แพ็กเกจ Blaze
+  step("ตรวจแพ็กเกจ Blaze (จำเป็นสำหรับ Cloud Functions)");
+  await io.enableApis(project, FREE_APIS).catch((e) => io.warn(`เปิด API พื้นฐานไม่สำเร็จ: ${e.message}`));
+  const readBilling = () =>
+    io.billingInfo(project).catch((e) => {
+      throw new Error(`อ่านข้อมูลโปรเจกต์ ${project} ไม่ได้ (${e.message}) ตรวจว่า Project ID ถูกต้อง และบัญชีที่ใช้เป็น Owner ของโปรเจกต์`);
+    });
+  let billing = await readBilling();
+  while (!billing.billingEnabled) {
+    io.warn("โปรเจกต์นี้ยังไม่ได้เปิดแพ็กเกจ Blaze");
+    io.log(`  เปิดลิงก์นี้ → Modify plan → Blaze → ผูกบัตร/บัญชีเรียกเก็บเงิน:\n  https://console.firebase.google.com/project/${project}/usage/details`);
+    if (o.yes) throw new Error("ต้องเปิดแพ็กเกจ Blaze ก่อน แล้วรันคำสั่งนี้อีกครั้ง");
+    await io.pause("เปิด Blaze เสร็จแล้วกด Enter เพื่อตรวจอีกครั้ง");
+    billing = await readBilling();
+  }
+  io.ok("เปิดแพ็กเกจ Blaze แล้ว");
+
+  // คำถามทั้งหมดถามตอนนี้ แล้วปล่อยให้ทำงานอัตโนมัติจนจบ
+  const adminEmail = o.admin ?? (o.yes && accountEmail ? accountEmail : await io.ask("Gmail ของผู้ดูแลระบบคนแรก (ใช้เข้าสู่ระบบด้วย Google ครั้งแรก)", accountEmail ?? ""));
+  if (!isValidEmail(adminEmail)) throw new Error("อีเมลผู้ดูแลระบบไม่ถูกต้อง");
+  let budgetAmount = null;
+  let currency = "";
+  if (o.budget && billing.billingAccountName) {
+    currency = (await io.billingCurrency(billing.billingAccountName).catch(() => "")) || "";
+    const def = String(o.budgetAmount ?? defaultBudget(currency));
+    const ans = o.budgetAmount ?? (o.yes ? def : await io.ask(`งบแจ้งเตือนค่าใช้จ่ายรายเดือน (${currency || "สกุลเงินของบัญชี"}) — แจ้งเตือนทางอีเมลที่ 50%, 90%, 100%`, def));
+    budgetAmount = Number(ans);
+    if (!(budgetAmount > 0)) budgetAmount = null;
+  }
+  const vapidKey =
+    o.vapid ??
+    (o.yes
+      ? ""
+      : await io.ask(
+          `(ไม่บังคับ) Web Push key สำหรับการแจ้งเตือน — คัดลอกจาก https://console.firebase.google.com/project/${project}/settings/cloudmessaging (Web Push certificates → Generate key pair) หรือกด Enter เพื่อข้าม`,
+          "",
+        ));
+  io.log("\nตอบคำถามครบแล้ว ต่อจากนี้ระบบทำงานเองประมาณ 10–20 นาที\n");
+
+  // 5) เปิด API
+  step("เปิดบริการที่จำเป็น");
+  await io.enableApis(project, BILLED_APIS).then(
+    () => io.ok("เปิดแล้ว"),
+    (e) => io.warn(`เปิดบางบริการไม่สำเร็จ (${e.message}) การ deploy จะลองเปิดให้อีกครั้ง`),
+  );
+
+  // 6) Web app
+  step("สร้าง Web app และอ่านค่าตั้งค่า");
+  let apps = io.fb(["apps:list", "WEB", "--project", project], { json: true });
+  let app = (apps.result ?? []).find((a) => a.displayName === APP_DISPLAY_NAME) ?? (apps.result ?? [])[0];
+  if (!app) {
+    const c = io.fb(["apps:create", "WEB", APP_DISPLAY_NAME, "--project", project, "--non-interactive"], { json: true });
+    if (!c.ok) throw new Error(`สร้าง Web app ไม่สำเร็จ: ${c.error}`);
+    app = c.result;
+    done.push("สร้าง Web app");
+  }
+  io.ok(`Web app ${app.appId}`);
+
+  // 7) Firestore
+  step(`สร้างฐานข้อมูล Firestore (${REGION})`);
+  if (io.fb(["firestore:databases:get", "(default)", "--project", project], { json: true }).ok) {
+    io.ok("มีอยู่แล้ว");
+  } else {
+    const r = io.fb(["firestore:databases:create", "(default)", "--location", REGION, "--project", project], { json: true });
+    if (r.ok) {
+      io.ok("สร้างแล้ว");
+      done.push("สร้าง Firestore");
+    } else {
+      throw new Error(`สร้าง Firestore ไม่สำเร็จ: ${r.error}\nสร้างเองได้ที่ https://console.firebase.google.com/project/${project}/firestore (เลือก ${REGION}) แล้วรันอีกครั้ง`);
+    }
+  }
+
+  // 8) Realtime Database (นับเครื่องที่ออนไลน์)
+  step(`สร้าง Realtime Database (${REGION})`);
+  const instances = await io.rtdb.list(project).catch(() => []);
+  let databaseURL = instances.find((i) => i.type === "DEFAULT_DATABASE" || i.type === "default_database")?.databaseUrl ?? instances[0]?.databaseUrl;
+  if (databaseURL) {
+    io.ok(`มีอยู่แล้ว ${databaseURL}`);
+  } else {
+    try {
+      const inst = await io.rtdb.createDefault(project);
+      databaseURL = inst?.databaseUrl ?? rtdbUrl(project);
+      io.ok(`สร้างแล้ว ${databaseURL}`);
+      done.push("สร้าง Realtime Database");
+    } catch (e) {
+      io.warn(`สร้างอัตโนมัติไม่สำเร็จ (${e.message})`);
+      io.log(`  เปิด https://console.firebase.google.com/project/${project}/database → Create database → Singapore (${REGION}) → Locked mode`);
+      if (o.yes) throw new Error("ต้องสร้าง Realtime Database ก่อน แล้วรันอีกครั้ง");
+      await io.pause("สร้างเสร็จแล้วกด Enter");
+      databaseURL = rtdbUrl(project);
+    }
+  }
+
+  // 9) Storage
+  step(`เปิด Cloud Storage (${REGION})`);
+  let bucket = await io.storageBucket(project).catch(() => null);
+  if (!bucket) {
+    bucket = await io.createStorageBucket(project).catch((e) => {
+      io.warn(`สร้างอัตโนมัติไม่สำเร็จ (${e.message})`);
+      return null;
+    });
+    if (bucket) done.push("เปิด Cloud Storage");
+  }
+  while (!bucket) {
+    io.log(`  เปิด https://console.firebase.google.com/project/${project}/storage → Get started → Production mode → location ${REGION.toUpperCase()}`);
+    if (o.yes) throw new Error("ต้องเปิด Cloud Storage ก่อน แล้วรันอีกครั้ง");
+    await io.pause("เปิดเสร็จแล้วกด Enter");
+    bucket = await io.storageBucket(project).catch(() => null);
+  }
+  io.ok(`bucket ${bucket}`);
+
+  // 10) Hosting site + secret
+  step("เตรียม Hosting และ secret สำหรับลงลายมือชื่อ QR");
+  const sites = io.fb(["hosting:sites:list", "--project", project], { json: true });
+  if (!(sites.result?.sites ?? []).some((s) => s.type === "DEFAULT_SITE")) {
+    const r = io.fb(["hosting:sites:create", project, "--project", project, "--non-interactive"], { json: true });
+    if (r.ok) done.push(`สร้าง Hosting site ${project}.web.app`);
+    else io.warn("สร้าง Hosting site ไม่สำเร็จ ตอน deploy ระบบจะถามชื่อเว็บไซต์ให้ตั้งเอง");
+  }
+  if (io.fb(["functions:secrets:get", "QR_HMAC_SECRET", "--project", project], { json: true }).ok) {
+    io.ok("มี secret QR_HMAC_SECRET แล้ว (ไม่เปลี่ยน เพื่อให้บัตร QR เดิมใช้ได้)");
+  } else {
+    const r = io.fb(["functions:secrets:set", "QR_HMAC_SECRET", "--project", project, "--data-file", "-", "--non-interactive"], {
+      input: randomBytes(48).toString("base64url"),
+    });
+    if (!r.ok) throw new Error(`ตั้ง secret ไม่สำเร็จ: ${r.err || r.out}`);
+    io.ok("สร้าง secret QR_HMAC_SECRET แล้ว");
+    done.push("สร้าง secret ของ QR");
+  }
+
+  // 11) App Check + Budget
+  step("ตั้งค่า App Check และการแจ้งเตือนค่าใช้จ่าย");
+  let recaptchaKey = "";
+  if (o.appCheck) {
+    try {
+      recaptchaKey = await io.setupAppCheck(project, app.appId);
+      io.ok(`App Check (reCAPTCHA Enterprise) site key ${recaptchaKey}`);
+      done.push("ตั้งค่า App Check");
+    } catch (e) {
+      io.warn(`ตั้ง App Check ไม่สำเร็จ (${e.message}) ระบบยังใช้งานได้ แต่จะยังไม่บังคับ App Check`);
+      todo.push(`ตั้ง App Check ภายหลังตามคู่มือติดตั้งหัวข้อ 5.5 แล้วรันคำสั่งติดตั้งซ้ำ`);
+    }
+  }
+  if (budgetAmount && billing.billingAccountName) {
+    try {
+      const created = await io.ensureBudget(project, billing.billingAccountName, budgetAmount);
+      io.ok(created ? `สร้าง Budget alert ${budgetAmount} ${currency}/เดือน` : "มี Budget alert อยู่แล้ว");
+      if (created) done.push(`Budget alert ${budgetAmount} ${currency}/เดือน`);
+    } catch (e) {
+      io.warn(`สร้าง Budget alert ไม่สำเร็จ (${e.message})`);
+      todo.push("ตั้ง Budget alert เองที่ https://console.cloud.google.com/billing/budgets (คู่มือติดตั้งหัวข้อ 4)");
+    }
+  }
+
+  // 12) เขียนค่าตั้งค่าและ deploy
+  step("เขียนค่าตั้งค่าและ deploy ทั้งระบบ");
+  const cfgRes = io.fb(["apps:sdkconfig", "WEB", app.appId, "--project", project], { json: true });
+  if (!cfgRes.ok) throw new Error(`อ่านค่าตั้งค่า Web app ไม่สำเร็จ: ${cfgRes.error}`);
+  const sdk = typeof cfgRes.result?.fileContents === "string" ? JSON.parse(cfgRes.result.fileContents) : cfgRes.result?.sdkConfig ?? {};
+  sdk.projectId ??= project;
+  sdk.appId ??= app.appId;
+  sdk.databaseURL ??= databaseURL;
+  sdk.storageBucket ||= bucket;
+  const enforce = !!recaptchaKey && o.enforceAppCheck;
+  io.writeFile("web/.env.production.local", webEnvFile(sdk, { recaptchaKey, vapidKey }));
+  io.writeFile(`functions/.env.${project}`, functionsEnvFile({ projectId: project, adminEmail, enforceAppCheck: enforce }));
+  const base = JSON.parse(io.readFile("firebase.json"));
+  io.writeFile(INSTALL_CONFIG, `${JSON.stringify(installConfig(base, { projectId: project, schoolName: "โรงเรียนจุนวิทยาคม", supportEmail: accountEmail || adminEmail }), null, 2)}\n`);
+  io.ok(`เขียน web/.env.production.local, functions/.env.${project}, ${INSTALL_CONFIG}`);
+
+  if (!o.deploy) {
+    io.warn("ข้ามการ deploy (--skip-deploy)");
+  } else {
+    const authDeploy = io.fb(["deploy", "--only", "auth", "--config", INSTALL_CONFIG, "--project", project, "--force"], { inherit: true });
+    if (authDeploy.ok) done.push("เปิด Google Sign-In และอีเมล/รหัสผ่าน");
+    else todo.push(`เปิดการเข้าสู่ระบบด้วย Google และ Email/Password ที่ https://console.firebase.google.com/project/${project}/authentication/providers`);
+
+    let ok = false;
+    for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+      if (attempt > 1) {
+        io.warn(`deploy ครั้งที่ ${attempt - 1} ไม่สำเร็จ (โปรเจกต์ใหม่มักต้องรอให้สิทธิ์ของบริการพร้อม) รอ 90 วินาทีแล้วลองใหม่…`);
+        await io.sleep(90_000);
+      }
+      ok = io.fb(["deploy", "--config", INSTALL_CONFIG, "--project", project, "--force"], { inherit: true }).ok;
+    }
+    if (!ok) throw new Error("deploy ไม่สำเร็จ 3 ครั้ง อ่านข้อความผิดพลาดด้านบน แก้ไขแล้วรันคำสั่งติดตั้งอีกครั้ง (ขั้นที่เสร็จแล้วจะถูกข้าม)");
+    done.push("deploy Cloud Functions, Rules, Indexes และหน้าเว็บ");
+  }
+
+  if (!vapidKey) todo.push(`(ไม่บังคับ) เปิดการแจ้งเตือน Web Push: คัดลอก key จาก https://console.firebase.google.com/project/${project}/settings/cloudmessaging แล้วรัน: npm run install:firebase -- --project ${project} --vapid <key>`);
+  todo.push(`(แนะนำ) เพิ่มบัญชีโรงเรียนเป็น Owner คนที่สอง: https://console.firebase.google.com/project/${project}/settings/iam`);
+
+  return { project, url: `https://${project}.web.app`, adminEmail, done, todo };
+}
+
+// ---------------------------------------------------------------- การเชื่อมต่อจริง (Firebase CLI + Google APIs)
+
+const SERVICES = {
+  serviceusage: ["https://serviceusage.googleapis.com", "v1"],
+  billing: ["https://cloudbilling.googleapis.com", "v1"],
+  budgets: ["https://billingbudgets.googleapis.com", "v1"],
+  storage: ["https://firebasestorage.googleapis.com", "v1alpha"],
+  recaptcha: ["https://recaptchaenterprise.googleapis.com", "v1"],
+  appcheck: ["https://firebaseappcheck.googleapis.com", "v1"],
+};
+
+function realIo(o) {
+  const color = (c, s) => (process.stdout.isTTY ? `\x1b[${c}m${s}\x1b[0m` : s);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const req = createRequire(join(ROOT, "package.json"));
+  const ft = (m) => req(`firebase-tools/lib/${m}`);
+  const FIREBASE = join(ROOT, "node_modules/firebase-tools/lib/bin/firebase.js");
+  let project = o.project;
+
+  const fb = (args, { json = false, input, inherit = false } = {}) => {
+    const full = [FIREBASE, ...args, ...(json ? ["--json"] : [])];
+    if (inherit) {
+      const r = spawnSync(process.execPath, full, { cwd: ROOT, stdio: "inherit" });
+      return { ok: r.status === 0 };
+    }
+    const r = spawnSync(process.execPath, full, { cwd: ROOT, input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (!json) return { ok: r.status === 0, out: r.stdout, err: r.stderr };
+    let parsed = null;
+    try {
+      parsed = JSON.parse(r.stdout);
+    } catch {
+      /* ไม่ใช่ JSON */
+    }
+    return { ok: r.status === 0 && parsed?.status === "success", result: parsed?.result, error: parsed?.error ?? (r.stderr || r.stdout).trim() };
+  };
+
+  const gapi = async (service, method, path, { body, query } = {}) => {
+    const { Client } = ft("apiv2");
+    const [urlPrefix, apiVersion] = SERVICES[service];
+    const client = new Client({ urlPrefix, apiVersion, auth: true });
+    const send = (quota) =>
+      client.request({ method, path, body, queryParams: query, resolveOnHTTPError: true, headers: quota && project ? { "x-goog-user-project": project } : undefined });
+    let res = await send(false);
+    const text = JSON.stringify(res.body ?? "");
+    // บาง API ต้องระบุโปรเจกต์สำหรับโควตาเมื่อเรียกด้วยบัญชีผู้ใช้
+    if (res.status === 403 && /quota project|SERVICE_DISABLED|has not been used|USER_PROJECT_DENIED/i.test(text)) res = await send(true);
+    if (res.status >= 400) {
+      const e = new Error(res.body?.error?.message ?? `HTTP ${res.status}`);
+      e.status = res.status;
+      throw e;
+    }
+    return res.body ?? {};
+  };
+
+  const waitOperation = async (service, op) => {
+    for (let i = 0; i < 90 && op && !op.done; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      op = await gapi(service, "GET", `/${op.name}`);
+    }
+    if (op?.error) throw new Error(op.error.message);
+    return op?.response ?? op;
+  };
+
+  return {
+    log: (m) => console.log(m),
+    ok: (m) => console.log(color(32, `  ✔ ${m}`)),
+    warn: (m) => console.log(color(33, `  ⚠ ${m}`)),
+    fail: (m) => console.error(color(31, `\n✖ ${m}`)),
+    setProject: (p) => (project = p),
+    ask: async (q, def = "") => {
+      const a = (await rl.question(`\n? ${q}${def ? ` [${def}]` : ""}: `)).trim();
+      return a || def;
+    },
+    pause: async (m) => {
+      await rl.question(`\n⏸  ${m} `);
+    },
+    close: () => rl.close(),
+    exists: (p) => existsSync(join(ROOT, p)),
+    // ติดตั้งใหม่เมื่อยังไม่มี node_modules หรือ package-lock.json ใหม่กว่า (หลังอัปเดตโค้ด)
+    needsInstall: (dir) => {
+      const marker = join(ROOT, dir, "node_modules/.package-lock.json");
+      if (!existsSync(marker)) return true;
+      return statSync(join(ROOT, dir, "package-lock.json")).mtimeMs > statSync(marker).mtimeMs;
+    },
+    readFile: (p) => readFileSync(join(ROOT, p), "utf8"),
+    writeFile: (p, s) => writeFileSync(join(ROOT, p), s, { mode: 0o600 }),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    npmCi: async (dir) => {
+      console.log(`  ติดตั้ง npm packages ใน ${dir} (ครั้งแรกใช้เวลา 1–3 นาที)…`);
+      const r = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ci", "--no-audit", "--no-fund"], {
+        cwd: join(ROOT, dir),
+        stdio: "inherit",
+        shell: process.platform === "win32",
+      });
+      if (r.status !== 0) throw new Error(`npm ci ใน ${dir} ไม่สำเร็จ`);
+    },
+    account: async () => {
+      const auth = ft("auth");
+      const { requireAuth } = ft("requireAuth");
+      const tryAuth = async () => {
+        const account = auth.selectAccount(undefined, ROOT);
+        const email = await requireAuth({ project, projectRoot: ROOT, ...(account ? { user: account.user, tokens: account.tokens } : {}) });
+        return email ?? account?.user?.email ?? null;
+      };
+      let email;
+      try {
+        email = await tryAuth();
+      } catch {
+        console.log("  ยังไม่ได้เข้าสู่ระบบ Firebase CLI กำลังเปิดหน้าเข้าสู่ระบบ…");
+        const r = spawnSync(process.execPath, [FIREBASE, "login", ...(process.env.CLOUD_SHELL ? ["--no-localhost"] : [])], { cwd: ROOT, stdio: "inherit" });
+        if (r.status !== 0) throw new Error("เข้าสู่ระบบไม่สำเร็จ");
+        email = await tryAuth();
+      }
+      if (!email) {
+        // Google Cloud Shell: ใช้บัญชีของ gcloud
+        const g = spawnSync("gcloud", ["config", "get-value", "account"], { encoding: "utf8" });
+        if (g.status === 0 && isValidEmail(g.stdout.trim())) email = g.stdout.trim();
+      }
+      return email;
+    },
+    enableApis: async (p, apis) => {
+      for (let i = 0; i < apis.length; i += 20) {
+        const op = await gapi("serviceusage", "POST", `/projects/${p}/services:batchEnable`, { body: { serviceIds: apis.slice(i, i + 20) } });
+        await waitOperation("serviceusage", op);
+      }
+    },
+    billingInfo: (p) => gapi("billing", "GET", `/projects/${p}/billingInfo`),
+    billingCurrency: async (account) => (await gapi("billing", "GET", `/${account}`)).currencyCode ?? "",
+    rtdb: {
+      list: async (p) => {
+        const db = ft("management/database");
+        const list = await db.listDatabaseInstances(p, db.DatabaseLocation.ANY);
+        return list.map((i) => ({ ...i, type: String(i.type ?? "").toUpperCase() }));
+      },
+      createDefault: async (p) => {
+        const db = ft("management/database");
+        return db.createInstance(p, `${p}-default-rtdb`, db.DatabaseLocation.ASIA_SOUTHEAST1, db.DatabaseInstanceType.DEFAULT_DATABASE);
+      },
+    },
+    storageBucket: async (p) => {
+      try {
+        const b = await gapi("storage", "GET", `/projects/${p}/defaultBucket`);
+        return b?.bucket?.name?.split("/").pop() ?? null;
+      } catch (e) {
+        if (e.status === 404) return null;
+        throw e;
+      }
+    },
+    createStorageBucket: async (p) => {
+      const b = await gapi("storage", "POST", `/projects/${p}/defaultBucket`, { body: { location: REGION.toUpperCase() } });
+      return b?.bucket?.name?.split("/").pop() ?? `${p}.firebasestorage.app`;
+    },
+    setupAppCheck: async (p, appId) => {
+      const domains = [`${p}.web.app`, `${p}.firebaseapp.com`];
+      const keys = (await gapi("recaptcha", "GET", `/projects/${p}/keys`)).keys ?? [];
+      let key = keys.find((k) => k.displayName === RECAPTCHA_NAME);
+      if (!key) {
+        key = await gapi("recaptcha", "POST", `/projects/${p}/keys`, {
+          body: { displayName: RECAPTCHA_NAME, webSettings: { allowedDomains: domains, integrationType: "SCORE", allowAmpTraffic: false } },
+        });
+      }
+      const siteKey = key.name.split("/").pop();
+      const number = projectNumberFromAppId(appId) ?? p;
+      await gapi("appcheck", "PATCH", `/projects/${number}/apps/${appId}/recaptchaEnterpriseConfig`, {
+        query: { updateMask: "siteKey" },
+        body: { siteKey },
+      });
+      return siteKey;
+    },
+    ensureBudget: async (p, account, amount) => {
+      const list = (await gapi("budgets", "GET", `/${account}/budgets`)).budgets ?? [];
+      if (list.some((b) => b.displayName === BUDGET_NAME)) return false;
+      const apps = fb(["apps:list", "WEB", "--project", p], { json: true });
+      const number = projectNumberFromAppId(apps.result?.[0]?.appId);
+      await gapi("budgets", "POST", `/${account}/budgets`, {
+        body: {
+          displayName: BUDGET_NAME,
+          budgetFilter: { projects: [`projects/${number ?? p}`] },
+          amount: { specifiedAmount: { units: String(Math.round(amount)) } },
+          thresholdRules: [
+            { thresholdPercent: 0.5 },
+            { thresholdPercent: 0.9 },
+            { thresholdPercent: 1.0 },
+            { thresholdPercent: 1.0, spendBasis: "FORECASTED_SPEND" },
+          ],
+        },
+      });
+      return true;
+    },
+    fb,
+  };
+}
+
+async function main() {
+  let o;
+  try {
+    o = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  if (o.help) {
+    console.log(HELP);
+    return;
+  }
+  const [maj, min] = process.versions.node.split(".").map(Number);
+  if (maj < 20 || (maj === 20 && min < 19)) {
+    console.error(`ต้องใช้ Node.js 22 (ตอนนี้ ${process.versions.node}) — บน Cloud Shell รัน: nvm install 22`);
+    process.exit(1);
+  }
+  console.log("\n══ ติดตั้งระบบ CWK Activity Check-in (โรงเรียนจุนวิทยาคม) ══");
+  // ต้องมี firebase-tools ก่อนจึงเชื่อมต่อ Google ได้
+  if (!existsSync(join(ROOT, "node_modules/firebase-tools"))) {
+    console.log("\nติดตั้ง Firebase CLI ของโปรเจกต์…");
+    const r = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ci", "--no-audit", "--no-fund"], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
+    if (r.status !== 0) process.exit(1);
+  }
+  const io = realIo(o);
+  try {
+    const r = await runInstall(o, io);
+    console.log(`\n══ ติดตั้งเสร็จแล้ว ══\n`);
+    r.done.forEach((d) => io.ok(d));
+    console.log(`\nเปิดระบบ: ${r.url}`);
+    console.log(`เข้าสู่ระบบครั้งแรก: แท็บ “ครู/บุคลากร” → “เข้าสู่ระบบด้วย Google” ด้วย ${r.adminEmail} (จะได้สิทธิ์ผู้ดูแลระบบ)`);
+    console.log("จากนั้นทำในเว็บ: ตั้งค่า → บันทึก · ภาคเรียน → สร้าง · ครู → เพิ่ม · นักเรียน → นำเข้า Excel");
+    if (r.todo.length) {
+      console.log("\nสิ่งที่เหลือ (ทำเมื่อพร้อม):");
+      r.todo.forEach((t) => console.log(`  • ${t}`));
+    }
+  } catch (e) {
+    io.fail(e.message);
+    console.error("\nแก้ไขแล้วรันคำสั่งเดิมอีกครั้งได้เลย ขั้นที่ทำเสร็จแล้วจะถูกข้าม");
+    process.exitCode = 1;
+  } finally {
+    io.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

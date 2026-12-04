@@ -1,0 +1,225 @@
+// ทดสอบตัวติดตั้งด้วย Firebase CLI / Google API จำลอง (ไม่แตะเครือข่าย)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  BILLED_APIS,
+  FREE_APIS,
+  INSTALL_CONFIG,
+  defaultBudget,
+  functionsEnvFile,
+  installConfig,
+  isValidProjectId,
+  parseArgs,
+  projectNumberFromAppId,
+  runInstall,
+  webEnvFile,
+} from "./install.mjs";
+
+const P = "cwk-checkin-test";
+const APP = { appId: "1:123456789:web:abc123", displayName: "CWK Check-in" };
+const SDK = { apiKey: "AIza-test", authDomain: `${P}.firebaseapp.com`, projectId: P, storageBucket: `${P}.firebasestorage.app`, messagingSenderId: "123456789", appId: APP.appId };
+
+/** โปรเจกต์จำลอง: fresh = ยังไม่มีอะไรเลย */
+function fakeProject({ fresh = true, blazeAfterPause = true } = {}) {
+  const s = {
+    billing: !fresh,
+    apps: fresh ? [] : [APP],
+    firestore: !fresh,
+    rtdb: fresh ? [] : [{ name: `${P}-default-rtdb`, type: "DEFAULT_DATABASE", databaseUrl: `https://${P}-default-rtdb.asia-southeast1.firebasedatabase.app` }],
+    bucket: fresh ? null : `${P}.firebasestorage.app`,
+    sites: fresh ? [] : [{ name: `projects/${P}/sites/${P}`, type: "DEFAULT_SITE" }],
+    secret: !fresh,
+    budget: !fresh,
+  };
+  const calls = [];
+  const files = { "firebase.json": JSON.stringify({ hosting: { public: "web/dist" }, functions: [{ source: "functions" }] }) };
+  const out = [];
+  const io = {
+    log: (m) => out.push(m),
+    ok: (m) => out.push(`ok ${m}`),
+    warn: (m) => out.push(`warn ${m}`),
+    fail: (m) => out.push(`fail ${m}`),
+    setProject: () => undefined,
+    ask: async (_q, def) => def,
+    pause: async () => {
+      calls.push(["pause"]);
+      if (blazeAfterPause) s.billing = true;
+    },
+    needsInstall: () => false,
+    npmCi: async (d) => calls.push(["npmCi", d]),
+    readFile: (p) => files[p],
+    writeFile: (p, c) => (files[p] = c),
+    sleep: async () => undefined,
+    account: async () => "teacher@gmail.com",
+    enableApis: async (_p, apis) => calls.push(["enableApis", apis.length]),
+    billingInfo: async () => ({ billingEnabled: s.billing, billingAccountName: s.billing ? "billingAccounts/0000-1111" : "" }),
+    billingCurrency: async () => "THB",
+    rtdb: {
+      list: async () => s.rtdb,
+      createDefault: async (p) => {
+        calls.push(["rtdb.create", p]);
+        s.rtdb.push({ type: "DEFAULT_DATABASE", databaseUrl: `https://${p}-default-rtdb.asia-southeast1.firebasedatabase.app` });
+        return s.rtdb[0];
+      },
+    },
+    storageBucket: async () => s.bucket,
+    createStorageBucket: async (p) => {
+      calls.push(["storage.create", p]);
+      s.bucket = `${p}.firebasestorage.app`;
+      return s.bucket;
+    },
+    setupAppCheck: async (p, appId) => {
+      calls.push(["appcheck", p, appId]);
+      return "6LcTestSiteKey";
+    },
+    ensureBudget: async (_p, account, amount) => {
+      calls.push(["budget", account, amount]);
+      if (s.budget) return false;
+      s.budget = true;
+      return true;
+    },
+    fb: (args, opts = {}) => {
+      calls.push(["fb", args.join(" "), opts]);
+      const [cmd] = args;
+      const ok = (result) => ({ ok: true, result });
+      const err = (e) => ({ ok: false, error: e });
+      switch (cmd) {
+        case "projects:list":
+          return ok([{ projectId: P, displayName: "CWK" }]);
+        case "apps:list":
+          return ok(s.apps);
+        case "apps:create":
+          s.apps.push(APP);
+          return ok(APP);
+        case "apps:sdkconfig":
+          return ok({ fileName: "firebase-js-config.json", fileContents: JSON.stringify(SDK) });
+        case "firestore:databases:get":
+          return s.firestore ? ok({}) : err("not found");
+        case "firestore:databases:create":
+          s.firestore = true;
+          return ok({});
+        case "hosting:sites:list":
+          return ok({ sites: s.sites });
+        case "hosting:sites:create":
+          s.sites.push({ type: "DEFAULT_SITE" });
+          return ok({});
+        case "functions:secrets:get":
+          return s.secret ? ok({}) : err("not found");
+        case "functions:secrets:set":
+          s.secret = true;
+          return { ok: true, out: "" };
+        case "deploy":
+          return { ok: true };
+        default:
+          return err(`unexpected ${cmd}`);
+      }
+    },
+  };
+  return { s, io, calls, files, out };
+}
+
+const created = (calls) =>
+  calls.filter((c) => (c[0] === "fb" && /^(apps:create|firestore:databases:create|hosting:sites:create|functions:secrets:set)/.test(c[1])) || ["rtdb.create", "storage.create"].includes(c[0]));
+
+test("ติดตั้งบนโปรเจกต์ใหม่: สร้างทุกอย่าง เขียนไฟล์ค่า และ deploy", async () => {
+  const { io, calls, files } = fakeProject({ fresh: true });
+  const r = await runInstall(parseArgs([]), io);
+  assert.equal(r.project, P);
+  assert.equal(r.url, `https://${P}.web.app`);
+  assert.equal(r.adminEmail, "teacher@gmail.com");
+  assert.ok(calls.some((c) => c[0] === "pause"), "ต้องหยุดรอให้เปิด Blaze");
+  assert.deepEqual(
+    created(calls).map((c) => (c[0] === "fb" ? c[1].split(" ")[0] : c[0])),
+    ["apps:create", "firestore:databases:create", "rtdb.create", "storage.create", "hosting:sites:create", "functions:secrets:set"],
+  );
+  const secretCall = calls.find((c) => c[0] === "fb" && c[1].startsWith("functions:secrets:set"));
+  assert.ok(secretCall[2].input.length >= 60, "secret ต้องสุ่มยาวพอ");
+  assert.ok(calls.some((c) => c[0] === "budget" && c[2] === 300));
+
+  const web = files["web/.env.production.local"];
+  assert.match(web, /VITE_FIREBASE_API_KEY=AIza-test/);
+  assert.match(web, new RegExp(`VITE_FIREBASE_AUTH_DOMAIN=${P}\\.web\\.app`));
+  assert.match(web, new RegExp(`VITE_FIREBASE_DATABASE_URL=https://${P}-default-rtdb\\.asia-southeast1\\.firebasedatabase\\.app`));
+  assert.match(web, /VITE_RECAPTCHA_ENTERPRISE_KEY=6LcTestSiteKey/);
+  assert.match(web, /VITE_USE_EMULATORS=false/);
+  const fn = files[`functions/.env.${P}`];
+  assert.match(fn, new RegExp(`APP_URL=https://${P}\\.web\\.app`));
+  assert.match(fn, /BOOTSTRAP_ADMIN_EMAIL=teacher@gmail\.com/);
+  assert.match(fn, /ENFORCE_APP_CHECK=true/);
+  const cfg = JSON.parse(files[INSTALL_CONFIG]);
+  assert.equal(cfg.auth.providers.emailPassword, true);
+  assert.equal(cfg.auth.providers.googleSignIn.supportEmail, "teacher@gmail.com");
+  assert.equal(cfg.hosting.public, "web/dist");
+
+  const deploys = calls.filter((c) => c[0] === "fb" && c[1].startsWith("deploy"));
+  assert.equal(deploys.length, 2);
+  assert.match(deploys[0][1], /--only auth/);
+  for (const d of deploys) {
+    assert.match(d[1], new RegExp(`--config ${INSTALL_CONFIG}`));
+    assert.match(d[1], /--force/);
+    // ห้าม --non-interactive ตอน deploy เพราะจะข้ามการให้สิทธิ์ IAM ของ Storage rules แบบ cross-service
+    assert.doesNotMatch(d[1], /--non-interactive/);
+  }
+  assert.ok(r.todo.some((t) => t.includes("Web Push")));
+  assert.ok(r.todo.some((t) => t.includes("Owner")));
+});
+
+test("รันซ้ำบนโปรเจกต์ที่ติดตั้งแล้ว: ไม่สร้างซ้ำ และไม่เปลี่ยน secret", async () => {
+  const { io, calls } = fakeProject({ fresh: false });
+  await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.deepEqual(created(calls), []);
+  assert.ok(!calls.some((c) => c[0] === "pause"));
+});
+
+test("--yes บนโปรเจกต์ที่ยังไม่เปิด Blaze: หยุดพร้อมบอกวิธีแก้", async () => {
+  const { io } = fakeProject({ fresh: true, blazeAfterPause: false });
+  await assert.rejects(runInstall(parseArgs(["--project", P, "--yes"]), io), /Blaze/);
+});
+
+test("App Check ล้มเหลว: ยังติดตั้งต่อได้ แต่ไม่บังคับ App Check", async () => {
+  const { io, files } = fakeProject({ fresh: false });
+  io.setupAppCheck = async () => {
+    throw new Error("permission denied");
+  };
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.match(files[`functions/.env.${P}`], /ENFORCE_APP_CHECK=false/);
+  assert.match(files["web/.env.production.local"], /VITE_RECAPTCHA_ENTERPRISE_KEY=\n/);
+  assert.ok(r.todo.some((t) => t.includes("App Check")));
+});
+
+test("deploy ล้มเหลวครั้งแรก (สิทธิ์บริการยังไม่พร้อม): ลองใหม่จนสำเร็จ", async () => {
+  const { io, calls } = fakeProject({ fresh: false });
+  let n = 0;
+  const orig = io.fb;
+  io.fb = (args, opts) => (args[0] === "deploy" && !args.includes("auth") && ++n === 1 ? { ok: false } : orig(args, opts));
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.equal(n, 2, "deploy ทั้งระบบควรถูกเรียก 2 ครั้ง (ล้มเหลว 1 + สำเร็จ 1)");
+  assert.ok(r.done.some((d) => d.startsWith("deploy")));
+  assert.ok(!calls.some((c) => c[0] === "pause"));
+});
+
+test("Project ID ผิดหรือไม่มีสิทธิ์: แจ้งข้อความภาษาไทยที่แก้ได้", async () => {
+  const { io } = fakeProject({ fresh: false });
+  io.billingInfo = async () => {
+    throw new Error("Permission denied");
+  };
+  await assert.rejects(runInstall(parseArgs(["--project", "wrong-project-1", "--yes"]), io), /ตรวจว่า Project ID ถูกต้อง/);
+});
+
+test("ตัวช่วย: ตรวจค่าและสร้างข้อความไฟล์", () => {
+  assert.ok(isValidProjectId("cwk-checkin-2569"));
+  assert.ok(!isValidProjectId("CWK"));
+  assert.ok(!isValidProjectId("a"));
+  assert.equal(projectNumberFromAppId("1:987654:web:x"), "987654");
+  assert.equal(projectNumberFromAppId("bad"), null);
+  assert.equal(defaultBudget("THB"), 300);
+  assert.equal(defaultBudget("USD"), 10);
+  assert.deepEqual(parseArgs(["--project", "x-y-z-1", "--no-budget", "--yes"]).budget, false);
+  assert.throws(() => parseArgs(["--unknown"]), /ไม่รู้จัก/);
+  assert.throws(() => parseArgs(["--project"]), /ต้องมีค่า/);
+  assert.match(functionsEnvFile({ projectId: P, adminEmail: "a@b.c", enforceAppCheck: false }), /ENFORCE_APP_CHECK=false/);
+  assert.match(webEnvFile({ ...SDK, storageBucket: "" }), new RegExp(`STORAGE_BUCKET=${P}\\.firebasestorage\\.app`));
+  const c = installConfig({ firestore: {} }, { projectId: P, schoolName: "รร", supportEmail: "a@b.c" });
+  assert.deepEqual(c.auth.providers.googleSignIn.authorizedRedirectUris, [`https://${P}.firebaseapp.com/__/auth/handler`, `https://${P}.web.app/__/auth/handler`]);
+  assert.ok(FREE_APIS.length <= 20 && BILLED_APIS.length <= 20);
+});

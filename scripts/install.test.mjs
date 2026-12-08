@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BILLED_APIS,
+  detectProject,
   FREE_APIS,
   INSTALL_CONFIG,
   defaultBudget,
@@ -20,7 +21,7 @@ const APP = { appId: "1:123456789:web:abc123", displayName: "CWK Check-in" };
 const SDK = { apiKey: "AIza-test", authDomain: `${P}.firebaseapp.com`, projectId: P, storageBucket: `${P}.firebasestorage.app`, messagingSenderId: "123456789", appId: APP.appId };
 
 /** โปรเจกต์จำลอง: fresh = ยังไม่มีอะไรเลย */
-function fakeProject({ fresh = true, blazeAfterPause = true } = {}) {
+function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ projectId: P, displayName: "CWK" }], dbType = "FIRESTORE_NATIVE" } = {}) {
   const s = {
     billing: !fresh,
     apps: fresh ? [] : [APP],
@@ -40,6 +41,8 @@ function fakeProject({ fresh = true, blazeAfterPause = true } = {}) {
     warn: (m) => out.push(`warn ${m}`),
     fail: (m) => out.push(`fail ${m}`),
     setProject: () => undefined,
+    interactive: true,
+    envProjects: () => [],
     ask: async (_q, def) => def,
     pause: async () => {
       calls.push(["pause"]);
@@ -85,7 +88,10 @@ function fakeProject({ fresh = true, blazeAfterPause = true } = {}) {
       const err = (e) => ({ ok: false, error: e });
       switch (cmd) {
         case "projects:list":
-          return ok([{ projectId: P, displayName: "CWK" }]);
+          return ok(projects);
+        case "projects:addfirebase":
+          projects.push({ projectId: args[1] });
+          return { ok: true };
         case "apps:list":
           return ok(s.apps);
         case "apps:create":
@@ -94,7 +100,7 @@ function fakeProject({ fresh = true, blazeAfterPause = true } = {}) {
         case "apps:sdkconfig":
           return ok({ fileName: "firebase-js-config.json", fileContents: JSON.stringify(SDK) });
         case "firestore:databases:get":
-          return s.firestore ? ok({}) : err("not found");
+          return s.firestore ? ok({ type: dbType, locationId: "asia-southeast1" }) : err("not found");
         case "firestore:databases:create":
           s.firestore = true;
           return ok({});
@@ -171,8 +177,9 @@ test("รันซ้ำบนโปรเจกต์ที่ติดตั�
   assert.ok(!calls.some((c) => c[0] === "pause"));
 });
 
-test("--yes บนโปรเจกต์ที่ยังไม่เปิด Blaze: หยุดพร้อมบอกวิธีแก้", async () => {
+test("ไม่มีหน้าจอให้ตอบ และยังไม่เปิด Blaze: หยุดพร้อมบอกวิธีแก้", async () => {
   const { io } = fakeProject({ fresh: true, blazeAfterPause: false });
+  io.interactive = false;
   await assert.rejects(runInstall(parseArgs(["--project", P, "--yes"]), io), /Blaze/);
 });
 
@@ -206,7 +213,52 @@ test("Project ID ผิดหรือไม่มีสิทธิ์: แจ�
   await assert.rejects(runInstall(parseArgs(["--project", "wrong-project-1", "--yes"]), io), /ตรวจว่า Project ID ถูกต้อง/);
 });
 
+const noAsk = async (q) => {
+  throw new Error(`ไม่ควรถาม: ${q}`);
+};
+
+test("--auto: ใช้โปรเจกต์และฐานข้อมูลที่สร้างไว้แล้ว ไม่ถามอะไรเลย", async () => {
+  const { io, calls, files } = fakeProject({ fresh: false, projects: [{ projectId: "other-proj-1" }, { projectId: P }] });
+  io.ask = noAsk;
+  io.envProjects = () => ["not-firebase-1", P];
+  const r = await runInstall(parseArgs(["--auto"]), io);
+  assert.equal(r.project, P);
+  assert.equal(r.adminEmail, "teacher@gmail.com");
+  assert.deepEqual(created(calls), []);
+  assert.ok(!calls.some((c) => c[0] === "fb" && c[1].startsWith("projects:addfirebase")));
+  assert.match(files[`functions/.env.${P}`], /BOOTSTRAP_ADMIN_EMAIL=teacher@gmail\.com/);
+});
+
+test("--auto: มีโปรเจกต์ Firebase เดียว ใช้โปรเจกต์นั้น และสร้างบริการที่ยังไม่มี", async () => {
+  const { io, calls } = fakeProject({ fresh: true });
+  io.ask = noAsk;
+  const r = await runInstall(parseArgs(["--auto"]), io);
+  assert.equal(r.project, P);
+  assert.equal(created(calls).length, 6);
+});
+
+test("--auto: หลายโปรเจกต์และระบุไม่ได้ (ไม่มีหน้าจอ) ให้ระบุ --project", async () => {
+  const { io } = fakeProject({ fresh: false, projects: [{ projectId: "aaa-proj-1" }, { projectId: "bbb-proj-2" }] });
+  io.ask = noAsk;
+  io.interactive = false;
+  await assert.rejects(runInstall(parseArgs(["--auto"]), io), /--project.*aaa-proj-1, bbb-proj-2/);
+});
+
+test("--project ที่ยังไม่ได้เปิด Firebase: เพิ่ม Firebase ให้อัตโนมัติ", async () => {
+  const { io, calls } = fakeProject({ fresh: false, projects: [] });
+  await runInstall(parseArgs(["--project", P, "--auto"]), io);
+  assert.ok(calls.some((c) => c[0] === "fb" && c[1] === `projects:addfirebase ${P}`));
+});
+
+test("ฐานข้อมูลเดิมเป็น Datastore mode: หยุดพร้อมเหตุผล", async () => {
+  const { io } = fakeProject({ fresh: false, dbType: "DATASTORE_MODE" });
+  await assert.rejects(runInstall(parseArgs(["--auto"]), io), /Datastore mode/);
+});
+
 test("ตัวช่วย: ตรวจค่าและสร้างข้อความไฟล์", () => {
+  assert.deepEqual(detectProject([{ projectId: "a-proj-1" }, { projectId: "b-proj-2" }], ["x", "b-proj-2"]).project, "b-proj-2");
+  assert.equal(detectProject([{ projectId: "a-proj-1" }], []).project, "a-proj-1");
+  assert.equal(detectProject([{ projectId: "a-proj-1" }, { projectId: "b-proj-2" }], ["zzz"]), null);
   assert.ok(isValidProjectId("cwk-checkin-2569"));
   assert.ok(!isValidProjectId("CWK"));
   assert.ok(!isValidProjectId("a"));

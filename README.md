@@ -3,21 +3,27 @@
 ระบบบันทึกการเข้าร่วมกิจกรรมนักเรียน งานกิจการนักเรียน **โรงเรียนจุนวิทยาคม จ.พะเยา**
 PWA + Firebase · ยืนยันตัวตน 3 ชั้น **QR + ใบหน้า + GPS** · คำนวณชั่วโมงสาธารณประโยชน์ · ตัดสินผ่าน/ไม่ผ่านพร้อมเหตุผล · คะแนนเชิงบวก · รายงาน PDF/Excel แยกห้อง
 
-## ติดตั้งแบบง่าย (แนะนำ)
+## ติดตั้งด้วยคำสั่งเดียว (แนะนำ)
 
-ใช้แค่เบราว์เซอร์ ไม่ต้องติดตั้งโปรแกรมในเครื่อง — รายละเอียดใน [docs/00-ติดตั้งแบบง่าย.md](docs/00-ติดตั้งแบบง่าย.md)
+ใช้กับโปรเจกต์ Firebase ที่สร้างไว้แล้ว (เปิดแพ็กเกจ Blaze แล้ว) เปิด [Cloud Shell](https://console.cloud.google.com/?cloudshell=true) ของโปรเจกต์ แล้ววางคำสั่งนี้:
 
-1. สร้างโปรเจกต์ที่ [Firebase Console](https://console.firebase.google.com) แล้วกด **Upgrade → Blaze**
-2. เปิด [Google Cloud Shell](https://shell.cloud.google.com) แล้วนำโค้ดเข้า (git clone หรืออัปโหลด ZIP)
-3. รัน `cd CWK-Activity-Check-in && bash install.sh` ตอบคำถาม 3–4 ข้อ (กด Enter ใช้ค่าเริ่มต้นได้) แล้วรอประมาณ 15–20 นาที
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Check-in/main/cloudshell.sh)
+```
 
-ตัวติดตั้งสร้างฐานข้อมูล ตั้ง secret, App Check, Budget alert, เปิด Google Sign-In และ deploy ทั้งระบบให้ ได้เว็บที่ `https://<project-id>.web.app` · รันซ้ำได้ (ใช้คำสั่งเดิมเพื่ออัปเดตเวอร์ชัน)
+ไม่มีคำถาม: ตัวติดตั้งหาโปรเจกต์เอง ใช้ฐานข้อมูลที่มีอยู่ (ข้อมูลเดิมไม่ถูกลบ) สร้างส่วนที่ยังไม่มี ตั้ง secret, App Check, Budget alert, เปิด Google Sign-In และ deploy ทั้งระบบ ได้เว็บที่ `https://<project-id>.web.app` ใน 15–20 นาที · อัปเดตเวอร์ชันใช้คำสั่งเดิม
+
+หรือกดปุ่มนี้เพื่อเปิด Cloud Shell พร้อมคำแนะนำภาษาไทยและเลือกโปรเจกต์จากรายการ:
+
+[![Open in Cloud Shell](https://gstatic.com/cloudssh/images/open-btn.svg)](https://shell.cloud.google.com/cloudshell/open?cloudshell_git_repo=https%3A%2F%2Fgithub.com%2Fcnbkruchin%2FCWK-Activity-Check-in&cloudshell_git_branch=main&cloudshell_tutorial=docs%2Fcloudshell-tutorial.md)
+
+ทั้งสองวิธีต้องให้ repository เป็น Public และโค้ดอยู่ที่ branch `main` (กรณี Private ดู [docs/00-ติดตั้งแบบง่าย.md](docs/00-ติดตั้งแบบง่าย.md#repository-แบบ-private))
 
 ## เอกสาร
 
 | เอกสาร | เนื้อหา |
 | --- | --- |
-| [docs/00-ติดตั้งแบบง่าย.md](docs/00-ติดตั้งแบบง่าย.md) | **ติดตั้งด้วยคำสั่งเดียวบน Cloud Shell (แนะนำ)** |
+| [docs/00-ติดตั้งแบบง่าย.md](docs/00-ติดตั้งแบบง่าย.md) | **ติดตั้ง/อัปเดตด้วยคำสั่งเดียวบน Google Cloud Shell (แนะนำ)** |
 | [docs/01-คู่มือติดตั้ง.md](docs/01-คู่มือติดตั้ง.md) | ติดตั้งเองทีละขั้น (สำหรับแก้ปัญหา): สร้างโปรเจกต์ เปิด Blaze ตั้ง Budget alert ตั้งค่าบริการ deploy เพิ่มบัญชีโรงเรียนเป็น Owner คนที่สอง |
 | [docs/02-คู่มือผู้ใช้.md](docs/02-คู่มือผู้ใช้.md) | คู่มือแยกตามบทบาท: นักเรียน ครูประจำชั้น ครูผู้รับผิดชอบกิจกรรม ฝ่ายกิจการฯ ผู้บริหาร ผู้ดูแลระบบ iPad |
 | [docs/03-แบบฟอร์มความยินยอมผู้ปกครอง.md](docs/03-แบบฟอร์มความยินยอมผู้ปกครอง.md) | แบบฟอร์มให้ผู้ปกครองลงนาม (พิมพ์จากแอปเป็น PDF ได้ด้วย) |
@@ -30,13 +36,15 @@ PWA + Firebase · ยืนยันตัวตน 3 ชั้น **QR + ใบ
 
 | ทางเลือก | หน้าเว็บ (PWA) | Backend | คำสั่ง/ขั้นตอน |
 | --- | --- | --- | --- |
-| **Firebase Hosting (แนะนำ)** | `https://<project-id>.web.app` | Firebase | `bash install.sh` (ติดตั้งและอัปเดตด้วยคำสั่งเดียว) |
+| **Firebase Hosting (แนะนำ)** | `https://<project-id>.web.app` | Firebase | คำสั่งเดียวบน Cloud Shell (ติดตั้งและอัปเดต) |
 | GitHub Pages | `https://cnbkruchin.github.io/CWK-Activity-Check-in/` | Firebase | คัดลอก [ต้นแบบ workflow](deploy/github-pages-workflow.yml) ไปที่ `.github/workflows/deploy-pages.yml` ครั้งเดียว แล้ว push/merge เข้า `main` → build และ deploy ให้ · backend: `npm run deploy:backend` |
 
 ## โครงสร้างโปรเจกต์
 
 ```
+├── cloudshell.sh                     คำสั่งเดียวบน Cloud Shell: ดึงโค้ด แล้วเรียก install.sh --auto
 ├── install.sh, scripts/install.mjs   ตัวติดตั้งอัตโนมัติ (ทดสอบ: scripts/install.test.mjs)
+├── docs/cloudshell-tutorial.md       คำแนะนำทีละขั้นที่แสดงใน Cloud Shell (ปุ่ม Open in Cloud Shell)
 ├── deploy/github-pages-workflow.yml  ต้นแบบ GitHub Actions: ตรวจโค้ด build และ deploy PWA ขึ้น GitHub Pages
 ├── firebase.json, .firebaserc        การตั้งค่า Firebase (Hosting, Functions, Emulator)
 ├── firestore.rules                   Security Rules ของ Firestore

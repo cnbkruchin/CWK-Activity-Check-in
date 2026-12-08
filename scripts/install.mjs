@@ -67,6 +67,7 @@ export function parseArgs(argv) {
     else if (a === "--budget") o.budgetAmount = next();
     else if (a === "--vapid") o.vapid = next();
     else if (a === "--yes" || a === "-y") o.yes = true;
+    else if (a === "--auto") o.yes = o.auto = true;
     else if (a === "--no-app-check") o.appCheck = false;
     else if (a === "--app-check-monitor") o.enforceAppCheck = false;
     else if (a === "--no-budget") o.budget = false;
@@ -86,7 +87,8 @@ export const HELP = `ติดตั้งระบบ CWK Activity Check-in ล
   --admin <email>        Gmail ของผู้ดูแลระบบคนแรก (ไม่ใส่ = บัญชีที่เข้าสู่ระบบอยู่)
   --budget <จำนวน>       งบแจ้งเตือนรายเดือน ในสกุลเงินของบัญชีเรียกเก็บเงิน (ค่าเริ่มต้น 300 บาท)
   --vapid <key>          Web Push key pair (ใส่ภายหลังได้ด้วยการรันซ้ำ)
-  --yes                  ใช้ค่าเริ่มต้นทุกข้อ ไม่ถามซ้ำ
+  --auto                 ไม่ถามอะไรเลย: หาโปรเจกต์เอง ใช้บัญชีที่เข้าสู่ระบบเป็นผู้ดูแลระบบ และใช้ค่าเริ่มต้นทุกข้อ
+  --yes                  ใช้ค่าเริ่มต้นสำหรับคำถาม (ยังถามเลือกโปรเจกต์ถ้าหาเองไม่ได้)
   --no-app-check         ไม่ตั้งค่า App Check
   --app-check-monitor    ตั้ง App Check แต่ยังไม่บังคับใน Cloud Functions
   --no-budget            ไม่สร้าง Budget alert
@@ -157,6 +159,19 @@ export function installConfig(base, { projectId, schoolName, supportEmail }) {
   };
 }
 
+/**
+ * หาโปรเจกต์ที่สร้างไว้แล้วโดยอัตโนมัติ
+ * ลำดับ: โปรเจกต์ที่ Cloud Shell/gcloud เลือกอยู่ (ต้องเป็นโปรเจกต์ Firebase) → ถ้ามีโปรเจกต์ Firebase เพียงโปรเจกต์เดียวใช้โปรเจกต์นั้น
+ */
+export function detectProject(projects, envCandidates) {
+  const ids = projects.map((p) => p.projectId);
+  for (const c of envCandidates) {
+    if (c && ids.includes(c)) return { project: c, reason: "โปรเจกต์ที่เลือกอยู่ใน Cloud Shell" };
+  }
+  if (ids.length === 1) return { project: ids[0], reason: "โปรเจกต์ Firebase เพียงโปรเจกต์เดียวในบัญชี" };
+  return null;
+}
+
 export function defaultBudget(currency) {
   return { THB: 300, USD: 10, EUR: 10, JPY: 1500 }[currency] ?? 300;
 }
@@ -189,10 +204,29 @@ export async function runInstall(o, io) {
 
   // 3) โปรเจกต์
   step("เลือกโปรเจกต์ Firebase");
+  const list = io.fb(["projects:list"], { json: true });
+  const projects = list.ok ? list.result ?? [] : [];
   let project = o.project;
+  if (!project && o.yes) {
+    const found = detectProject(projects, io.envProjects());
+    if (found) {
+      project = found.project;
+      io.ok(`ใช้ ${project} (${found.reason})`);
+    }
+  }
+  if (project && !isValidProjectId(project)) throw new Error(`Project ID "${project}" ไม่ถูกต้อง (ดูได้ที่ Firebase Console → ⚙ Project settings)`);
+  if (project && list.ok && !projects.some((p) => p.projectId === project)) {
+    // โปรเจกต์ Google Cloud ที่ยังไม่ได้เพิ่ม Firebase
+    io.log(`โปรเจกต์ ${project} ยังไม่ได้เปิด Firebase กำลังเพิ่ม Firebase ให้…`);
+    if (!io.fb(["projects:addfirebase", project], { inherit: true }).ok) {
+      throw new Error(`เพิ่ม Firebase ให้โปรเจกต์ ${project} ไม่สำเร็จ ตรวจ Project ID หรือเพิ่มเองที่ https://console.firebase.google.com`);
+    }
+    done.push(`เพิ่ม Firebase ให้โปรเจกต์ ${project}`);
+  }
   if (!project) {
-    const list = io.fb(["projects:list"], { json: true });
-    const projects = list.ok ? list.result ?? [] : [];
+    if (!io.interactive) {
+      throw new Error(`หาโปรเจกต์อัตโนมัติไม่ได้ (มี ${projects.length} โปรเจกต์) ระบุด้วย --project <project-id>: ${projects.map((p) => p.projectId).join(", ")}`);
+    }
     if (projects.length) {
       io.log("โปรเจกต์ที่มีอยู่:");
       projects.forEach((p, i) => io.log(`  ${i + 1}) ${p.projectId}  (${p.displayName ?? ""})`));
@@ -230,21 +264,23 @@ export async function runInstall(o, io) {
   while (!billing.billingEnabled) {
     io.warn("โปรเจกต์นี้ยังไม่ได้เปิดแพ็กเกจ Blaze");
     io.log(`  เปิดลิงก์นี้ → Modify plan → Blaze → ผูกบัตร/บัญชีเรียกเก็บเงิน:\n  https://console.firebase.google.com/project/${project}/usage/details`);
-    if (o.yes) throw new Error("ต้องเปิดแพ็กเกจ Blaze ก่อน แล้วรันคำสั่งนี้อีกครั้ง");
+    if (!io.interactive) throw new Error("ต้องเปิดแพ็กเกจ Blaze ก่อน แล้วรันคำสั่งนี้อีกครั้ง");
     await io.pause("เปิด Blaze เสร็จแล้วกด Enter เพื่อตรวจอีกครั้ง");
     billing = await readBilling();
   }
   io.ok("เปิดแพ็กเกจ Blaze แล้ว");
 
   // คำถามทั้งหมดถามตอนนี้ แล้วปล่อยให้ทำงานอัตโนมัติจนจบ
-  const adminEmail = o.admin ?? (o.yes && accountEmail ? accountEmail : await io.ask("Gmail ของผู้ดูแลระบบคนแรก (ใช้เข้าสู่ระบบด้วย Google ครั้งแรก)", accountEmail ?? ""));
+  let asked = false;
+  const ask = (q, def) => ((asked = true), io.ask(q, def));
+  const adminEmail = o.admin ?? (o.yes && accountEmail ? accountEmail : await ask("Gmail ของผู้ดูแลระบบคนแรก (ใช้เข้าสู่ระบบด้วย Google ครั้งแรก)", accountEmail ?? ""));
   if (!isValidEmail(adminEmail)) throw new Error("อีเมลผู้ดูแลระบบไม่ถูกต้อง");
   let budgetAmount = null;
   let currency = "";
   if (o.budget && billing.billingAccountName) {
     currency = (await io.billingCurrency(billing.billingAccountName).catch(() => "")) || "";
     const def = String(o.budgetAmount ?? defaultBudget(currency));
-    const ans = o.budgetAmount ?? (o.yes ? def : await io.ask(`งบแจ้งเตือนค่าใช้จ่ายรายเดือน (${currency || "สกุลเงินของบัญชี"}) — แจ้งเตือนทางอีเมลที่ 50%, 90%, 100%`, def));
+    const ans = o.budgetAmount ?? (o.yes ? def : await ask(`งบแจ้งเตือนค่าใช้จ่ายรายเดือน (${currency || "สกุลเงินของบัญชี"}) — แจ้งเตือนทางอีเมลที่ 50%, 90%, 100%`, def));
     budgetAmount = Number(ans);
     if (!(budgetAmount > 0)) budgetAmount = null;
   }
@@ -252,11 +288,11 @@ export async function runInstall(o, io) {
     o.vapid ??
     (o.yes
       ? ""
-      : await io.ask(
+      : await ask(
           `(ไม่บังคับ) Web Push key สำหรับการแจ้งเตือน — คัดลอกจาก https://console.firebase.google.com/project/${project}/settings/cloudmessaging (Web Push certificates → Generate key pair) หรือกด Enter เพื่อข้าม`,
           "",
         ));
-  io.log("\nตอบคำถามครบแล้ว ต่อจากนี้ระบบทำงานเองประมาณ 10–20 นาที\n");
+  io.log(`\n${asked ? "ตอบคำถามครบแล้ว " : ""}ต่อจากนี้ระบบทำงานเองประมาณ 10–20 นาที (ผู้ดูแลระบบคนแรก: ${adminEmail})\n`);
 
   // 5) เปิด API
   step("เปิดบริการที่จำเป็น");
@@ -278,9 +314,14 @@ export async function runInstall(o, io) {
   io.ok(`Web app ${app.appId}`);
 
   // 7) Firestore
-  step(`สร้างฐานข้อมูล Firestore (${REGION})`);
-  if (io.fb(["firestore:databases:get", "(default)", "--project", project], { json: true }).ok) {
-    io.ok("มีอยู่แล้ว");
+  step("ฐานข้อมูล Firestore");
+  const existingDb = io.fb(["firestore:databases:get", "(default)", "--project", project], { json: true });
+  if (existingDb.ok) {
+    if (existingDb.result?.type === "DATASTORE_MODE") {
+      throw new Error("ฐานข้อมูล (default) ของโปรเจกต์นี้เป็น Datastore mode ซึ่งระบบใช้ไม่ได้ (ต้องเป็น Firestore Native mode) กรุณาใช้โปรเจกต์ใหม่");
+    }
+    io.ok(`ใช้ฐานข้อมูลที่สร้างไว้แล้ว${existingDb.result?.locationId ? ` (${existingDb.result.locationId})` : ""} ข้อมูลเดิมไม่ถูกลบ`);
+    io.warn("Security Rules ของ Firestore / Realtime Database / Storage จะถูกแทนด้วยของระบบนี้ตอน deploy");
   } else {
     const r = io.fb(["firestore:databases:create", "(default)", "--location", REGION, "--project", project], { json: true });
     if (r.ok) {
@@ -292,7 +333,7 @@ export async function runInstall(o, io) {
   }
 
   // 8) Realtime Database (นับเครื่องที่ออนไลน์)
-  step(`สร้าง Realtime Database (${REGION})`);
+  step("Realtime Database (นับเครื่องที่ออนไลน์)");
   const instances = await io.rtdb.list(project).catch(() => []);
   let databaseURL = instances.find((i) => i.type === "DEFAULT_DATABASE" || i.type === "default_database")?.databaseUrl ?? instances[0]?.databaseUrl;
   if (databaseURL) {
@@ -306,14 +347,14 @@ export async function runInstall(o, io) {
     } catch (e) {
       io.warn(`สร้างอัตโนมัติไม่สำเร็จ (${e.message})`);
       io.log(`  เปิด https://console.firebase.google.com/project/${project}/database → Create database → Singapore (${REGION}) → Locked mode`);
-      if (o.yes) throw new Error("ต้องสร้าง Realtime Database ก่อน แล้วรันอีกครั้ง");
+      if (!io.interactive) throw new Error("ต้องสร้าง Realtime Database ก่อน แล้วรันอีกครั้ง");
       await io.pause("สร้างเสร็จแล้วกด Enter");
       databaseURL = rtdbUrl(project);
     }
   }
 
   // 9) Storage
-  step(`เปิด Cloud Storage (${REGION})`);
+  step("Cloud Storage");
   let bucket = await io.storageBucket(project).catch(() => null);
   if (!bucket) {
     bucket = await io.createStorageBucket(project).catch((e) => {
@@ -324,7 +365,7 @@ export async function runInstall(o, io) {
   }
   while (!bucket) {
     io.log(`  เปิด https://console.firebase.google.com/project/${project}/storage → Get started → Production mode → location ${REGION.toUpperCase()}`);
-    if (o.yes) throw new Error("ต้องเปิด Cloud Storage ก่อน แล้วรันอีกครั้ง");
+    if (!io.interactive) throw new Error("ต้องเปิด Cloud Storage ก่อน แล้วรันอีกครั้ง");
     await io.pause("เปิดเสร็จแล้วกด Enter");
     bucket = await io.storageBucket(project).catch(() => null);
   }
@@ -483,6 +524,17 @@ function realIo(o) {
     warn: (m) => console.log(color(33, `  ⚠ ${m}`)),
     fail: (m) => console.error(color(31, `\n✖ ${m}`)),
     setProject: (p) => (project = p),
+    interactive: !!process.stdin.isTTY,
+    envProjects: () => {
+      const g = spawnSync("gcloud", ["config", "get-value", "project"], { encoding: "utf8" });
+      return [
+        process.env.CWK_PROJECT,
+        process.env.GOOGLE_CLOUD_PROJECT,
+        process.env.DEVSHELL_PROJECT_ID,
+        process.env.CLOUDSDK_CORE_PROJECT,
+        g.status === 0 ? g.stdout.trim() : "",
+      ].filter(Boolean);
+    },
     ask: async (q, def = "") => {
       const a = (await rl.question(`\n? ${q}${def ? ` [${def}]` : ""}: `)).trim();
       return a || def;

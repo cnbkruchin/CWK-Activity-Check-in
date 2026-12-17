@@ -24,6 +24,10 @@ export const INSTALL_CONFIG = "firebase.install.json";
 
 /** API ที่เปิดได้โดยไม่ต้องมีบัญชีเรียกเก็บเงิน */
 export const FREE_APIS = [
+  "serviceusage.googleapis.com",
+  "cloudresourcemanager.googleapis.com",
+  "iam.googleapis.com",
+  "firebase.googleapis.com",
   "cloudbilling.googleapis.com",
   "firestore.googleapis.com",
   "firebasedatabase.googleapis.com",
@@ -334,7 +338,10 @@ export async function runInstall(o, io) {
 
   // 8) Realtime Database (นับเครื่องที่ออนไลน์)
   step("Realtime Database (นับเครื่องที่ออนไลน์)");
-  const instances = await io.rtdb.list(project).catch(() => []);
+  const instances = await io.rtdb.list(project).catch((e) => {
+    io.warn(`อ่านรายการ Realtime Database ไม่ได้ (${e.original?.message ?? e.message})`);
+    return [];
+  });
   let databaseURL = instances.find((i) => i.type === "DEFAULT_DATABASE" || i.type === "default_database")?.databaseUrl ?? instances[0]?.databaseUrl;
   if (databaseURL) {
     io.ok(`มีอยู่แล้ว ${databaseURL}`);
@@ -473,6 +480,7 @@ function realIo(o) {
   const ft = (m) => req(`firebase-tools/lib/${m}`);
   const FIREBASE = join(ROOT, "node_modules/firebase-tools/lib/bin/firebase.js");
   let project = o.project;
+  let usingAdc = false;
 
   const fb = (args, { json = false, input, inherit = false } = {}) => {
     const full = [FIREBASE, ...args, ...(json ? ["--json"] : [])];
@@ -523,7 +531,12 @@ function realIo(o) {
     ok: (m) => console.log(color(32, `  ✔ ${m}`)),
     warn: (m) => console.log(color(33, `  ⚠ ${m}`)),
     fail: (m) => console.error(color(31, `\n✖ ${m}`)),
-    setProject: (p) => (project = p),
+    setProject: (p) => {
+      project = p;
+      // บัญชีของ Cloud Shell / gcloud (ไม่ได้ firebase login): บาง API เช่น Realtime Database และ Identity Toolkit
+      // ปฏิเสธคำขอถ้าไม่ระบุโปรเจกต์สำหรับโควตา จึงให้ firebase-tools (รวมคำสั่ง deploy ที่รันต่อ) ใช้โปรเจกต์นี้
+      if (usingAdc && !process.env.GOOGLE_CLOUD_QUOTA_PROJECT) process.env.GOOGLE_CLOUD_QUOTA_PROJECT = p;
+    },
     interactive: !!process.stdin.isTTY,
     envProjects: () => {
       const g = spawnSync("gcloud", ["config", "get-value", "project"], { encoding: "utf8" });
@@ -567,6 +580,7 @@ function realIo(o) {
       const { requireAuth } = ft("requireAuth");
       const tryAuth = async () => {
         const account = auth.selectAccount(undefined, ROOT);
+        usingAdc = !account && !process.env.FIREBASE_TOKEN;
         const email = await requireAuth({ project, projectRoot: ROOT, ...(account ? { user: account.user, tokens: account.tokens } : {}) });
         return email ?? account?.user?.email ?? null;
       };

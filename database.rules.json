@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      ".read": "auth != null && auth.token.admin === true",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$sessionId": {
+          "online": {
+            ".write": "auth != null && auth.uid === $uid && data.parent().child('deviceId').exists()",
+            ".validate": "newData.isBoolean()"
+          },
+          "lastActive": {
+            ".write": "auth != null && auth.uid === $uid && data.parent().child('deviceId').exists()",
+            ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+          }
+        }
+      }
+    }
+  }
+}

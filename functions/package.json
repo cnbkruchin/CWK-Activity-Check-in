@@ -1,0 +1,29 @@
+{
+  "name": "cwk-activity-functions",
+  "private": true,
+  "description": "Cloud Functions สำหรับระบบบันทึกการเข้าร่วมกิจกรรม โรงเรียนจุนวิทยาคม",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:watch": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run test/unit",
+    "test:emulator": "vitest run test/integration --no-file-parallelism",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "pdfmake": "^0.3.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.3",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

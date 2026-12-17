@@ -1,0 +1,67 @@
+rules_version = '2';
+
+// Storage Rules: ใบลา หลักฐานคำร้อง รูปกิจกรรม ภาพย่อใบหน้า รายงาน และโลโก้
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function roles() { return signedIn() ? request.auth.token.get('roles', []) : []; }
+    function hasAnyRole(rs) { return signedIn() && roles().hasAny(rs); }
+    function sid() { return request.auth.token.get('sid', ''); }
+    function isStudent() { return hasAnyRole(['student']) && sid() != ''; }
+    function isKiosk() { return signedIn() && request.auth.token.get('kiosk', '') != ''; }
+    function isStaff() { return hasAnyRole(['homeroom', 'activity_owner', 'affairs', 'executive', 'admin']); }
+    function studentClass(studentId) {
+      return firestore.get(/databases/(default)/documents/students/$(studentId)).data.classId;
+    }
+    function isImageOrPdf() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|heic|heif)') || request.resource.contentType == 'application/pdf';
+    }
+
+    // ภาพย่อใบหน้า: เขียนโดย Cloud Function เท่านั้น
+    match /faces/{studentId}/{file} {
+      allow read: if (isStudent() && sid() == studentId)
+        || hasAnyRole(['affairs', 'admin', 'activity_owner'])
+        || isKiosk()
+        || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
+      allow write: if false;
+    }
+
+    // ไฟล์แนบใบลา / หลักฐานคำร้อง (ไม่เกิน 5 MB)
+    match /leaves/{studentId}/{file} {
+      allow create: if isStudent() && sid() == studentId && request.resource.size < 5 * 1024 * 1024 && isImageOrPdf();
+      allow read: if (isStudent() && sid() == studentId)
+        || hasAnyRole(['affairs', 'admin'])
+        || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
+    }
+    match /appeals/{studentId}/{file} {
+      allow create: if isStudent() && sid() == studentId && request.resource.size < 5 * 1024 * 1024 && isImageOrPdf();
+      allow read: if (isStudent() && sid() == studentId)
+        || hasAnyRole(['affairs', 'admin'])
+        || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
+    }
+
+    // รูปกิจกรรม (ครูผู้รับผิดชอบ/ฝ่ายกิจการฯ ไม่เกิน 10 MB)
+    match /activities/{activityId}/photos/{file} {
+      allow read: if isStaff();
+      allow create: if request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+        && (hasAnyRole(['affairs', 'admin'])
+            || (hasAnyRole(['activity_owner'])
+                && firestore.get(/databases/(default)/documents/activities/$(activityId)).data.owner == request.auth.token.tid));
+    }
+
+    // รายงานที่สร้างอัตโนมัติ
+    match /reports/{path=**} {
+      allow read: if hasAnyRole(['affairs', 'executive', 'admin', 'homeroom']);
+      allow write: if false;
+    }
+
+    // โลโก้โรงเรียน (แสดงก่อนเข้าสู่ระบบได้)
+    match /branding/{file} {
+      allow read: if true;
+      allow write: if hasAnyRole(['admin'])
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg)');
+    }
+  }
+}

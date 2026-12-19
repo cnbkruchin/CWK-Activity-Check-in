@@ -8,7 +8,7 @@
       </p>
       <p v-if="advisors.length" class="small">ครูที่ปรึกษา: {{ advisors.map((a) => a.name).join(", ") }}</p>
       <p class="small">อีเมลโรงเรียน: {{ s.schoolEmail || "-" }}<br />Gmail ส่วนตัว: {{ s.personalEmail || "ยังไม่ผูก" }}</p>
-      <p class="small muted" v-if="!s.personalEmail">ผูก Gmail ส่วนตัวได้โดยออกจากระบบ แล้วกด “เข้าสู่ระบบด้วย Google” ด้วย Gmail นั้น ระบบจะให้ยืนยันรหัส + วันเกิด</p>
+      <p class="small muted" v-if="!s.personalEmail">ผูก Gmail ส่วนตัวได้โดยออกจากระบบ แล้วกด “เข้าสู่ระบบด้วย Google” ด้วย Gmail นั้น ระบบจะให้ยืนยันรหัส + วันเกิด (หรือเลขบัตรประชาชน)</p>
       <button v-else class="btn sm" type="button" @click="unlink">ยกเลิกการผูก Gmail ส่วนตัว</button>
     </section>
 

@@ -4,7 +4,8 @@ import { BOOTSTRAP_ADMIN_EMAIL, callOpts } from "../config";
 import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { ctxOf, type StudentDoc, type TeacherDoc } from "../lib/ctx";
-import { normalizeBirthDate, verifyBirthDate } from "../lib/birthdate";
+import { normalizeBirthDate, verifyBirthDate, verifySecret } from "../lib/birthdate";
+import { normalizeNationalId } from "../lib/nationalId";
 import { issueStudentToken, syncTeacherClaims, teacherClaims } from "../lib/claims";
 import { obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
@@ -44,24 +45,51 @@ async function clearFailures(key: string): Promise<void> {
   await db.doc(`loginAttempts/${key}`).delete();
 }
 
-/** ตรวจรหัสประจำตัว + วันเกิด (นับครั้งผิดและล็อก 15 นาที) */
-async function verifyStudentCredentials(studentIdRaw: unknown, birthRaw: unknown): Promise<{ id: string; data: StudentDoc }> {
+/** ข้อมูลยืนยันตัวตนนักเรียน: วันเกิด หรือ เลขบัตรประจำตัวประชาชน (อย่างใดอย่างหนึ่ง) */
+interface StudentProof {
+  birthDate?: unknown;
+  nationalId?: unknown;
+}
+
+/**
+ * ตรวจรหัสประจำตัว + วันเกิด หรือ รหัสประจำตัว + เลขบัตรประชาชน
+ * นับครั้งผิดรวมกันทั้งสองวิธี (5 ครั้ง ล็อก 15 นาที) และไม่บอกว่าผิดที่รหัสหรือรหัสผ่าน
+ */
+async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentProof): Promise<{ id: string; data: StudentDoc }> {
   const studentId = str(studentIdRaw, "รหัสประจำตัวนักเรียน", { pattern: RE.studentId, max: 15 });
+  const byNationalId = proof.nationalId !== undefined && proof.nationalId !== null && proof.nationalId !== "";
+  if (!byNationalId && (proof.birthDate === undefined || proof.birthDate === null || proof.birthDate === "")) {
+    fail("invalid-argument", "กรุณากรอกวันเกิด หรือเลขบัตรประจำตัวประชาชน");
+  }
+  if (byNationalId && typeof proof.nationalId !== "string") fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
+  if (byNationalId && String(proof.nationalId).length > 30) fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
   const key = `sid_${studentId}`;
   await assertNotLocked(key);
-  const iso = normalizeBirthDate(birthRaw);
   const [stuSnap, secretSnap] = await Promise.all([
     db.doc(`students/${studentId}`).get(),
     db.doc(`studentSecrets/${studentId}`).get(),
   ]);
-  const hash = secretSnap.get("birthDateHash") as string | undefined;
-  const ok = !!iso && stuSnap.exists && !!hash && verifyBirthDate(iso, hash);
+  let ok: boolean;
+  if (byNationalId) {
+    const nid = normalizeNationalId(proof.nationalId);
+    const hash = secretSnap.get("nationalIdHash") as string | undefined;
+    ok = !!nid && stuSnap.exists && !!hash && verifySecret(nid, hash);
+  } else {
+    const iso = normalizeBirthDate(proof.birthDate);
+    const hash = secretSnap.get("birthDateHash") as string | undefined;
+    ok = !!iso && stuSnap.exists && !!hash && verifyBirthDate(iso, hash);
+  }
   if (!ok) {
     const left = await recordFailure(key);
     if (left === 0) {
       fail("resource-exhausted", `ใส่ข้อมูลผิดครบ ${MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาที`);
     }
-    fail("permission-denied", `รหัสประจำตัวหรือวันเกิดไม่ถูกต้อง (เหลืออีก ${left} ครั้ง)`);
+    fail(
+      "permission-denied",
+      byNationalId
+        ? `รหัสประจำตัวหรือเลขบัตรประจำตัวประชาชนไม่ถูกต้อง (เหลืออีก ${left} ครั้ง) · หากยังไม่เคยแจ้งเลขบัตรกับโรงเรียน ให้ใช้วันเกิดแทน`
+        : `รหัสประจำตัวหรือวันเกิดไม่ถูกต้อง (เหลืออีก ${left} ครั้ง)`,
+    );
   }
   const data = stuSnap.data() as StudentDoc;
   if (data.status !== "active") {
@@ -71,10 +99,10 @@ async function verifyStudentCredentials(studentIdRaw: unknown, birthRaw: unknown
   return { id: studentId, data };
 }
 
-/** เข้าสู่ระบบนักเรียนด้วยรหัสประจำตัว + วันเกิด → custom token */
+/** เข้าสู่ระบบนักเรียนด้วยรหัสประจำตัว + วันเกิด หรือ รหัสประจำตัว + เลขบัตรประชาชน → custom token */
 export const studentLogin = onCall(callOpts(), async (req) => {
   const d = obj(req.data);
-  const s = await verifyStudentCredentials(d.studentId, d.birthDate);
+  const s = await verifyStudentCredentials(d.studentId, { birthDate: d.birthDate, nationalId: d.nationalId });
   const token = await issueStudentToken(s.id, s.data);
   return { token };
 });
@@ -156,7 +184,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
   fail("not-found", "ไม่พบบัญชีนี้ในระบบ");
 });
 
-/** ผูก Gmail ส่วนตัว 1 บัญชีกับนักเรียน หลังยืนยันรหัสประจำตัว + วันเกิด */
+/** ผูก Gmail ส่วนตัว 1 บัญชีกับนักเรียน หลังยืนยันรหัสประจำตัว + วันเกิด (หรือเลขบัตรประชาชน) */
 export const linkPersonalEmail = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   if (ctx.provider !== "google.com" || !ctx.email || !ctx.emailVerified) {
@@ -166,7 +194,7 @@ export const linkPersonalEmail = onCall(callOpts(), async (req) => {
   const d = obj(req.data);
   const existing = await db.doc(`emailIndex/${email}`).get();
   if (existing.exists) fail("already-exists", "อีเมลนี้ผูกกับบัญชีอื่นในระบบแล้ว");
-  const s = await verifyStudentCredentials(d.studentId, d.birthDate);
+  const s = await verifyStudentCredentials(d.studentId, { birthDate: d.birthDate, nationalId: d.nationalId });
   if (s.data.schoolEmail && s.data.schoolEmail === email) fail("already-exists", "อีเมลนี้เป็นอีเมลโรงเรียนของนักเรียนอยู่แล้ว");
   const old = s.data.personalEmail;
   await db.runTransaction(async (tx) => {

@@ -220,8 +220,9 @@ export function initAuth() {
 }
 
 // ---------- การเข้าสู่ระบบ ----------
-export async function loginStudent(studentId, birthDate) {
-  const { token } = await call("studentLogin", { studentId: String(studentId).trim(), birthDate });
+/** proof = { birthDate } หรือ { nationalId } (เลขบัตรประชาชนส่งไปให้ Cloud Function ตรวจกับค่าแฮช ไม่เก็บในเครื่อง) */
+export async function loginStudent(studentId, proof) {
+  const { token } = await call("studentLogin", { studentId: String(studentId).trim(), ...proof });
   await signInWithCustomToken(auth, token);
 }
 
@@ -262,9 +263,9 @@ export async function resetPassword(email) {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
-/** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด */
-export async function linkGmail(studentId, birthDate) {
-  const r = await call("linkPersonalEmail", { studentId: String(studentId).trim(), birthDate });
+/** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด หรือเลขบัตรประชาชน */
+export async function linkGmail(studentId, proof) {
+  const r = await call("linkPersonalEmail", { studentId: String(studentId).trim(), ...proof });
   await signInWithCustomToken(auth, r.token);
   return r.message;
 }

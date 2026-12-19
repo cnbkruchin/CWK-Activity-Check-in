@@ -88,6 +88,8 @@ export interface StudentDoc {
   classId: string;
   number: number;
   schoolEmail?: string | null;
+  /** มีเลขบัตรประชาชน (แฮช) สำหรับเข้าสู่ระบบแล้ว — ไม่เก็บเลขจริง */
+  hasNationalId?: boolean;
   personalEmail?: string | null;
   boundDeviceId?: string | null;
   faceStatus: "none" | "pending" | "approved" | "rejected";

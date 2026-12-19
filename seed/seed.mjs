@@ -45,6 +45,14 @@ async function hashBirth(iso) {
   return ["s1", salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
+/** เลขบัตรประชาชนสาธิต (หลักตรวจสอบถูกต้อง แต่ไม่ใช่ของบุคคลจริง) */
+function demoNationalId(n) {
+  const base = `19999${String(n).padStart(7, "0")}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(base[i]) * (13 - i);
+  return `${base}${(11 - (sum % 11)) % 10}`;
+}
+
 async function commitAll(ops) {
   for (let i = 0; i < ops.length; i += 400) {
     const b = db.batch();
@@ -120,21 +128,25 @@ for (const c of classIds) {
     const prefix = grade <= 3 ? (male ? "ด.ช." : "ด.ญ.") : male ? "นาย" : "นางสาว";
     const yearCE = 2026 - 12 - grade;
     const birth = `${yearCE}-${String(1 + Math.floor(rnd() * 12)).padStart(2, "0")}-${String(1 + Math.floor(rnd() * 28)).padStart(2, "0")}`;
-    students.push({ studentId: String(sid++), classId: c, grade, number: k, prefix, first, last, birth });
+    // ห้อง ม.1/1 มีเลขบัตรประชาชนสาธิต (ทดลองเข้าสู่ระบบด้วยรหัส + เลขบัตร)
+    const nationalId = c === "m1-1" ? demoNationalId(sid) : null;
+    students.push({ studentId: String(sid++), classId: c, grade, number: k, prefix, first, last, birth, nationalId });
   }
 }
 const ops = [];
 for (let i = 0; i < students.length; i += 32) {
   const chunk = students.slice(i, i + 32);
   const hashes = await Promise.all(chunk.map((s) => hashBirth(s.birth)));
+  const nidHashes = await Promise.all(chunk.map((s) => (s.nationalId ? hashBirth(s.nationalId) : null)));
   chunk.forEach((s, j) => {
     const email = `${s.studentId}@student.demo-cwk.test`;
     ops.push([db.doc(`students/${s.studentId}`), {
       studentId: s.studentId, prefix: s.prefix, firstName: s.first, lastName: s.last, fullName: `${s.prefix}${s.first} ${s.last}`,
       gradeLevel: s.grade, room: Number(s.classId.split("-")[1]), classId: s.classId, number: s.number,
       schoolEmail: email, personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0,
+      hasNationalId: !!s.nationalId,
     }]);
-    ops.push([db.doc(`studentSecrets/${s.studentId}`), { birthDateHash: hashes[j] }]);
+    ops.push([db.doc(`studentSecrets/${s.studentId}`), nidHashes[j] ? { birthDateHash: hashes[j], nationalIdHash: nidHashes[j] } : { birthDateHash: hashes[j] }]);
     ops.push([db.doc(`emailIndex/${email}`), { type: "student", studentId: s.studentId }]);
   });
   process.stdout.write(`\rนักเรียน ${Math.min(i + 32, students.length)}/${students.length}`);
@@ -262,6 +274,7 @@ console.log(`
   owner@demo-cwk.test      ครูผู้รับผิดชอบกิจกรรม
   hr-m1-1@demo-cwk.test    ครูที่ปรึกษา ม.1/1 (มีทุกห้อง hr-m<ชั้น>-<ห้อง>)
 นักเรียน: รหัส 10001–${10000 + TOTAL} วันเกิดดูได้จาก Emulator UI ไม่ได้ (เก็บเป็น hash) → ตัวอย่าง: ${students[0].studentId} วันเกิด ${students[0].birth}
+  เข้าด้วยเลขบัตรประชาชน (ห้อง ม.1/1): ${students[0].studentId} เลขบัตร ${students[0].nationalId}
 PIN iPad ทุกกิจกรรม: 135790
 `);
 process.exit(0);

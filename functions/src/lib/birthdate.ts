@@ -45,18 +45,22 @@ export function normalizeBirthDate(input: unknown): string | null {
 
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 
-/** แฮชวันเกิดด้วย scrypt + salt สุ่มรายคน */
-export function hashBirthDate(iso: string): string {
+/** แฮชข้อมูลลับ (วันเกิด / เลขบัตรประชาชน) ด้วย scrypt + salt สุ่มรายคน */
+export function hashSecret(value: string): string {
   const salt = randomBytes(16);
-  const hash = scryptSync(iso, salt, 32, SCRYPT);
+  const hash = scryptSync(value, salt, 32, SCRYPT);
   return ["s1", salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
-export function verifyBirthDate(iso: string, stored: string): boolean {
+export function verifySecret(value: string, stored: string): boolean {
   const parts = String(stored ?? "").split("$");
   if (parts.length !== 3 || parts[0] !== "s1") return false;
   const salt = Buffer.from(parts[1], "base64");
   const expected = Buffer.from(parts[2], "base64");
-  const actual = scryptSync(iso, salt, expected.length, SCRYPT);
+  const actual = scryptSync(value, salt, expected.length, SCRYPT);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
+
+/** แฮชวันเกิดด้วย scrypt + salt สุ่มรายคน */
+export const hashBirthDate = (iso: string): string => hashSecret(iso);
+export const verifyBirthDate = (iso: string, stored: string): boolean => verifySecret(iso, stored);

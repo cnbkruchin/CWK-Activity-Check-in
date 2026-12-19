@@ -5,7 +5,8 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { clearSettingsCache, DEFAULT_SETTINGS, getSettings, mergeDeep, publicSettings, TEACHER_ROLES, type AppSettings, type Role } from "../lib/settings";
 import { bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
-import { hashBirthDate, normalizeBirthDate } from "../lib/birthdate";
+import { hashBirthDate, hashSecret, normalizeBirthDate } from "../lib/birthdate";
+import { isBlankNationalId, normalizeNationalId } from "../lib/nationalId";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
 import { deleteFaceData } from "./face";
@@ -36,6 +37,8 @@ interface ImportRow {
   number: number;
   birthDate: string;
   schoolEmail: string;
+  /** เลขบัตรประชาชน (null = ไม่ได้กรอก → คงค่าเดิมไว้) ใช้ในหน่วยความจำเท่านั้น ไม่บันทึกเป็นข้อความ */
+  nationalId: string | null;
 }
 
 /** นำเข้านักเรียนจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 300 แถว) */
@@ -48,6 +51,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   const errors: { row: number; message: string }[] = [];
   const rows: ImportRow[] = [];
   const seen = new Set<string>();
+  const seenNationalIds = new Map<string, string>();
   (d.rows as Record<string, unknown>[]).forEach((r, i) => {
     const rowNo = typeof r.row === "number" ? r.row : i + 2;
     try {
@@ -68,7 +72,15 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       if (!birthDate) throw new Error("วันเกิดไม่ถูกต้อง (ใช้รูปแบบ วว/ดด/ปปปป พ.ศ.)");
       const schoolEmail = String(r.schoolEmail ?? "").trim().toLowerCase();
       if (schoolEmail && !RE.email.test(schoolEmail)) throw new Error("อีเมลโรงเรียนไม่ถูกต้อง");
-      rows.push({ row: rowNo, studentId, prefix: String(r.prefix ?? "").trim().slice(0, 20), firstName, lastName, gradeLevel, room, number, birthDate, schoolEmail });
+      let nationalId: string | null = null;
+      if (!isBlankNationalId(r.nationalId)) {
+        nationalId = normalizeNationalId(r.nationalId);
+        if (!nationalId) throw new Error("เลขบัตรประจำตัวประชาชนไม่ถูกต้อง (ต้องเป็นตัวเลข 13 หลักที่หลักสุดท้ายตรวจสอบถูกต้อง)");
+        const dup = seenNationalIds.get(nationalId);
+        if (dup) throw new Error(`เลขบัตรประจำตัวประชาชนซ้ำกับรหัสนักเรียน ${dup} ในไฟล์`);
+        seenNationalIds.set(nationalId, studentId);
+      }
+      rows.push({ row: rowNo, studentId, prefix: String(r.prefix ?? "").trim().slice(0, 20), firstName, lastName, gradeLevel, room, number, birthDate, schoolEmail, nationalId });
     } catch (e) {
       errors.push({ row: rowNo, message: (e as Error).message });
     }
@@ -76,6 +88,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
 
   let created = 0;
   let updated = 0;
+  let nationalIds = 0;
   const classes = new Set<string>();
   for (const r of rows) {
     try {
@@ -103,12 +116,17 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
         schoolEmail: r.schoolEmail || null,
         updatedAt: FieldValue.serverTimestamp(),
       };
+      // เก็บเพียงสถานะว่ามีเลขบัตรแล้ว (เลขจริงไม่ถูกบันทึกที่ใด มีแต่ค่าแฮชใน studentSecrets)
+      if (r.nationalId) doc.hasNationalId = true;
       if (!prev) {
         Object.assign(doc, { personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0, createdAt: FieldValue.serverTimestamp() });
       }
       await db.runTransaction(async (tx) => {
         tx.set(ref, doc, { merge: true });
-        tx.set(db.doc(`studentSecrets/${r.studentId}`), { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() });
+        const secrets: Record<string, unknown> = { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() };
+        if (r.nationalId) secrets.nationalIdHash = hashSecret(r.nationalId);
+        // merge: นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร จะไม่ลบเลขบัตรที่เคยนำเข้าไว้
+        tx.set(db.doc(`studentSecrets/${r.studentId}`), secrets, { merge: true });
         if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
         if (r.schoolEmail) tx.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
       });
@@ -119,6 +137,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       classes.add(classId);
       if (prev) updated++;
       else created++;
+      if (r.nationalId) nationalIds++;
     } catch (e) {
       errors.push({ row: r.row, message: (e as Error).message });
     }
@@ -126,8 +145,8 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   await recountClasses([...classes]);
   // กิจกรรมที่ยังไม่ปิดซึ่งเลือก "ทุกคน/ทั้งระดับชั้น/กลุ่ม" จะได้ห้องที่เพิ่งนำเข้าโดยอัตโนมัติ
   const activitiesSynced = await resyncActivityTargets();
-  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, errors: errors.length, activitiesSynced } });
-  return { created, updated, errors, activitiesSynced };
+  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, nationalIds, errors: errors.length, activitiesSynced } });
+  return { created, updated, nationalIds, errors, activitiesSynced };
 });
 
 /** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */
@@ -397,7 +416,9 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
     const patch: Record<string, unknown> = { status, statusReason: reason, statusAt: FieldValue.serverTimestamp() };
     if (status === "graduated" || status === "transferred") {
       await deleteFaceData(sid);
-      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, "consent.withdrawnAt": FieldValue.serverTimestamp() });
+      // ลบค่าแฮชเลขบัตรประชาชนด้วย (คงแฮชวันเกิดไว้สำหรับดูผลย้อนหลัง/คืนสถานะ)
+      await db.doc(`studentSecrets/${sid}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
+      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, hasNationalId: false, "consent.withdrawnAt": FieldValue.serverTimestamp() });
     }
     if (status !== "active") {
       await rtdb.ref(`presence/${studentUid(sid)}`).remove();

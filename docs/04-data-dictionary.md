@@ -67,6 +67,7 @@
 | room, number | number | ห้อง, เลขที่ |
 | classId | string | `m<ชั้น>-<ห้อง>` |
 | schoolEmail, personalEmail | string \| null | อีเมลโรงเรียน / Gmail ส่วนตัวที่ผูก (ผูกได้ 1) |
+| hasNationalId | boolean | นำเข้าเลขบัตรประชาชนแล้ว (เข้าสู่ระบบด้วยรหัส + เลขบัตรได้) — **ไม่เก็บเลขบัตรจริง** |
 | boundDeviceId, boundAt | string \| null, Timestamp | เครื่องที่ผูกกับบัญชี |
 | faceStatus | `none` \| `pending` \| `approved` \| `rejected` | สถานะใบหน้า |
 | faceNote | string \| null | เหตุผลที่ไม่อนุมัติ |
@@ -81,8 +82,10 @@
 | ฟิลด์ | ความหมาย |
 | --- | --- |
 | birthDateHash | `s1$<salt base64>$<scrypt hash base64>` (scrypt N=16384, r=8, p=1, salt สุ่มรายคน) |
+| nationalIdHash | แฮชเลขบัตรประจำตัวประชาชน 13 หลัก (หรือรหัส G) รูปแบบเดียวกับ `birthDateHash` · ไม่มีถ้ายังไม่นำเข้า · ลบเมื่อจบการศึกษา/ย้ายออก |
+| updatedAt | Timestamp |
 
-> แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด
+> แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด/เลขบัตร · `importStudents` เขียนแบบ merge (นำเข้าซ้ำโดยไม่มีเลขบัตรจะไม่ลบเลขบัตรเดิม) และคืน `nationalIds` = จำนวนที่ตั้งเลขบัตร · `studentLogin` / `linkPersonalEmail` รับ `{studentId, birthDate}` หรือ `{studentId, nationalId}` นับครั้งผิดรวมกันใน `loginAttempts/sid_<studentId>`
 
 ### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`)
 | ฟิลด์ | ชนิด | ความหมาย |

@@ -98,7 +98,7 @@ beforeAll(async () => {
   });
 }, 120_000);
 
-describe("เข้าสู่ระบบนักเรียน (รหัส + วันเกิด)", () => {
+describe("เข้าสู่ระบบนักเรียน (รหัส + วันเกิด / เลขบัตรประชาชน)", () => {
   it("วันเกิดผิดแจ้งจำนวนครั้งที่เหลือ และใส่ผิด 5 ครั้งล็อก 15 นาที", async () => {
     const anon = await clientFor();
     await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-01-01" }), /เหลืออีก 4 ครั้ง/);
@@ -116,6 +116,58 @@ describe("เข้าสู่ระบบนักเรียน (รหั�
     expect(claims.sid).toBe("10001");
     expect(claims.classId).toBe("m1-1");
   });
+
+  it("นำเข้าเลขบัตรประชาชน (เก็บเป็นแฮช) แล้วเข้าสู่ระบบด้วยรหัส + เลขบัตรได้อีกทางหนึ่ง", async () => {
+    const NID = "1100800123457";
+    const row = (over) => ({ row: 2, studentId: "40001", gradeLevel: 4, room: 9, number: 1, prefix: "นาย", firstName: "บัตร", lastName: "ทดสอบ", birthDate: "15/03/2553", ...over });
+    const imp = await affairs.call("importStudents", {
+      rows: [
+        row({ nationalId: "1-1008-00123-45-7" }),
+        row({ row: 3, studentId: "40002", number: 2, nationalId: "1100800123458" }),
+        row({ row: 4, studentId: "40003", number: 3, nationalId: NID }),
+        row({ row: 5, studentId: "40004", number: 4, nationalId: 5701001234566 }),
+      ],
+    });
+    expect(imp.created).toBe(2);
+    expect(imp.nationalIds).toBe(2);
+    expect(imp.errors).toEqual([
+      { row: 3, message: expect.stringMatching(/เลขบัตรประจำตัวประชาชนไม่ถูกต้อง/) },
+      { row: 4, message: expect.stringMatching(/ซ้ำกับรหัสนักเรียน 40001/) },
+    ]);
+    // ไม่มีเลขจริงในฐานข้อมูล มีเพียงค่าแฮช
+    const stu = (await adb.doc("students/40001").get()).data();
+    const sec = (await adb.doc("studentSecrets/40001").get()).data();
+    expect(stu.hasNationalId).toBe(true);
+    expect(JSON.stringify(stu)).not.toContain(NID);
+    expect(sec.nationalIdHash).toMatch(/^s1\$/);
+    expect(JSON.stringify(sec)).not.toContain(NID);
+
+    const anon = await clientFor();
+    await expectError(anon.call("studentLogin", { studentId: "40001", nationalId: "5701001234566" }), /เลขบัตรประจำตัวประชาชนไม่ถูกต้อง \(เหลืออีก 4 ครั้ง\)/);
+    const { token } = await anon.call("studentLogin", { studentId: "40001", nationalId: "1-1008-00123-45-7" });
+    const c = await clientFor(token);
+    expect(c.auth.currentUser.uid).toBe("stu_40001");
+    // วันเกิดยังใช้ได้เหมือนเดิม
+    await anon.call("studentLogin", { studentId: "40001", birthDate: "15/03/2553" });
+    // นักเรียนที่ยังไม่มีเลขบัตรในระบบ เข้าด้วยเลขบัตรไม่ได้ (ข้อความไม่บอกว่ามีหรือไม่มี)
+    await expectError(anon.call("studentLogin", { studentId: "10002", nationalId: NID }), /รหัสประจำตัวหรือเลขบัตรประจำตัวประชาชนไม่ถูกต้อง/);
+    await expectError(anon.call("studentLogin", { studentId: "40001" }), /กรุณากรอกวันเกิด หรือเลขบัตรประจำตัวประชาชน/);
+
+    // นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร → คงเลขบัตรเดิม
+    const again = await affairs.call("importStudents", { rows: [row({ firstName: "บัตรใหม่" })] });
+    expect(again).toMatchObject({ updated: 1, nationalIds: 0, errors: [] });
+    await anon.call("studentLogin", { studentId: "40001", nationalId: NID });
+    expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(true);
+    // เลขเลข 0 นำหน้าที่ Excel ตัดหาย (12 หลัก) ถูกเติมคืน
+    await affairs.call("importStudents", { rows: [row({ studentId: "40004", number: 4, nationalId: 560100123452 })] });
+    await anon.call("studentLogin", { studentId: "40004", nationalId: "0560100123452" });
+
+    // จบการศึกษา → ลบแฮชเลขบัตร
+    await affairs.call("setStudentStatus", { studentIds: ["40001"], status: "graduated", reason: "ทดสอบ" });
+    expect((await adb.doc("studentSecrets/40001").get()).get("nationalIdHash")).toBeUndefined();
+    expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(false);
+    expect((await adb.doc("studentSecrets/40001").get()).get("birthDateHash")).toBeTruthy();
+  }, 120_000);
 });
 
 describe("จำกัดจำนวนเครื่อง", () => {

@@ -13,7 +13,7 @@ import { getSettings } from "../lib/settings";
 import { ledgerId } from "../lib/attendance";
 import { recomputeResults } from "../lib/results";
 
-/** แจ้งครูประจำชั้นเมื่อมีใบลาใหม่ */
+/** แจ้งครูที่ปรึกษาเมื่อมีใบลาใหม่ */
 export const onLeaveCreated = onDocumentCreated({ document: "leaves/{id}", region: REGION }, async (ev) => {
   const v = ev.data?.data();
   if (!v || v.status !== "pending") return;
@@ -35,7 +35,7 @@ export const onAppealCreated = onDocumentCreated({ document: "appeals/{id}", reg
   });
 });
 
-/** ครูประจำชั้นอนุมัติ/ไม่อนุมัติใบลา */
+/** ครูที่ปรึกษาอนุมัติ/ไม่อนุมัติใบลา */
 export const reviewLeave = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
@@ -61,7 +61,7 @@ export const reviewLeave = onCall(callOpts(), async (req) => {
   return { ok: true };
 });
 
-/** ครูประจำชั้นบันทึกการลาแทนนักเรียน (อนุมัติทันที) */
+/** ครูที่ปรึกษาบันทึกการลาแทนนักเรียน (อนุมัติทันที) */
 export const recordLeave = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");

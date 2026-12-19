@@ -23,7 +23,7 @@ const FACE_A = faceVector(1);
 const FACE_B = faceVector(2);
 const MIN = 60_000;
 
-let owner; // ครูผู้รับผิดชอบ + ครูประจำชั้น ม.1/1
+let owner; // ครูผู้รับผิดชอบ + ครูที่ปรึกษา ม.1/1
 let affairs; // ฝ่ายกิจการฯ + ผู้ดูแลระบบ
 let student; // 10001 (มีใบหน้า A)
 const now = Date.now();
@@ -370,7 +370,7 @@ describe("ความยินยอมและข้อมูลใบหน�
     expect(s.faceStatus).toBe("none");
     expect(s.consent.withdrawnAt).toBeTruthy();
   });
-  it("นักเรียนขอย้ายเครื่อง ครูประจำชั้นอนุมัติแล้วผูกเครื่องใหม่", async () => {
+  it("นักเรียนขอย้ายเครื่อง ครูที่ปรึกษาอนุมัติแล้วผูกเครื่องใหม่", async () => {
     await student.call("requestDeviceTransfer", { deviceId: "dev-new-9999", label: "Android ใหม่" });
     expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(true);
     await owner.call("reviewDeviceTransfer", { studentId: "10001", approve: true });
@@ -378,5 +378,68 @@ describe("ความยินยอมและข้อมูลใบหน�
     expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(false);
     const u = await aauth.getUser("stu_10001");
     expect(u.uid).toBe("stu_10001");
+  });
+});
+
+describe("บัญชีครูและครูที่ปรึกษา", () => {
+  it("นำเข้าครูจาก Excel: เพิ่มใหม่ อัปเดตครูเดิม (ช่องว่างคงค่าเดิม) และแจ้งแถวที่ผิด", async () => {
+    // ครูที่เคยเข้าสู่ระบบด้วย Google แล้ว (มีบัญชี Auth) → ผูกบัญชีและตั้งสิทธิ์ทันที
+    await aauth.createUser({ uid: "uid-google-somsri", email: "somsri@demo-cwk.test", emailVerified: true });
+    const r = await affairs.call("importTeachers", {
+      rows: [
+        { row: 2, name: "นางสาวสมศรี ใจดี", email: "Somsri@demo-cwk.test", roles: "ครูกิจกรรม", homeroomClasses: "ม.1/2", phone: "081-111-2222", department: "คณิตศาสตร์" },
+        { row: 3, name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", phone: "0899999999", position: "ครูชำนาญการ" },
+        { row: 4, name: "ครูอีเมลผิด", email: "not-an-email" },
+        { row: 5, name: "ครูบทบาทผิด", email: "x@demo-cwk.test", roles: "นักการภารโรง" },
+        { row: 6, name: "ซ้ำ", email: "somsri@demo-cwk.test" },
+      ],
+    });
+    expect(r.created).toBe(1);
+    expect(r.updated).toBe(1);
+    expect(r.errors.map((e) => e.row)).toEqual([4, 5, 6]);
+    expect(r.errors[1].message).toMatch(/ไม่รู้จักบทบาท/);
+
+    const idx = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).data();
+    const somsri = (await adb.doc(`teachers/${idx.teacherId}`).get()).data();
+    expect(somsri).toMatchObject({ roles: ["homeroom", "activity_owner"], homeroomClasses: ["m1-2"], phone: "0811112222", department: "คณิตศาสตร์", active: true });
+    expect(somsri.authUids).toContain("uid-google-somsri");
+    expect((await aauth.getUser("uid-google-somsri")).customClaims).toMatchObject({ tid: idx.teacherId, hc: ["m1-2"] });
+
+    const ownerDoc = (await adb.doc("teachers/t-owner").get()).data();
+    expect(ownerDoc).toMatchObject({ roles: ["activity_owner", "homeroom"], homeroomClasses: ["m1-1"], phone: "0899999999", position: "ครูชำนาญการ" });
+    expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: idx.teacherId, name: "นางสาวสมศรี ใจดี" }]);
+  });
+
+  it("ครูที่ไม่ใช่ผู้ดูแลระบบนำเข้าหรือกำหนดครูที่ปรึกษาไม่ได้", async () => {
+    await expectError(owner.call("importTeachers", { rows: [{ name: "ก", email: "k@demo-cwk.test" }] }), /ไม่มีสิทธิ์/);
+    await expectError(owner.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["t-owner"] }), /ไม่มีสิทธิ์/);
+  });
+
+  it("กำหนดครูที่ปรึกษารายห้อง: ย้ายห้องและอัปเดตสิทธิ์ทั้งสองฝั่ง", async () => {
+    const somsriId = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).get("teacherId");
+    await affairs.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["t-owner"] });
+    expect((await adb.doc("teachers/t-owner").get()).get("homeroomClasses")).toEqual(["m1-1", "m1-2"]);
+    expect((await adb.doc(`teachers/${somsriId}`).get()).get("homeroomClasses")).toEqual([]);
+    expect((await aauth.getUser("uid-t-owner")).customClaims.hc).toEqual(["m1-1", "m1-2"]);
+    expect((await aauth.getUser("uid-google-somsri")).customClaims.hc).toEqual([]);
+    const cls = (await adb.doc("classes/m1-2").get()).data();
+    expect(cls.homeroomTeachers).toEqual(["t-owner"]);
+    expect(cls.advisors).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
+    await expectError(affairs.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["no-such-teacher"] }), /ไม่พบครู/);
+  });
+
+  it("แก้ไขบัญชีครูพร้อมเบอร์โทร/กลุ่มสาระ และปิดบัญชีแล้วรายชื่อครูที่ปรึกษาของห้องอัปเดต", async () => {
+    await affairs.call("upsertTeacher", {
+      id: "t-owner", name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", roles: ["activity_owner", "homeroom"],
+      homeroomClasses: ["m1-1", "m1-2"], phone: "089 999 9999", department: "สังคมศึกษาฯ", active: true,
+    });
+    expect((await adb.doc("teachers/t-owner").get()).data()).toMatchObject({ phone: "0899999999", department: "สังคมศึกษาฯ" });
+    await expectError(
+      affairs.call("upsertTeacher", { id: "t-owner", name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", roles: ["homeroom"], phone: "โทรหาได้" }),
+      /เบอร์โทรศัพท์ไม่ถูกต้อง/,
+    );
+    const somsriId = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).get("teacherId");
+    await affairs.call("upsertTeacher", { id: somsriId, name: "นางสาวสมศรี ใจดี", email: "somsri@demo-cwk.test", roles: ["homeroom"], homeroomClasses: ["m1-2"], active: false });
+    expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
   });
 });

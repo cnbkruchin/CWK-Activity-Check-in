@@ -53,7 +53,7 @@ async function commitAll(ops) {
   }
 }
 
-async function teacher(id, name, email, roles, homeroomClasses = []) {
+async function teacher(id, name, email, roles, homeroomClasses = [], extra = {}) {
   let uid;
   try {
     uid = (await auth.getUserByEmail(email)).uid;
@@ -61,7 +61,10 @@ async function teacher(id, name, email, roles, homeroomClasses = []) {
     uid = (await auth.createUser({ email, password: PASSWORD, displayName: name, emailVerified: true })).uid;
   }
   await auth.setCustomUserClaims(uid, { roles, tid: id, hc: homeroomClasses, admin: roles.includes("admin") });
-  await db.doc(`teachers/${id}`).set({ name, email, roles, homeroomClasses, maxDevices: null, active: true, authUids: [uid], createdAt: FieldValue.serverTimestamp() });
+  await db.doc(`teachers/${id}`).set({
+    name, email, roles, homeroomClasses, maxDevices: null, active: true, authUids: [uid],
+    phone: extra.phone ?? null, department: extra.department ?? null, position: extra.position ?? null, createdAt: FieldValue.serverTimestamp(),
+  });
   await db.doc(`emailIndex/${email}`).set({ type: "teacher", teacherId: id });
   return id;
 }
@@ -86,10 +89,20 @@ await teacher("t-admin", "ผู้ดูแลระบบ (ตัวอย่�
 await teacher("t-affairs", "หัวหน้างานกิจการนักเรียน", "affairs@demo-cwk.test", ["affairs", "activity_owner"]);
 await teacher("t-exec", "ผู้อำนวยการ (ตัวอย่าง)", "director@demo-cwk.test", ["executive"]);
 await teacher("t-owner", "ครูผู้รับผิดชอบกิจกรรม", "owner@demo-cwk.test", ["activity_owner"]);
+const DEPARTMENTS = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์และเทคโนโลยี", "สังคมศึกษา ศาสนาและวัฒนธรรม", "ภาษาต่างประเทศ", "สุขศึกษาและพลศึกษา", "ศิลปะ", "การงานอาชีพ"];
 for (const [i, c] of classIds.entries()) {
   const roles = i % 4 === 0 ? ["homeroom", "activity_owner"] : ["homeroom"];
-  await teacher(`t-hr-${c}`, `ครูประจำชั้น ${c.replace("m", "ม.").replace("-", "/")}`, `hr-${c}@demo-cwk.test`, roles, [c]);
-  await db.doc(`classes/${c}`).set({ classId: c, gradeLevel: Number(c[1]), room: Number(c.split("-")[1]), label: c.replace("m", "ม.").replace("-", "/"), homeroomTeachers: [`t-hr-${c}`] }, { merge: true });
+  const label = c.replace("m", "ม.").replace("-", "/");
+  const name = `ครูที่ปรึกษา ${label}`;
+  await teacher(`t-hr-${c}`, name, `hr-${c}@demo-cwk.test`, roles, [c], {
+    department: DEPARTMENTS[i % DEPARTMENTS.length],
+    position: "ครู",
+    phone: `08${String(10000000 + i * 7919).slice(-8)}`,
+  });
+  await db.doc(`classes/${c}`).set(
+    { classId: c, gradeLevel: Number(c[1]), room: Number(c.split("-")[1]), label, homeroomTeachers: [`t-hr-${c}`], advisors: [{ id: `t-hr-${c}`, name }] },
+    { merge: true },
+  );
 }
 
 // ---------- นักเรียน 1,200 คน ----------
@@ -226,7 +239,7 @@ console.log(`
   affairs@demo-cwk.test    ฝ่ายกิจการนักเรียน
   director@demo-cwk.test   ผู้บริหาร
   owner@demo-cwk.test      ครูผู้รับผิดชอบกิจกรรม
-  hr-m1-1@demo-cwk.test    ครูประจำชั้น ม.1/1 (มีทุกห้อง hr-m<ชั้น>-<ห้อง>)
+  hr-m1-1@demo-cwk.test    ครูที่ปรึกษา ม.1/1 (มีทุกห้อง hr-m<ชั้น>-<ห้อง>)
 นักเรียน: รหัส 10001–${10000 + TOTAL} วันเกิดดูได้จาก Emulator UI ไม่ได้ (เก็บเป็น hash) → ตัวอย่าง: ${students[0].studentId} วันเกิด ${students[0].birth}
 PIN iPad ทุกกิจกรรม: 135790
 `);

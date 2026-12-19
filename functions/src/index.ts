@@ -28,7 +28,7 @@ export {
 } from "./handlers/kiosk";
 export { onLeaveCreated, onAppealCreated, reviewLeave, recordLeave, reviewAppeal } from "./handlers/requests";
 export { upsertSemester, processSemester, adjustPoints, refreshClassResults } from "./handlers/results";
-export { importStudents, upsertTeacher, setStudentStatus, saveSettings } from "./handlers/admin";
+export { importStudents, upsertTeacher, importTeachers, setClassAdvisors, setStudentStatus, saveSettings } from "./handlers/admin";
 export { dailyReport, runDailyReport, exportBehaviorScores } from "./handlers/reports";
 export { autoCloseActivities, nightlyProcessing, dailyCleanup } from "./handlers/scheduled";
 export { serverTime, getAppSettings, registerPushToken, unregisterPushToken } from "./handlers/misc";

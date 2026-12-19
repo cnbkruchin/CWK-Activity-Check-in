@@ -6,6 +6,7 @@
       <p><strong>{{ s.fullName }}</strong><br />
         <span class="muted">รหัส {{ s.studentId }} · {{ classLabel(s.classId) }} เลขที่ {{ s.number }}</span>
       </p>
+      <p v-if="advisors.length" class="small">ครูที่ปรึกษา: {{ advisors.map((a) => a.name).join(", ") }}</p>
       <p class="small">อีเมลโรงเรียน: {{ s.schoolEmail || "-" }}<br />Gmail ส่วนตัว: {{ s.personalEmail || "ยังไม่ผูก" }}</p>
       <p class="small muted" v-if="!s.personalEmail">ผูก Gmail ส่วนตัวได้โดยออกจากระบบ แล้วกด “เข้าสู่ระบบด้วย Google” ด้วย Gmail นั้น ระบบจะให้ยืนยันรหัส + วันเกิด</p>
       <button v-else class="btn sm" type="button" @click="unlink">ยกเลิกการผูก Gmail ส่วนตัว</button>
@@ -48,6 +49,8 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import QRCode from "qrcode";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "../../firebase";
 import { deviceId, signOut, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { classLabel, FACE_STATUS_LABEL } from "../../lib/labels";
@@ -59,8 +62,14 @@ const s = computed(() => state.student);
 const qrCanvas = ref(null);
 const cardErr = ref("");
 const busy = ref(false);
+const advisors = ref([]);
 
 onMounted(async () => {
+  if (s.value?.classId) {
+    getDoc(doc(db, `classes/${s.value.classId}`))
+      .then((d) => (advisors.value = d.get("advisors") ?? []))
+      .catch(() => undefined);
+  }
   try {
     const { cards } = await call("getStudentCards", {});
     await QRCode.toCanvas(qrCanvas.value, cards[0].token, { width: 260, margin: 2, errorCorrectionLevel: "M" });

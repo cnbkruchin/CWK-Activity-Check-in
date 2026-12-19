@@ -65,7 +65,7 @@ async function verifyStudentCredentials(studentIdRaw: unknown, birthRaw: unknown
   }
   const data = stuSnap.data() as StudentDoc;
   if (data.status !== "active") {
-    fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูประจำชั้น");
+    fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูที่ปรึกษา");
   }
   await clearFailures(key);
   return { id: studentId, data };
@@ -148,7 +148,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
     const sSnap = await db.doc(`students/${studentId}`).get();
     if (!sSnap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
     const s = sSnap.data() as StudentDoc;
-    if (s.status !== "active") fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูประจำชั้น");
+    if (s.status !== "active") fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูที่ปรึกษา");
     const token = await issueStudentToken(studentId, s);
     await deleteTempUser(ctx.uid);
     return { type: "student", token };

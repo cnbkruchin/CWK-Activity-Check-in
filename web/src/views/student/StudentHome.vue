@@ -7,7 +7,7 @@
       <span class="small">อ่านข้อมูลการเก็บใบหน้า แล้วเลือกยินยอมหรือไม่ยินยอม (ไม่ยินยอมยังเช็กอินด้วยบัตร QR ได้โดยไม่เสียสิทธิ์)</span>
       <RouterLink class="btn primary" to="/s/onboarding">ดำเนินการ</RouterLink>
     </div>
-    <div v-else-if="student?.faceStatus === 'pending'" class="alert info">⏳ ใบหน้ารอครูประจำชั้นอนุมัติ ระหว่างนี้เช็กอินด้วยบัตร QR กับครู (รูปแบบ C) หรือที่ iPad ได้</div>
+    <div v-else-if="student?.faceStatus === 'pending'" class="alert info">⏳ ใบหน้ารอครูที่ปรึกษาอนุมัติ ระหว่างนี้เช็กอินด้วยบัตร QR กับครู (รูปแบบ C) หรือที่ iPad ได้</div>
     <div v-else-if="student?.faceStatus === 'rejected'" class="alert bad stack">
       <span>ใบหน้าไม่ผ่านการอนุมัติ: {{ student.faceNote }}</span>
       <RouterLink class="btn" to="/s/onboarding">ลงทะเบียนใบหน้าใหม่</RouterLink>

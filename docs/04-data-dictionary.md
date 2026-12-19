@@ -84,18 +84,21 @@
 
 > แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด
 
-### `teachers/{teacherId}` (CF: `upsertTeacher`)
+### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
 | name, email | string | |
 | roles | string[] | homeroom, activity_owner, affairs, executive, admin |
-| homeroomClasses | string[] | ห้องที่ปรึกษา |
+| homeroomClasses | string[] | ห้องที่ปรึกษา (ไม่เกิน 6 ห้อง) |
+| phone | string \| null | เบอร์โทร (เก็บเฉพาะตัวเลข) เห็นได้เฉพาะครู |
+| department, position | string \| null | กลุ่มสาระ/ฝ่าย, ตำแหน่ง |
 | maxDevices | number \| null | ตั้งทับจำนวนเครื่องรายบุคคล |
 | active | boolean | เปิดใช้งาน |
 | authUids | string[] | บัญชี Auth ที่ผูก (Google / อีเมล+รหัสผ่าน) |
 
 ### `classes/{classId}` (CF)
-`classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId), `studentCount` (นักเรียนสถานะใช้งาน)
+`classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId ของครูที่ปรึกษาที่เปิดใช้งาน), `advisors[]` (`{id, name}` ชื่อครูที่ปรึกษาสำหรับแสดงผล เช่น หน้าบัญชีของนักเรียน), `studentCount` (นักเรียนสถานะใช้งาน)
+ทั้ง `homeroomTeachers` และ `advisors` คำนวณใหม่จาก `teachers` ทุกครั้งที่ `upsertTeacher`, `importTeachers`, `setClassAdvisors` ทำงาน (ไม่แก้ด้วยมือ)
 
 ### `semesters/{semesterId}` (CF: `upsertSemester`, `processSemester`)
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -176,7 +179,7 @@
 ### `appeals/{id}` (Client สร้าง: นักเรียน · CF: พิจารณา)
 `studentId`, `studentName`, `classId`, `activityId`, `activityName`, `semesterId`, `type` (`missing_checkin`/`missing_checkout`/`wrong_status`/`other`), `detail`, `evidencePath`, `status`, `createdAt`, `decision`, `granted`, `reviewedBy`, `reviewerName`, `reviewedAt`
 
-### `notes/{id}` (Client: ครูประจำชั้น)
+### `notes/{id}` (Client: ครูที่ปรึกษา)
 `studentId`, `classId`, `text`, `by` (teacherId), `byName`, `at`
 
 ### `pointsLedger/{id}` (CF)

@@ -53,7 +53,7 @@ beforeEach(async () => {
 });
 
 describe("Storage: ภาพย่อใบหน้า", () => {
-  it("นักเรียนเจ้าของ ครูประจำชั้นห้องนั้น และ iPad อ่านได้", async () => {
+  it("นักเรียนเจ้าของ ครูที่ปรึกษาห้องนั้น และ iPad อ่านได้", async () => {
     await assertSucceeds(getBytes(ref(storageAs("stu_10001", STUDENT), "faces/10001/thumb.jpg")));
     await assertSucceeds(getBytes(ref(storageAs("home", HOMEROOM), "faces/10001/thumb.jpg")));
     await assertSucceeds(getBytes(ref(storageAs("kiosk_ipad-01", KIOSK), "faces/10001/thumb.jpg")));

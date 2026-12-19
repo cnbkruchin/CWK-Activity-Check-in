@@ -127,7 +127,7 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // ---------- หมายเหตุของครูประจำชั้น ----------
+    // ---------- หมายเหตุของครูที่ปรึกษา ----------
     match /notes/{noteId} {
       allow read: if canSeeClass(resource.data.classId);
       allow create: if (isHomeroomOf(request.resource.data.classId) || isAffairs())

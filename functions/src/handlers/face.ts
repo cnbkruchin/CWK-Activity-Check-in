@@ -56,7 +56,7 @@ export const submitConsent = onCall(callOpts(), async (req) => {
   return { ok: true, message: "บันทึกความยินยอมแล้ว ขั้นต่อไปคือถ่ายใบหน้า 3 มุม" };
 });
 
-/** ลงทะเบียนใบหน้า 3 มุม (ตรง ซ้าย ขวา) + ภาพย่อ 1 ภาพ รอครูประจำชั้นอนุมัติ */
+/** ลงทะเบียนใบหน้า 3 มุม (ตรง ซ้าย ขวา) + ภาพย่อ 1 ภาพ รอครูที่ปรึกษาอนุมัติ */
 export const enrollFace = onCall(callOpts({ memory: "512MiB" }), async (req) => {
   const ctx = ctxOf(req);
   const s = await requireStudent(ctx);
@@ -109,10 +109,10 @@ export const enrollFace = onCall(callOpts({ memory: "512MiB" }), async (req) => 
     body: `${s.data.fullName} ลงทะเบียนใบหน้าแล้ว กรุณาตรวจสอบ`,
     link: `/t/class/${s.data.classId}?tab=faces`,
   });
-  return { ok: true, message: "ส่งข้อมูลใบหน้าแล้ว รอครูประจำชั้นอนุมัติ (ระหว่างนี้เช็กอินด้วยบัตร QR ได้)" };
+  return { ok: true, message: "ส่งข้อมูลใบหน้าแล้ว รอครูที่ปรึกษาอนุมัติ (ระหว่างนี้เช็กอินด้วยบัตร QR ได้)" };
 });
 
-/** ครูประจำชั้นอนุมัติ/ไม่อนุมัติใบหน้า */
+/** ครูที่ปรึกษาอนุมัติ/ไม่อนุมัติใบหน้า */
 export const reviewFace = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");

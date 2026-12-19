@@ -8,6 +8,10 @@
       <RouterLink v-for="c in hc" :key="c" class="kpi link" :to="`/t/class/${c}`">
         <div class="v">{{ classLabel(c) }}</div>
         <div class="l">ใบหน้ารออนุมัติ {{ pending[c]?.faces ?? 0 }} · ใบลา {{ pending[c]?.leaves ?? 0 }} · ย้ายเครื่อง {{ pending[c]?.devices ?? 0 }}</div>
+        <div v-if="pending[c]?.res" class="l">
+          ผ่าน {{ pending[c].res.pass }} · <span :class="{ warn: pending[c].res.atRisk }">เสี่ยง {{ pending[c].res.atRisk }}</span> ·
+          <span :class="{ bad: pending[c].res.fail }">ไม่ผ่าน {{ pending[c].res.fail }}</span> · คะแนนรวม {{ pending[c].res.points }}
+        </div>
       </RouterLink>
     </div>
 
@@ -42,6 +46,7 @@ import { db } from "../../firebase";
 import { hasRole, state } from "../../lib/state";
 import { classLabel, ROLE_LABEL } from "../../lib/labels";
 import { dateKey, thaiTime, thaiWeekday } from "../../lib/time";
+import { activeSemester } from "../../lib/semester";
 import InstallHint from "../../components/InstallHint.vue";
 
 const hc = computed(() => state.teacher?.homeroomClasses ?? state.claims.hc ?? []);
@@ -69,8 +74,19 @@ onMounted(async () => {
     .sort((x, y) => x.start.toMillis() - y.start.toMillis());
   loading.value = false;
 
+  const sem = hc.value.length ? await activeSemester().catch(() => null) : null;
   for (const c of hc.value) {
+    let res = null;
+    if (sem) {
+      const r = await getDocs(query(collection(db, "results"), where("semesterId", "==", sem.id), where("classId", "==", c))).catch(() => null);
+      const list = r?.docs.map((d) => d.data()) ?? [];
+      if (list.length) {
+        const n = (...st) => list.filter((x) => st.includes(x.status)).length;
+        res = { pass: n("pass", "pass_remedial"), atRisk: n("at_risk"), fail: n("fail"), points: list.reduce((a, x) => a + (x.points ?? 0), 0) };
+      }
+    }
     pending[c] = {
+      res,
       faces: await count(query(collection(db, "students"), where("classId", "==", c), where("faceStatus", "==", "pending"))),
       leaves: await count(query(collection(db, "leaves"), where("classId", "==", c), where("status", "==", "pending"))),
       devices: await count(query(collection(db, "deviceRequests"), where("classId", "==", c), where("status", "==", "pending"))),
@@ -82,5 +98,7 @@ onMounted(async () => {
 
 <style scoped>
 .kpi.link { text-decoration: none; color: inherit; }
+.kpi .warn { color: var(--warn); font-weight: 700; }
+.kpi .bad { color: var(--bad); font-weight: 700; }
 .mt { margin-top: 14px; }
 </style>

@@ -20,7 +20,7 @@
       <template v-if="canRequestTransfer">
         <p class="small">
           บัญชีนักเรียนใช้ได้ 1 เครื่องเท่านั้น หากเปลี่ยนโทรศัพท์ใหม่หรือเครื่องเดิมเสีย กด “ขอย้ายเครื่อง”
-          ระบบจะส่งคำขอถึงครูประจำชั้นให้อนุมัติ จากนั้นเข้าสู่ระบบบนเครื่องนี้ได้ทันที
+          ระบบจะส่งคำขอถึงครูที่ปรึกษาให้อนุมัติ จากนั้นเข้าสู่ระบบบนเครื่องนี้ได้ทันที
         </p>
         <label class="field">เหตุผล
           <select v-model="reason">
@@ -31,7 +31,7 @@
           </select>
         </label>
         <button class="btn primary block xl" type="button" :disabled="busy || requested" @click="requestTransfer">
-          {{ requested ? "ส่งคำขอแล้ว รอครูประจำชั้นอนุมัติ" : "ขอย้ายเครื่อง" }}
+          {{ requested ? "ส่งคำขอแล้ว รอครูที่ปรึกษาอนุมัติ" : "ขอย้ายเครื่อง" }}
         </button>
       </template>
 

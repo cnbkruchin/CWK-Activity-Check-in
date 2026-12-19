@@ -45,6 +45,9 @@ export interface TeacherDoc {
   maxDevices?: number | null;
   active: boolean;
   authUids?: string[];
+  phone?: string | null;
+  department?: string | null;
+  position?: string | null;
 }
 
 export interface Teacher {

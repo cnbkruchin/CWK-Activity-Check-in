@@ -18,7 +18,7 @@ async function bindDevice(studentId: string, deviceId: string): Promise<{ shared
     const [stu, idx] = await Promise.all([tx.get(stuRef), tx.get(idxRef)]);
     const bound = stu.get("boundDeviceId") as string | null | undefined;
     if (bound && bound !== deviceId) {
-      fail("failed-precondition", "บัญชีนี้ผูกกับเครื่องอื่นไว้แล้ว กรุณากด \"ขอย้ายเครื่อง\" เพื่อให้ครูประจำชั้นอนุมัติ", {
+      fail("failed-precondition", "บัญชีนี้ผูกกับเครื่องอื่นไว้แล้ว กรุณากด \"ขอย้ายเครื่อง\" เพื่อให้ครูที่ปรึกษาอนุมัติ", {
         reason: "device_bound",
         canRequestTransfer: true,
       });
@@ -52,7 +52,7 @@ export const registerSession = onCall(callOpts(), async (req) => {
     isStudent = true;
     const s = await requireStudent(ctx);
     if (s.data.boundDeviceId && s.data.boundDeviceId !== deviceId) {
-      fail("failed-precondition", "บัญชีนี้ผูกกับเครื่องอื่นไว้แล้ว กรุณากด \"ขอย้ายเครื่อง\" เพื่อให้ครูประจำชั้นอนุมัติ", {
+      fail("failed-precondition", "บัญชีนี้ผูกกับเครื่องอื่นไว้แล้ว กรุณากด \"ขอย้ายเครื่อง\" เพื่อให้ครูที่ปรึกษาอนุมัติ", {
         reason: "device_bound",
         canRequestTransfer: true,
       });
@@ -155,7 +155,7 @@ export const endSession = onCall(callOpts(), async (req) => {
   return { ok: true };
 });
 
-/** นักเรียนขอย้ายเครื่อง → ส่งถึงครูประจำชั้นให้อนุมัติ */
+/** นักเรียนขอย้ายเครื่อง → ส่งถึงครูที่ปรึกษาให้อนุมัติ */
 export const requestDeviceTransfer = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const s = await requireStudent(ctx);
@@ -167,7 +167,7 @@ export const requestDeviceTransfer = onCall(callOpts(), async (req) => {
   const ref = db.doc(`deviceRequests/${s.id}`);
   const existing = await ref.get();
   if (existing.exists && existing.get("status") === "pending" && existing.get("toDeviceId") === deviceId) {
-    return { ok: true, message: "ส่งคำขอไปแล้ว กรุณารอครูประจำชั้นอนุมัติ" };
+    return { ok: true, message: "ส่งคำขอไปแล้ว กรุณารอครูที่ปรึกษาอนุมัติ" };
   }
   await ref.set({
     studentId: s.id,
@@ -185,7 +185,7 @@ export const requestDeviceTransfer = onCall(callOpts(), async (req) => {
     body: `${s.data.fullName} ขอย้ายไปใช้เครื่อง ${label}`,
     link: `/t/class/${s.data.classId}?tab=devices`,
   });
-  return { ok: true, message: "ส่งคำขอย้ายเครื่องถึงครูประจำชั้นแล้ว กรุณารอการอนุมัติ" };
+  return { ok: true, message: "ส่งคำขอย้ายเครื่องถึงครูที่ปรึกษาแล้ว กรุณารอการอนุมัติ" };
 });
 
 async function loadStudentForTeacher(t: Teacher, studentId: string): Promise<StudentDoc> {
@@ -196,7 +196,7 @@ async function loadStudentForTeacher(t: Teacher, studentId: string): Promise<Stu
   return s;
 }
 
-/** ครูประจำชั้นอนุมัติ/ปฏิเสธการย้ายเครื่อง */
+/** ครูที่ปรึกษาอนุมัติ/ปฏิเสธการย้ายเครื่อง */
 export const reviewDeviceTransfer = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
@@ -230,13 +230,13 @@ export const reviewDeviceTransfer = onCall(callOpts(), async (req) => {
   });
   await sendToUids([studentUid(studentId)], {
     title: approve ? "อนุมัติย้ายเครื่องแล้ว" : "ไม่อนุมัติการย้ายเครื่อง",
-    body: approve ? "เข้าสู่ระบบบนเครื่องใหม่ได้ทันที" : note || "กรุณาติดต่อครูประจำชั้น",
+    body: approve ? "เข้าสู่ระบบบนเครื่องใหม่ได้ทันที" : note || "กรุณาติดต่อครูที่ปรึกษา",
     link: "/login",
   });
   return { ok: true };
 });
 
-/** ครูประจำชั้น/ผู้ดูแลระบบ ล้างการผูกเครื่องของนักเรียน (ใช้กรณีเครื่องหาย/เสีย) */
+/** ครูที่ปรึกษา/ผู้ดูแลระบบ ล้างการผูกเครื่องของนักเรียน (ใช้กรณีเครื่องหาย/เสีย) */
 export const resetStudentDevice = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "admin");

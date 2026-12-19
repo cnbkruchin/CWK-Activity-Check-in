@@ -55,7 +55,7 @@ beforeEach(async () => {
     await setDoc(doc(db, "students/10002"), { studentId: "10002", classId: "m1-2", fullName: "ด.ญ.ทดสอบ สอง", status: "active" });
     await setDoc(doc(db, "studentSecrets/10001"), { birthDateHash: "x" });
     await setDoc(doc(db, "faceProfiles/10001"), { descriptors: [] });
-    await setDoc(doc(db, "teachers/t-home"), { name: "ครูประจำชั้น", roles: ["homeroom"] });
+    await setDoc(doc(db, "teachers/t-home"), { name: "ครูที่ปรึกษา", roles: ["homeroom"] });
     const base = { semesterId: "2569-2", owner: "t-owner", targetStudents: [], name: "อบรมคุณธรรม" };
     await setDoc(doc(db, "activities/act1"), { ...base, status: "published", targets: ["m1-1"], start: new Date() });
     await setDoc(doc(db, "activities/draft1"), { ...base, status: "draft", targets: ["m1-1"], start: new Date() });
@@ -172,7 +172,7 @@ describe("ใบลา", () => {
     await assertFails(deleteDoc(doc(db, "leaves/l-approved")));
     await assertSucceeds(deleteDoc(doc(db, "leaves/l-mine")));
   });
-  it("ครูประจำชั้นเห็นเฉพาะใบลาของห้องตนเอง ฝ่ายกิจการฯ เห็นทุกห้อง", async () => {
+  it("ครูที่ปรึกษาเห็นเฉพาะใบลาของห้องตนเอง ฝ่ายกิจการฯ เห็นทุกห้อง", async () => {
     await assertSucceeds(getDoc(doc(as("t-home-uid", HOMEROOM), "leaves/l-mine")));
     await assertFails(getDoc(doc(as("t-home-uid", HOMEROOM), "leaves/l-other")));
     await assertSucceeds(getDocs(query(collection(as("t-home-uid", HOMEROOM), "leaves"), where("classId", "==", "m1-1"))));
@@ -181,10 +181,10 @@ describe("ใบลา", () => {
   });
 });
 
-describe("หมายเหตุของครูประจำชั้น", () => {
+describe("หมายเหตุของครูที่ปรึกษา", () => {
   it("บันทึกหมายเหตุให้นักเรียนในห้องตนเองได้เท่านั้น", async () => {
     const db = as("t-home-uid", HOMEROOM);
-    const note = { studentId: "10001", classId: "m1-1", text: "มาสายบ่อย", by: "t-home", byName: "ครูประจำชั้น", at: serverTimestamp() };
+    const note = { studentId: "10001", classId: "m1-1", text: "มาสายบ่อย", by: "t-home", byName: "ครูที่ปรึกษา", at: serverTimestamp() };
     await assertSucceeds(setDoc(doc(db, "notes/n1"), note));
     await assertFails(setDoc(doc(db, "notes/n2"), { ...note, studentId: "10002", classId: "m1-2" }));
     await assertFails(setDoc(doc(db, "notes/n3"), { ...note, by: "someone-else" }));
@@ -192,7 +192,7 @@ describe("หมายเหตุของครูประจำชั้น"
   });
 });
 
-describe("ครูประจำชั้น", () => {
+describe("ครูที่ปรึกษา", () => {
   it("อ่านผลของห้องตนเองได้ ห้องอื่นไม่ได้", async () => {
     const db = as("t-home-uid", HOMEROOM);
     await assertSucceeds(getDoc(doc(db, "results/2569-2_10001")));

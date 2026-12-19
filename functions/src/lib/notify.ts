@@ -66,7 +66,7 @@ export async function sendToUids(uids: string[], m: PushMessage): Promise<void> 
   }
 }
 
-/** ส่งแจ้งเตือนถึงครูประจำชั้นของห้อง */
+/** ส่งแจ้งเตือนถึงครูที่ปรึกษาของห้อง */
 export async function sendToHomeroom(classId: string, m: PushMessage): Promise<void> {
   const snap = await db
     .collection("teachers")

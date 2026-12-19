@@ -10,6 +10,125 @@
       <button v-for="(v, k) in tabs" :key="k" :class="{ active: tab === k }" type="button" @click="tab = k">{{ v }}</button>
     </div>
 
+    <p v-if="advisorNames" class="small muted">ครูที่ปรึกษา: {{ advisorNames }}</p>
+
+    <!-- ภาพรวมห้อง -->
+    <template v-if="tab === 'overview'">
+      <div class="row between">
+        <span class="small muted">{{ semester?.label ?? "ยังไม่มีภาคเรียนที่เปิดอยู่" }} · ผลคำนวณล่าสุด {{ updatedText }}</span>
+        <button class="btn sm" type="button" :disabled="busy" @click="refresh">คำนวณใหม่</button>
+      </div>
+      <p v-if="loadingResults" class="center"><span class="spinner dark"></span></p>
+      <template v-else>
+        <div class="grid-3 kpis">
+          <div class="kpi"><div class="v">{{ students.length }}</div><div class="l">นักเรียน (คำนวณผลแล้ว {{ summary.computed }})</div></div>
+          <div class="kpi"><div class="v ok-text">{{ summary.pass }}</div><div class="l">ผ่าน</div></div>
+          <div class="kpi"><div class="v">{{ summary.inProgress }}</div><div class="l">อยู่ระหว่างสะสมชั่วโมง</div></div>
+          <div class="kpi"><div class="v warn-text">{{ summary.atRisk }}</div><div class="l">เสี่ยง</div></div>
+          <div class="kpi"><div class="v err">{{ summary.fail }}</div><div class="l">ไม่ผ่าน</div></div>
+          <div class="kpi"><div class="v">{{ summary.rate == null ? "-" : `${summary.rate}%` }}</div><div class="l">อัตราการเข้าร่วม (ไม่นับลา)</div></div>
+          <div class="kpi"><div class="v">{{ fmtNum(summary.avgHours) }}</div><div class="l">ชั่วโมงเฉลี่ยต่อคน</div></div>
+          <div class="kpi"><div class="v">{{ summary.points }}</div><div class="l">คะแนนการเข้าร่วมรวมทั้งห้อง (เฉลี่ย {{ fmtNum(summary.avgPoints) }})</div></div>
+        </div>
+
+        <section class="card">
+          <h2>นักเรียนที่ต้องติดตาม ({{ watchList.length }})</h2>
+          <p v-if="!watchList.length" class="muted">ไม่มีนักเรียนที่เสี่ยง ไม่ผ่าน หรือขาดกิจกรรม</p>
+          <div v-else class="table-wrap">
+            <table>
+              <thead><tr><th>เลขที่</th><th>ชื่อ</th><th>สถานะ</th><th>ขาด/ไม่เช็กเอาต์</th><th class="right">ยังขาด (ชม.)</th></tr></thead>
+              <tbody>
+                <tr v-for="w in watchList" :key="w.s.studentId">
+                  <td>{{ w.s.number }}</td>
+                  <td><button class="link" type="button" @click="openDetail(w.s)">{{ w.s.fullName }}</button>
+                    <div v-if="w.r?.reasons?.length" class="small err">{{ w.r.reasons.map((r) => `${r.code} ${r.text}`).join(" · ") }}</div></td>
+                  <td><span v-if="w.r" class="badge" :class="STATUS_CLASS[w.r.status]">{{ STATUS_LABEL[w.r.status] }}</span></td>
+                  <td class="small">{{ w.missed.map((x) => x.name).join(", ") || "-" }}</td>
+                  <td class="right">{{ w.r?.remainingHours > 0 ? fmtNum(w.r.remainingHours) : "-" }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>การเข้าร่วมรายกิจกรรม</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>วันที่</th><th>กิจกรรม</th><th class="right">ชม.</th><th class="right">เข้าร่วม</th><th class="right">ลา</th><th class="right">ขาด</th><th class="right">ร้อยละ</th></tr></thead>
+              <tbody>
+                <tr v-for="c in matrixCols" :key="c.id">
+                  <td class="nowrap">{{ thaiDateShort(c.start) }}</td>
+                  <td>{{ c.name }}</td>
+                  <td class="right">{{ fmtNum(c.hours ?? 0) }}</td>
+                  <td class="right">{{ colStats[c.id].joined }}</td>
+                  <td class="right">{{ colStats[c.id].leave }}</td>
+                  <td class="right" :class="{ err: colStats[c.id].absent }">{{ colStats[c.id].absent }}</td>
+                  <td class="right">{{ colStats[c.id].rate == null ? (colStats[c.id].upcoming ? "ยังไม่ถึง" : "-") : `${colStats[c.id].rate}%` }}</td>
+                </tr>
+                <tr v-if="!matrixCols.length"><td colspan="7" class="muted">ยังไม่มีกิจกรรมของห้องนี้ในภาคเรียน</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section v-if="topPoints.length" class="card">
+          <h2>คะแนนการเข้าร่วมสูงสุด</h2>
+          <ol class="top">
+            <li v-for="t in topPoints" :key="t.s.studentId"><button class="link" type="button" @click="openDetail(t.s)">{{ t.s.fullName }}</button> <span class="badge ok">{{ t.points }} คะแนน</span></li>
+          </ol>
+        </section>
+      </template>
+    </template>
+
+    <!-- ตารางการเข้าร่วม: นักเรียน × กิจกรรม -->
+    <section v-if="tab === 'matrix'" class="card">
+      <div class="row between">
+        <span class="small muted">{{ semester?.label }} · ผลคำนวณล่าสุด {{ updatedText }} · กดชื่อเพื่อดูเวลาเช็กอิน/เช็กเอาต์และคะแนน</span>
+        <div class="row">
+          <button class="btn sm" type="button" :disabled="busy" @click="refresh">คำนวณใหม่</button>
+          <button class="btn sm" type="button" @click="exportMatrix">Excel</button>
+        </div>
+      </div>
+      <p class="legend small">
+        <span v-for="(v, k) in ACTIVITY_STATE_MARK" :key="k"><span class="cell" :class="v.cls">{{ v.mark }}</span> {{ ACTIVITY_STATE_LABEL[k] }}</span>
+      </p>
+      <p v-if="loadingResults" class="center"><span class="spinner dark"></span></p>
+      <div v-else class="table-wrap matrix">
+        <table>
+          <thead>
+            <tr>
+              <th class="sticky">เลขที่ / ชื่อ</th>
+              <th v-for="c in matrixCols" :key="c.id" class="act" :title="`${c.name} · ${thaiDateShort(c.start)} · ${fmtNum(c.hours ?? 0)} ชม.`">
+                <span class="d">{{ c.start ? thaiDateShort(c.start).replace(/ \d{2,4}$/, "") : "" }}</span><span class="n">{{ c.name }}</span>
+              </th>
+              <th class="right">ชม.</th><th>สถานะ</th><th class="right">คะแนน</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in students" :key="s.studentId">
+              <td class="sticky nowrap"><button class="link" type="button" @click="openDetail(s)">{{ s.number }}. {{ s.fullName }}</button></td>
+              <td v-for="c in matrixCols" :key="c.id" class="center">
+                <span v-if="cells[s.studentId]?.[c.id]" class="cell" :class="ACTIVITY_STATE_MARK[cells[s.studentId][c.id].state]?.cls"
+                  :title="`${ACTIVITY_STATE_LABEL[cells[s.studentId][c.id].state] ?? ''} · ได้ ${fmtNum(cells[s.studentId][c.id].earned ?? 0)}/${fmtNum(cells[s.studentId][c.id].hours ?? 0)} ชม.`">{{ ACTIVITY_STATE_MARK[cells[s.studentId][c.id].state]?.mark ?? "?" }}</span>
+                <span v-else class="muted">–</span>
+              </td>
+              <td class="right nowrap">{{ results[s.studentId] ? `${fmtNum(results[s.studentId].earnedHours)}/${fmtNum(results[s.studentId].baseHours)}` : "-" }}</td>
+              <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ STATUS_LABEL[results[s.studentId].status] }}</span></td>
+              <td class="right">{{ results[s.studentId]?.points ?? 0 }}</td>
+            </tr>
+          </tbody>
+          <tfoot v-if="students.length && matrixCols.length">
+            <tr>
+              <th class="sticky">ร้อยละเข้าร่วม</th>
+              <th v-for="c in matrixCols" :key="c.id" class="center small">{{ colStats[c.id].rate == null ? "" : `${colStats[c.id].rate}%` }}</th>
+              <th colspan="3"></th>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+
     <!-- สถานะรายคน -->
     <section v-if="tab === 'students'" class="card">
       <div class="row between">
@@ -27,7 +146,7 @@
           <tbody>
             <tr v-for="s in students" :key="s.studentId">
               <td>{{ s.number }}</td>
-              <td>{{ s.fullName }}<div v-if="results[s.studentId]?.reasons?.length" class="small err">{{ results[s.studentId].reasons.map((r) => `${r.code} ${r.text}`).join(" · ") }}</div></td>
+              <td><button class="link" type="button" @click="openDetail(s)">{{ s.fullName }}</button><div v-if="results[s.studentId]?.reasons?.length" class="small err">{{ results[s.studentId].reasons.map((r) => `${r.code} ${r.text}`).join(" · ") }}</div></td>
               <td>{{ results[s.studentId] ? `${fmtNum(results[s.studentId].earnedHours)}/${fmtNum(results[s.studentId].baseHours)}` : "-" }}</td>
               <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ STATUS_LABEL[results[s.studentId].status] }}</span></td>
               <td>{{ results[s.studentId]?.points ?? 0 }}</td>
@@ -114,29 +233,64 @@
       </ul>
       <p v-if="!notes.length" class="muted">ยังไม่มีหมายเหตุ</p>
     </section>
+
+    <StudentDetail
+      v-if="detail"
+      :key="detail.studentId"
+      :student="detail"
+      :result="results[detail.studentId] ?? null"
+      :semester="semester"
+      :activities="activities"
+      :notes="notes.filter((n) => n.studentId === detail.studentId)"
+      @close="detail = null"
+      @transcript="transcript(detail)"
+      @note="addNote(detail)"
+    />
   </main>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { addDoc, collection, getDocs, orderBy, query, serverTimestamp, where } from "firebase/firestore";
+import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, serverTimestamp, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { db, storage } from "../../firebase";
 import { state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { activeSemester } from "../../lib/semester";
 import { studentsOfClasses } from "../../lib/data";
-import { classLabel, FACE_STATUS_LABEL, LEAVE_TYPE_LABEL, REQUEST_STATUS_LABEL, STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
+import {
+  ACTIVITY_STATE_LABEL,
+  ACTIVITY_STATE_MARK,
+  classLabel,
+  FACE_STATUS_LABEL,
+  LEAVE_TYPE_LABEL,
+  REQUEST_STATUS_LABEL,
+  STATUS_CLASS,
+  STATUS_LABEL,
+} from "../../lib/labels";
 import { fmtNum, thaiDateShort, thaiDateTime, toMs } from "../../lib/time";
 import { askReason, toast } from "../../lib/toast";
+import StudentDetail from "../../components/StudentDetail.vue";
 
 const route = useRoute();
 const classId = computed(() => route.params.classId);
 const selected = ref(classId.value);
 const myClasses = computed(() => state.teacher?.homeroomClasses ?? []);
-const tabs = { students: "สถานะรายคน", faces: "อนุมัติใบหน้า", devices: "ย้ายเครื่อง", leaves: "ใบลา", notes: "หมายเหตุ" };
-const tab = ref(typeof route.query.tab === "string" && tabs[route.query.tab] ? route.query.tab : "students");
+const tabs = {
+  overview: "ภาพรวม",
+  matrix: "การเข้าร่วมรายกิจกรรม",
+  students: "สถานะรายคน",
+  faces: "อนุมัติใบหน้า",
+  devices: "ย้ายเครื่อง",
+  leaves: "ใบลา",
+  notes: "หมายเหตุ",
+};
+const tab = ref(typeof route.query.tab === "string" && tabs[route.query.tab] ? route.query.tab : "overview");
+/** ผลประเมินเก่ากว่านี้จะคำนวณใหม่อัตโนมัติเมื่อเปิดหน้า */
+const STALE_MS = 30 * 60_000;
+const JOINED = ["attended", "partial", "no_checkout"];
+const MISSED = ["absent", "no_checkout", "fraud"];
 const students = ref([]);
 const results = reactive({});
 const semester = ref(null);
@@ -148,25 +302,122 @@ const activities = ref([]);
 const busy = ref(false);
 const updatedAt = ref(null);
 const leaveForm = reactive({ studentId: "", activityId: "", leaveType: "sick", reason: "" });
+const loadingResults = ref(true);
+const detail = ref(null);
+const classDoc = ref(null);
+let autoRefreshed = "";
+
+const advisorNames = computed(() => (classDoc.value?.advisors ?? []).map((a) => a.name).join(", "));
+/** คอลัมน์กิจกรรม: กิจกรรมที่เผยแพร่/ปิดแล้วของห้อง + กิจกรรมรายบุคคลที่อยู่ในผลประเมิน เรียงตามวัน */
+const matrixCols = computed(() => {
+  const m = new Map();
+  for (const a of activities.value) {
+    if (a.status === "published" || a.status === "closed") m.set(a.id, { id: a.id, name: a.name, start: a.start, hours: a.hours });
+  }
+  for (const r of Object.values(results)) {
+    for (const x of r.activities ?? []) if (!m.has(x.id)) m.set(x.id, { id: x.id, name: x.name, start: null, hours: x.hours });
+  }
+  return [...m.values()].sort((a, b) => (toMs(a.start) ?? Number.MAX_SAFE_INTEGER) - (toMs(b.start) ?? Number.MAX_SAFE_INTEGER));
+});
+/** cells[studentId][activityId] = { state, earned, hours } จากผลประเมิน */
+const cells = computed(() => {
+  const out = {};
+  for (const [sid, r] of Object.entries(results)) out[sid] = Object.fromEntries((r.activities ?? []).map((x) => [x.id, x]));
+  return out;
+});
+const colStats = computed(() => {
+  const out = {};
+  for (const c of matrixCols.value) {
+    const st = { joined: 0, leave: 0, absent: 0, upcoming: 0, rate: null };
+    for (const s of students.value) {
+      const x = cells.value[s.studentId]?.[c.id];
+      if (!x) continue;
+      if (JOINED.includes(x.state)) st.joined++;
+      else if (x.state === "leave") st.leave++;
+      else if (x.state === "upcoming") st.upcoming++;
+      else st.absent++;
+    }
+    const denom = st.joined + st.absent;
+    if (denom > 0) st.rate = Math.round((st.joined / denom) * 100);
+    out[c.id] = st;
+  }
+  return out;
+});
+const summary = computed(() => {
+  const list = students.value.map((s) => results[s.studentId]).filter(Boolean);
+  const n = (st) => list.filter((r) => r.status === st).length;
+  const points = list.reduce((a, r) => a + (r.points ?? 0), 0);
+  let joined = 0;
+  let denom = 0;
+  for (const st of Object.values(colStats.value)) {
+    joined += st.joined;
+    denom += st.joined + st.absent;
+  }
+  return {
+    computed: list.length,
+    pass: n("pass") + n("pass_remedial"),
+    atRisk: n("at_risk"),
+    fail: n("fail"),
+    inProgress: n("in_progress"),
+    rate: denom ? Math.round((joined / denom) * 100) : null,
+    avgHours: list.length ? list.reduce((a, r) => a + (r.earnedHours ?? 0), 0) / list.length : 0,
+    points,
+    avgPoints: list.length ? points / list.length : 0,
+  };
+});
+const SEVERITY = { fail: 0, at_risk: 1 };
+const watchList = computed(() =>
+  students.value
+    .map((s) => {
+      const r = results[s.studentId];
+      return { s, r, missed: (r?.activities ?? []).filter((x) => MISSED.includes(x.state)) };
+    })
+    .filter((w) => w.r && (w.r.status === "fail" || w.r.status === "at_risk" || w.missed.length))
+    .sort((a, b) => (SEVERITY[a.r.status] ?? 2) - (SEVERITY[b.r.status] ?? 2) || b.missed.length - a.missed.length || a.s.number - b.s.number),
+);
+const topPoints = computed(() =>
+  students.value
+    .map((s) => ({ s, points: results[s.studentId]?.points ?? 0 }))
+    .filter((t) => t.points > 0)
+    .sort((a, b) => b.points - a.points || a.s.number - b.s.number)
+    .slice(0, 5),
+);
 
 const pendingFaces = computed(() => students.value.filter((s) => s.faceStatus === "pending"));
 const updatedText = computed(() => (updatedAt.value ? thaiDateTime(updatedAt.value) : "-"));
 const nameOf = (sid) => students.value.find((s) => s.studentId === sid)?.fullName ?? sid;
 
+async function loadResults(cid) {
+  Object.keys(results).forEach((k) => delete results[k]);
+  updatedAt.value = null;
+  if (!semester.value) return;
+  const r = await getDocs(query(collection(db, "results"), where("semesterId", "==", semester.value.id), where("classId", "==", cid)));
+  r.forEach((d) => {
+    results[d.get("studentId")] = d.data();
+    const at = d.get("computedAt");
+    if (at && (!updatedAt.value || toMs(at) > toMs(updatedAt.value))) updatedAt.value = at;
+  });
+}
+
 async function load() {
   const cid = classId.value;
+  loadingResults.value = true;
   semester.value = await activeSemester();
+  classDoc.value = (await getDoc(doc(db, `classes/${cid}`)).catch(() => null))?.data() ?? null;
   students.value = await studentsOfClasses([cid]);
   if (semester.value) {
-    const r = await getDocs(query(collection(db, "results"), where("semesterId", "==", semester.value.id), where("classId", "==", cid)));
-    Object.keys(results).forEach((k) => delete results[k]);
-    r.forEach((d) => {
-      results[d.get("studentId")] = d.data();
-      updatedAt.value = d.get("computedAt") ?? updatedAt.value;
-    });
     const acts = await getDocs(query(collection(db, "activities"), where("semesterId", "==", semester.value.id), orderBy("start", "desc")));
     activities.value = acts.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.targets?.includes(cid) && a.status !== "cancelled");
+    await loadResults(cid);
+    // ผลเก่าเกิน 30 นาที (หรือยังไม่เคยคำนวณ) → คำนวณใหม่ให้อัตโนมัติครั้งเดียวต่อห้อง
+    const stale = !updatedAt.value || Date.now() - toMs(updatedAt.value) > STALE_MS;
+    if (stale && students.value.length && autoRefreshed !== `${semester.value.id}/${cid}`) {
+      autoRefreshed = `${semester.value.id}/${cid}`;
+      const ok = await call("refreshClassResults", { classId: cid, semesterId: semester.value.id }).then(() => true, () => false);
+      if (ok) await loadResults(cid);
+    }
   }
+  loadingResults.value = false;
   for (const s of pendingFaces.value) {
     thumbs[s.studentId] = await getDownloadURL(sref(storage, `faces/${s.studentId}/thumb.jpg`)).catch(() => "");
   }
@@ -247,6 +498,57 @@ async function transcript(s) {
   }
 }
 
+function openDetail(s) {
+  detail.value = s;
+}
+
+const EXPORT_STATE = { attended: "เข้าร่วม", partial: "ไม่ครบเวลา", no_checkout: "ไม่เช็กเอาต์", absent: "ขาด", leave: "ลา", fraud: "ทุจริต", upcoming: "" };
+async function exportMatrix() {
+  try {
+    const { saveXlsx } = await import("../../lib/reports");
+    const cols = matrixCols.value;
+    const label = classLabel(classId.value);
+    await saveXlsx(
+      [
+        {
+          name: `การเข้าร่วม ${label}`,
+          widths: [6, 30, ...cols.map(() => 12), 10, 10, 8, 16, 8],
+          rows: [
+            ["เลขที่", "ชื่อ-สกุล", ...cols.map((c) => `${c.start ? thaiDateShort(c.start) : ""} ${c.name}`.trim()), "ชม.ที่ได้", "ชม.ที่ต้องเข้า", "ร้อยละ", "สถานะ", "คะแนน"],
+            ...students.value.map((s) => {
+              const r = results[s.studentId];
+              return [
+                s.number,
+                s.fullName,
+                ...cols.map((c) => EXPORT_STATE[cells.value[s.studentId]?.[c.id]?.state] ?? ""),
+                r ? Number(fmtNum(r.earnedHours)) : "",
+                r ? Number(fmtNum(r.baseHours)) : "",
+                r ? Math.round(r.percent ?? 0) : "",
+                r ? STATUS_LABEL[r.status] : "",
+                r?.points ?? 0,
+              ];
+            }),
+          ],
+        },
+        {
+          name: "สรุปรายกิจกรรม",
+          widths: [16, 40, 8, 10, 8, 8, 10],
+          rows: [
+            ["วันที่", "กิจกรรม", "ชม.", "เข้าร่วม", "ลา", "ขาด", "ร้อยละ"],
+            ...cols.map((c) => {
+              const st = colStats.value[c.id];
+              return [c.start ? thaiDateShort(c.start) : "", c.name, c.hours ?? 0, st.joined, st.leave, st.absent, st.rate ?? ""];
+            }),
+          ],
+        },
+      ],
+      `การเข้าร่วมกิจกรรม-${label.replace("/", "-")}-${semester.value?.id ?? ""}.xlsx`,
+    );
+  } catch (e) {
+    toast(errorText(e), "bad");
+  }
+}
+
 async function exportPdf() {
   const { resultsPdf } = await import("../../lib/reports");
   await resultsPdf(semester.value, Object.values(results), [classId.value]).catch((e) => toast(errorText(e), "bad"));
@@ -272,4 +574,24 @@ onMounted(load);
 <style scoped>
 .thumb { width: 120px; height: 120px; object-fit: cover; border-radius: 12px; background: #eee; }
 .notes { padding-left: 18px; }
+.nowrap { white-space: nowrap; }
+.kpis { margin-bottom: 12px; }
+.warn-text { color: var(--warn); }
+.link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.top { padding-left: 22px; margin: 0; }
+.top li { margin: 4px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.cell { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 6px; font-weight: 700; background: #f1eef5; color: var(--muted); }
+.cell.ok { background: var(--ok-bg); color: var(--ok); }
+.cell.warn { background: var(--warn-bg); color: var(--warn); }
+.cell.bad { background: var(--bad-bg); color: var(--bad); }
+.cell.info { background: var(--info-bg); color: var(--info); }
+.matrix { max-height: 70vh; }
+.matrix table { border-collapse: separate; border-spacing: 0; }
+.matrix th.act { min-width: 44px; max-width: 64px; vertical-align: bottom; font-weight: 600; }
+.matrix th.act .d { display: block; font-size: 0.72rem; color: var(--muted); }
+.matrix th.act .n { display: block; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix .sticky { position: sticky; left: 0; background: var(--card, #fff); z-index: 1; }
+.matrix thead th { position: sticky; top: 0; background: var(--card, #fff); z-index: 2; }
+.matrix thead th.sticky { z-index: 3; }
 </style>

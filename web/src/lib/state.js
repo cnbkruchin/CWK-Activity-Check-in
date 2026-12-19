@@ -79,6 +79,10 @@ function markReady() {
 }
 
 export const hasRole = (...roles) => roles.some((r) => state.roles.includes(r));
+/** เป็นครูผู้รับผิดชอบกิจกรรมนี้หรือไม่ (รองรับผู้รับผิดชอบหลายคน) */
+export const ownsActivity = (a) => !!a && !!state.claims.tid && (a.owner === state.claims.tid || (a.owners ?? []).includes(state.claims.tid));
+/** ชื่อครูผู้รับผิดชอบทั้งหมดของกิจกรรม */
+export const ownerNamesOf = (a) => (a?.ownerNames?.length ? a.ownerNames.join(", ") : a?.ownerName ?? "");
 
 /** โหลดค่าที่เปิดเผยได้ (ชื่อโรงเรียน โลโก้ สีธีม) */
 async function loadPublicSettings() {

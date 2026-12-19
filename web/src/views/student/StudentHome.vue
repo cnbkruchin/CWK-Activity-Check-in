@@ -38,7 +38,7 @@
       </div>
       <p class="small muted">
         {{ thaiWeekday(a.start) }} · {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }}<br />
-        📍 {{ a.location?.name || "จุดกิจกรรม" }} · {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ a.ownerName }}
+        📍 {{ a.location?.name || "จุดกิจกรรม" }} · {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ a.ownerNames?.length ? a.ownerNames.join(", ") : a.ownerName }}
       </p>
       <p v-if="att[a.id]?.checkInAt" class="ok-text small">
         ✔ เช็กอิน {{ thaiTime(att[a.id].checkInAt) }} {{ att[a.id].onTime ? "ตรงเวลา" : "สาย" }}

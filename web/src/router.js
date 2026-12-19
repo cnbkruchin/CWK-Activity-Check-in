@@ -34,7 +34,10 @@ const routes = [
   { path: "/t/approvals", component: () => import("./views/teacher/Approvals.vue"), meta: { roles: AFFAIRS, title: "คำร้อง/ใบลา" } },
   { path: "/t/results", component: () => import("./views/teacher/Results.vue"), meta: { roles: AFFAIRS, title: "ผลการประเมิน" } },
   { path: "/t/semesters", component: () => import("./views/teacher/Semesters.vue"), meta: { roles: AFFAIRS, title: "ภาคเรียนและเกณฑ์" } },
+  { path: "/t/groups", component: () => import("./views/teacher/StudentGroups.vue"), meta: { roles: AFFAIRS, title: "กลุ่มนักเรียน" } },
   { path: "/t/dashboard", component: () => import("./views/teacher/Dashboard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "Dashboard" } },
+  { path: "/t/executive", component: () => import("./views/teacher/ExecutiveReport.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "รายงานผู้บริหาร" } },
+  { path: "/led", component: () => import("./views/LedBoard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "จอแสดงผล LED", full: true } },
   { path: "/t/reports", component: () => import("./views/teacher/Reports.vue"), meta: { roles: TEACHERS, title: "รายงาน" } },
   { path: "/t/devices", component: () => import("./views/MyDevices.vue"), meta: { roles: TEACHERS, title: "อุปกรณ์ของฉัน" } },
 

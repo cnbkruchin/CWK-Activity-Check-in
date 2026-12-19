@@ -443,3 +443,87 @@ describe("บัญชีครูและครูที่ปรึกษา"
     expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
   });
 });
+
+describe("กลุ่มเป้าหมายและครูผู้รับผิดชอบหลายคน", () => {
+  const base = (over = {}) => ({
+    name: "กิจกรรมกลุ่มเป้าหมาย",
+    type: "อบรมคุณธรรม",
+    semesterId: SEM,
+    start: new Date(now + 5 * 86_400_000).toISOString(),
+    end: new Date(now + 5 * 86_400_000 + 60 * MIN).toISOString(),
+    location: LOC,
+    radiusM: 30,
+    modes: ["A"],
+    hours: 1,
+    ...over,
+  });
+
+  it("ยังไม่มีห้องในระบบ: เลือกทั้งระดับชั้นบันทึกฉบับร่างได้ เผยแพร่ไม่ได้ และเติมห้องอัตโนมัติเมื่อนำเข้านักเรียน", async () => {
+    const r = await affairs.call("upsertActivity", base({ name: "ปฐมนิเทศ ม.3", targetSpec: { grades: [3] }, owners: ["t-owner"], status: "draft" }));
+    let a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a).toMatchObject({ targets: [], targetStudents: [], targetCount: 0, targetGrades: [3], targetLabel: "ม.3 ทั้งระดับ" });
+    await expectError(
+      affairs.call("upsertActivity", base({ id: r.id, name: "ปฐมนิเทศ ม.3", targetSpec: { grades: [3] }, owners: ["t-owner"], status: "published" })),
+      /ยังไม่มีนักเรียนในระบบ/,
+    );
+    await expectError(affairs.call("setActivityStatus", { id: r.id, action: "publish" }), /ยังไม่มีนักเรียนกลุ่มเป้าหมาย/);
+    await expectError(affairs.call("upsertActivity", base({ targetSpec: {}, owners: ["t-owner"] })), /กรุณาเลือกกลุ่มเป้าหมาย/);
+
+    const imp = await affairs.call("importStudents", {
+      rows: [
+        { row: 2, studentId: "30001", gradeLevel: 3, room: 1, number: 1, firstName: "สมชาย", lastName: "ทดสอบ", birthDate: "01/02/2554" },
+        { row: 3, studentId: "30002", gradeLevel: 3, room: 2, number: 1, firstName: "สมหญิง", lastName: "ทดสอบ", birthDate: "02/03/2554" },
+      ],
+    });
+    expect(imp.created).toBe(2);
+    expect(imp.activitiesSynced).toBeGreaterThanOrEqual(1);
+    a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a.targets).toEqual(["m3-1", "m3-2"]);
+    expect(a.targetCount).toBe(2);
+    await affairs.call("setActivityStatus", { id: r.id, action: "publish" });
+    expect((await adb.doc(`activities/${r.id}`).get()).get("status")).toBe("published");
+  }, 120_000);
+
+  it("กลุ่มนักเรียนตั้งล่วงหน้า + ครูผู้รับผิดชอบหลายคน และแก้กลุ่มแล้วกิจกรรมอัปเดตตาม", async () => {
+    const co = await seedTeacher("t-co", { roles: ["activity_owner"], name: "ครูร่วม" });
+    const other = await seedTeacher("t-other", { roles: ["activity_owner"], name: "ครูอื่น" });
+    await expectError(owner.call("saveStudentGroup", { name: "ทุกคน", spec: { all: true } }), /ไม่มีสิทธิ์/);
+    await expectError(affairs.call("saveStudentGroup", { name: "นักกีฬา", spec: { students: ["10003", "99999"] } }), /ไม่พบรหัสนักเรียนในระบบ: 99999/);
+    await expectError(affairs.call("saveStudentGroup", { name: "ว่าง", spec: {} }), /กรุณาเลือกสมาชิกของกลุ่ม/);
+    const g = await affairs.call("saveStudentGroup", { name: "นักกีฬา", description: "ทีมฟุตบอล", spec: { students: ["10003"] } });
+    expect(g.studentCount).toBe(1);
+    await expectError(affairs.call("saveStudentGroup", { name: "นักกีฬา", spec: { all: true } }), /มีกลุ่มชื่อ/);
+
+    const p = await affairs.call("previewTargets", { spec: { classes: ["m1-1"], groups: [g.id] } });
+    expect(p).toMatchObject({ targetCount: 3, classCount: 1, individualCount: 1, label: "ม.1/1 · กลุ่ม: นักกีฬา" });
+
+    await expectError(affairs.call("upsertActivity", base({ targetSpec: { classes: ["m1-1"] }, owners: ["t-owner", "t-home-x"] })), /ไม่พบครูผู้รับผิดชอบ/);
+    const r = await affairs.call("upsertActivity", base({ name: "ซ้อมกีฬาสี", targetSpec: { classes: ["m1-1"], groups: [g.id] }, owners: ["t-owner", "t-co"], status: "published" }));
+    let a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a).toMatchObject({
+      targets: ["m1-1"],
+      targetStudents: ["10003"],
+      targetCount: 3,
+      owner: "t-owner",
+      owners: ["t-owner", "t-co"],
+      ownerNames: ["ครูผู้รับผิดชอบ", "ครูร่วม"],
+      ownerName: "ครูผู้รับผิดชอบ, ครูร่วม",
+      targetLabel: "ม.1/1 · กลุ่ม: นักกีฬา",
+    });
+
+    // แก้สมาชิกกลุ่ม → กิจกรรมที่ยังไม่ปิดได้สมาชิกล่าสุด
+    const g2 = await affairs.call("saveStudentGroup", { id: g.id, name: "นักกีฬา", spec: { classes: ["m1-2"] } });
+    expect(g2.resynced).toBe(1);
+    a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a.targets).toEqual(["m1-1", "m1-2"]);
+    expect(a.targetStudents).toEqual([]);
+    await expectError(affairs.call("deleteStudentGroup", { id: g.id }), /ยังใช้ในกิจกรรมที่ยังไม่ปิด: ซ้อมกีฬาสี/);
+
+    // ครูผู้รับผิดชอบร่วมจัดการกิจกรรมได้ ครูที่ไม่เกี่ยวข้องไม่ได้
+    await expectError(other.call("setActivityStatus", { id: r.id, action: "close" }), /เฉพาะครูผู้รับผิดชอบ/);
+    await co.call("setActivityStatus", { id: r.id, action: "close" });
+    expect((await adb.doc(`activities/${r.id}`).get()).get("status")).toBe("closed");
+    await affairs.call("deleteStudentGroup", { id: g.id });
+    expect((await adb.doc(`studentGroups/${g.id}`).get()).exists).toBe(false);
+  }, 120_000);
+});

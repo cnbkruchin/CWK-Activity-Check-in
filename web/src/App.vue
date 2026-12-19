@@ -80,9 +80,14 @@ const teacherNav = computed(() => {
   const hc = state.teacher?.homeroomClasses ?? [];
   if (hasRole("homeroom") && hc.length) items.push({ to: `/t/class/${hc[0]}`, label: "ห้องที่ปรึกษา" });
   if (hasRole("affairs", "admin")) {
-    items.push({ to: "/t/approvals", label: "คำร้อง/ใบลา" }, { to: "/t/results", label: "ผลการประเมิน" }, { to: "/t/semesters", label: "ภาคเรียน" });
+    items.push(
+      { to: "/t/groups", label: "กลุ่มนักเรียน" },
+      { to: "/t/approvals", label: "คำร้อง/ใบลา" },
+      { to: "/t/results", label: "ผลการประเมิน" },
+      { to: "/t/semesters", label: "ภาคเรียน" },
+    );
   }
-  if (hasRole("executive", "affairs", "admin")) items.push({ to: "/t/dashboard", label: "Dashboard" });
+  if (hasRole("executive", "affairs", "admin")) items.push({ to: "/t/dashboard", label: "Dashboard" }, { to: "/t/executive", label: "รายงานผู้บริหาร" });
   items.push({ to: "/t/reports", label: "รายงาน" });
   if (hasRole("admin")) {
     items.push(

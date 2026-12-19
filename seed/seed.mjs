@@ -151,31 +151,52 @@ for (let k = 1; k <= 8; k++) {
 
 // ---------- กิจกรรม ----------
 const W = { openBeforeMin: 30, onTimeMin: 10, lateUntilMin: 30, checkoutBeforeEndMin: 15, checkoutAfterEndMin: 30, extendInMin: 0, extendOutMin: 0 };
-function activity(id, { name, type, start, hours, status, targets, owner = "t-owner", modes = ["A", "B", "C", "D"], durMin = 60 * hours }) {
+const OWNER_NAME = { "t-owner": "ครูผู้รับผิดชอบกิจกรรม", "t-affairs": "หัวหน้างานกิจการนักเรียน" };
+const LOW = [1, 2, 3];
+const HIGH = [4, 5, 6];
+const gradeLabel = (gs) => (gs.length === 6 ? "นักเรียนทุกคน" : gs.map((g) => `ม.${g} ทั้งระดับ`).join(", "));
+function activity(id, { name, type, start, hours, status, grades = [1, 2, 3, 4, 5, 6], owners = ["t-owner"], modes = ["A", "B", "C", "D"], durMin = 60 * hours }) {
   const end = start + durMin * MIN;
+  const targets = classIds.filter((c) => grades.includes(Number(c[1])));
   const targetCount = students.filter((s) => targets.includes(s.classId)).length;
+  const owner = owners[0];
+  const ownerNames = owners.map((o) => OWNER_NAME[o]);
   return [id, {
     name, type, description: "", semesterId: SEM, start: Timestamp.fromMillis(start), end: Timestamp.fromMillis(end), location: LOC, radiusM: 40,
-    modes, hours, points: null, targets, targetGrades: [...new Set(targets.map((c) => Number(c[1])))], targetStudents: [], targetCount, owner,
-    ownerName: owner === "t-owner" ? "ครูผู้รับผิดชอบกิจกรรม" : "หัวหน้างานกิจการนักเรียน", status, windows: W,
+    modes, hours, points: null, targets, targetGrades: grades, targetStudents: [], targetCount, owner, owners, ownerNames, ownerName: ownerNames.join(", "),
+    targetSpec: { all: grades.length === 6, grades: grades.length === 6 ? [] : grades, classes: [], students: [], groups: [] }, targetLabel: gradeLabel(grades),
+    status, windows: W,
     windowStart: Timestamp.fromMillis(start - 30 * MIN), windowEnd: Timestamp.fromMillis(end + 30 * MIN), kioskShare: null, noPhones: false,
     kioskMethod: "face", kioskSpare: null, kioskCountAuto: 0, kioskCountOverride: null, assignedKiosks: [], kioskPlan: null, isRemedial: false, photos: [],
     createdBy: "t-affairs", createdAt: FieldValue.serverTimestamp(), ...(status === "closed" ? { closedAt: Timestamp.fromMillis(end + 60 * MIN), closedBy: "system" } : {}),
   }];
 }
-const allClasses = classIds;
 const today9 = Date.parse(`${new Date(now + 7 * 3600_000).toISOString().slice(0, 10)}T09:00:00+07:00`);
 const acts = [
-  activity("seed-moral", { name: "อบรมคุณธรรมจริยธรรม", type: "อบรมคุณธรรม", start: today9 - 28 * DAY, hours: 1, status: "closed", targets: allClasses }),
-  activity("seed-drug", { name: "วันต้านยาเสพติดโลก", type: "วันต้านยาเสพติด", start: today9 - 21 * DAY, hours: 1, status: "closed", targets: allClasses, owner: "t-affairs" }),
-  activity("seed-volunteer", { name: "จิตอาสาพัฒนาโรงเรียน", type: "จิตอาสา", start: today9 - 14 * DAY, hours: 1, status: "closed", targets: allClasses.filter((c) => Number(c[1]) <= 3) }),
-  activity("seed-develop", { name: "อบรมพัฒนาผู้เรียน (ม.ปลาย)", type: "อบรมพัฒนา", start: today9 - 7 * DAY, hours: 1, status: "closed", targets: allClasses.filter((c) => Number(c[1]) >= 4) }),
-  activity("seed-today", { name: "กิจกรรมหน้าเสาธงพิเศษ (วันนี้)", type: "วันสำคัญ", start: now + 10 * MIN, hours: 1, status: "published", targets: allClasses }),
-  activity("seed-next", { name: "อบรมคุณธรรม ครั้งที่ 2", type: "อบรมคุณธรรม", start: today9 + 14 * DAY, hours: 1, status: "published", targets: allClasses }),
+  activity("seed-moral", { name: "อบรมคุณธรรมจริยธรรม", type: "อบรมคุณธรรม", start: today9 - 28 * DAY, hours: 1, status: "closed" }),
+  activity("seed-drug", { name: "วันต้านยาเสพติดโลก", type: "วันต้านยาเสพติด", start: today9 - 21 * DAY, hours: 1, status: "closed", owners: ["t-affairs", "t-owner"] }),
+  activity("seed-volunteer", { name: "จิตอาสาพัฒนาโรงเรียน", type: "จิตอาสา", start: today9 - 14 * DAY, hours: 1, status: "closed", grades: LOW }),
+  activity("seed-develop", { name: "อบรมพัฒนาผู้เรียน (ม.ปลาย)", type: "อบรมพัฒนา", start: today9 - 7 * DAY, hours: 1, status: "closed", grades: HIGH }),
+  activity("seed-today", { name: "กิจกรรมหน้าเสาธงพิเศษ (วันนี้)", type: "วันสำคัญ", start: now + 10 * MIN, hours: 1, status: "published", owners: ["t-owner", "t-affairs"] }),
+  activity("seed-next", { name: "อบรมคุณธรรม ครั้งที่ 2", type: "อบรมคุณธรรม", start: today9 + 14 * DAY, hours: 1, status: "published" }),
 ];
 for (const [id, data] of acts) {
   await db.doc(`activities/${id}`).set(data);
   await db.doc(`activities/${id}/private/secrets`).set({ kioskPin: "135790" });
+}
+
+// ---------- กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า ----------
+const countOf = (pred) => students.filter(pred).length;
+const athletes = students.filter((x) => x.number <= 2 && ["m2-3", "m4-1", "m5-2"].includes(x.classId)).map((x) => x.studentId);
+const groups = [
+  ["grp-all", { name: "นักเรียนทุกคน", description: "ทุกระดับชั้น", spec: { all: true, grades: [], classes: [], students: [], groups: [] }, label: "นักเรียนทุกคน", studentCount: students.length }],
+  ["grp-low", { name: "ม.ต้น", description: "ม.1–ม.3", spec: { all: false, grades: LOW, classes: [], students: [], groups: [] }, label: gradeLabel(LOW), studentCount: countOf((x) => Number(x.classId[1]) <= 3) }],
+  ["grp-high", { name: "ม.ปลาย", description: "ม.4–ม.6", spec: { all: false, grades: HIGH, classes: [], students: [], groups: [] }, label: gradeLabel(HIGH), studentCount: countOf((x) => Number(x.classId[1]) >= 4) }],
+  ["grp-athletes", { name: "นักกีฬาโรงเรียน", description: "ตัวอย่างกลุ่มรายบุคคล", spec: { all: false, grades: [], classes: [], students: athletes, groups: [] }, label: `รายบุคคล ${athletes.length} คน`, studentCount: athletes.length }],
+];
+for (const [id, g] of groups) {
+  const classCount = g.spec.all ? classIds.length : classIds.filter((c) => g.spec.grades.includes(Number(c[1]))).length;
+  await db.doc(`studentGroups/${id}`).set({ ...g, classCount, createdBy: "t-affairs", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), updatedBy: "t-affairs" });
 }
 
 // การเข้าร่วมของกิจกรรมที่ปิดแล้ว (~88% เข้าร่วม, 80% ตรงเวลา, 3% ไม่เช็กเอาต์)

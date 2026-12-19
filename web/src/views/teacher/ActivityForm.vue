@@ -21,15 +21,29 @@
           <label class="field">เวลาเริ่ม<input v-model="f.startTime" type="time" required /></label>
           <label class="field">เวลาจบ<input v-model="f.endTime" type="time" required /></label>
         </div>
-        <div class="grid-3">
+        <div class="grid-2">
           <label class="field">ชั่วโมงที่ได้<input v-model.number="f.hours" type="number" min="0.25" max="24" step="0.25" required /></label>
           <label class="field">คะแนน (เว้นว่าง = ค่ากลาง {{ defaultPoints }})<input v-model="f.points" type="number" min="0" max="100" step="1" /></label>
-          <label class="field">ครูผู้รับผิดชอบ
-            <select v-model="f.owner" required>
-              <option v-for="t in owners" :key="t.id" :value="t.id">{{ t.name }}</option>
-            </select>
-          </label>
         </div>
+      </section>
+
+      <section class="card stack">
+        <h2>ครูผู้รับผิดชอบ <span class="small muted">({{ f.owners.length }} คน · เพิ่มได้หลายคน)</span></h2>
+        <div class="owners">
+          <span v-for="(oid, i) in f.owners" :key="oid" class="chip owner">
+            <span v-if="i === 0" class="badge info">หลัก</span>
+            {{ teacherName(oid) }}
+            <button type="button" class="x" :aria-label="`นำ ${teacherName(oid)} ออก`" @click="f.owners = f.owners.filter((x) => x !== oid)">×</button>
+          </span>
+          <span v-if="!f.owners.length" class="small err">ยังไม่ได้เลือกครูผู้รับผิดชอบ</span>
+        </div>
+        <label class="field">เพิ่มครูผู้รับผิดชอบ
+          <select :value="''" @change="addOwner($event.target.value); $event.target.value = ''">
+            <option value="">— เลือกครู —</option>
+            <option v-for="t in ownerChoices" :key="t.id" :value="t.id">{{ t.name }}{{ t.department ? ` · ${t.department}` : "" }}</option>
+          </select>
+        </label>
+        <p class="small muted">ครูผู้รับผิดชอบทุกคนเปิดจอ QR สแกนบัตร ดูรายชื่อ และปิดกิจกรรมได้ (รายชื่อนี้แสดงเฉพาะครูที่มีบทบาท “ครูผู้รับผิดชอบกิจกรรม”)</p>
       </section>
 
       <section class="card stack">
@@ -40,17 +54,22 @@
       </section>
 
       <section class="card stack">
-        <h2>กลุ่มเป้าหมาย</h2>
-        <div v-for="g in 6" :key="g" class="grade">
-          <label class="check"><input type="checkbox" :checked="gradeAll(g)" :indeterminate.prop="gradeSome(g)" @change="toggleGrade(g, $event.target.checked)" /> <strong>ม.{{ g }}</strong></label>
-          <div class="rooms">
-            <label v-for="c in classesOf(g)" :key="c.id" class="check"><input v-model="f.targets" type="checkbox" :value="c.id" /> {{ c.label ?? classLabel(c.id) }}</label>
-          </div>
+        <h2>กลุ่มเป้าหมาย (ใครต้องเข้า)</h2>
+        <TargetPicker v-model="f.spec" :classes="classes" :groups="groups" />
+        <div class="alert" :class="targetSummaryClass">
+          <template v-if="isEmptySpec(f.spec)">ยังไม่ได้เลือกกลุ่มเป้าหมาย</template>
+          <template v-else>
+            <strong>{{ describeSpec(f.spec, groupNames) }}</strong><br />
+            <span v-if="previewing" class="small">กำลังนับจำนวนนักเรียน…</span>
+            <span v-else-if="targetPreview" class="small">
+              รวม <strong>{{ targetPreview.targetCount }}</strong> คน ({{ targetPreview.classCount }} ห้อง<template v-if="targetPreview.individualCount"> + รายบุคคล {{ targetPreview.individualCount }} คน</template>)
+              <template v-if="targetPreview.targetCount === 0"> · ยังไม่มีนักเรียนในกลุ่มนี้ บันทึกเป็นฉบับร่างได้ และระบบจะเติมห้องให้อัตโนมัติเมื่อนำเข้านักเรียน</template>
+              <template v-if="targetPreview.unknownStudents?.length"><br />ไม่พบรหัสนักเรียน: {{ targetPreview.unknownStudents.join(", ") }}</template>
+            </span>
+            <span v-else-if="previewErr" class="small">{{ previewErr }}</span>
+          </template>
         </div>
-        <label class="check"><input v-model="f.isRemedial" type="checkbox" /> กิจกรรมซ่อม (สำหรับนักเรียนที่ไม่ผ่าน)</label>
-        <label v-if="f.isRemedial" class="field">รหัสนักเรียนรายบุคคล (คั่นด้วยเว้นวรรค/ขึ้นบรรทัด)
-          <textarea v-model="f.targetStudentsText" placeholder="เช่น 12345 12346"></textarea>
-        </label>
+        <label class="check"><input v-model="f.isRemedial" type="checkbox" /> กิจกรรมซ่อม (สำหรับนักเรียนที่ไม่ผ่าน — เลือกนักเรียนแบบรายบุคคลด้านบน)</label>
       </section>
 
       <section class="card stack">
@@ -95,7 +114,7 @@
         <label class="field">สถานะ
           <select v-model="f.status"><option value="draft">ฉบับร่าง (ยังไม่แสดงให้นักเรียน)</option><option value="published">เผยแพร่</option></select>
         </label>
-        <p v-if="err" class="err">{{ err }}</p>
+        <p v-if="err" class="alert bad">{{ err }}</p>
         <button class="btn primary xl block" :disabled="busy">บันทึกกิจกรรม</button>
         <RouterLink class="btn ghost block" :to="id ? `/t/activities/${id}` : '/t/activities'">ยกเลิก</RouterLink>
       </section>
@@ -109,11 +128,13 @@ import { useRoute, useRouter } from "vue-router";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import MapPicker from "../../components/MapPicker.vue";
+import TargetPicker from "../../components/TargetPicker.vue";
 import { call, errorText } from "../../lib/api";
 import { state } from "../../lib/state";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, loadTeachers } from "../../lib/data";
-import { ACTIVITY_TYPES, classLabel, MODE_LABEL } from "../../lib/labels";
+import { ACTIVITY_TYPES, MODE_LABEL } from "../../lib/labels";
+import { describeSpec, emptySpec, isEmptySpec, loadGroups, specOfActivity, useTargetPreview } from "../../lib/targets";
 import { bangkokIso, dateKey, splitBangkok } from "../../lib/time";
 import { DEFAULT_WINDOWS } from "../../lib/windows";
 import { toast } from "../../lib/toast";
@@ -124,6 +145,8 @@ const id = route.params.id ?? "";
 const semesters = ref([]);
 const classes = ref([]);
 const owners = ref([]);
+const teachers = ref([]);
+const groups = ref([]);
 const busy = ref(false);
 const err = ref("");
 const plan = ref(null);
@@ -145,14 +168,13 @@ const f = reactive({
   endTime: "11:30",
   hours: 3,
   points: "",
-  owner: state.claims.tid,
+  owners: state.claims.tid ? [state.claims.tid] : [],
   locationName: "",
   lat: null,
   lng: null,
   radiusM: state.settings?.gps?.defaultRadiusM ?? 30,
-  targets: [],
+  spec: emptySpec(),
   isRemedial: false,
-  targetStudentsText: "",
   modes: ["A", "C"],
   windows: { ...DEFAULT_WINDOWS, ...(state.settings?.windows ?? {}) },
   noPhones: false,
@@ -163,12 +185,16 @@ const f = reactive({
   status: "draft",
 });
 
-const classesOf = (g) => classes.value.filter((c) => Number(c.gradeLevel) === g);
-const gradeAll = (g) => classesOf(g).length > 0 && classesOf(g).every((c) => f.targets.includes(c.id));
-const gradeSome = (g) => !gradeAll(g) && classesOf(g).some((c) => f.targets.includes(c.id));
-function toggleGrade(g, on) {
-  const ids = classesOf(g).map((c) => c.id);
-  f.targets = on ? [...new Set([...f.targets, ...ids])] : f.targets.filter((x) => !ids.includes(x));
+const { preview: targetPreview, previewing, previewErr } = useTargetPreview(() => f.spec);
+const groupNames = computed(() => Object.fromEntries(groups.value.map((g) => [g.id, g.name])));
+const targetSummaryClass = computed(() => {
+  if (isEmptySpec(f.spec) || previewErr.value || targetPreview.value?.unknownStudents?.length) return "warn";
+  return targetPreview.value && targetPreview.value.targetCount === 0 ? "warn" : "info";
+});
+const teacherName = (id) => teachers.value.find((t) => t.id === id)?.name ?? id;
+const ownerChoices = computed(() => owners.value.filter((t) => !f.owners.includes(t.id)));
+function addOwner(id) {
+  if (id && !f.owners.includes(id)) f.owners = [...f.owners, id];
 }
 
 const num = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
@@ -188,9 +214,8 @@ function payload(dryRun = false) {
     modes: f.modes,
     hours: f.hours,
     points: num(f.points),
-    targets: f.targets,
-    targetStudents: f.isRemedial ? f.targetStudentsText.split(/[\s,]+/).filter(Boolean) : [],
-    owner: f.owner,
+    targetSpec: f.spec,
+    owners: f.owners,
     windows: f.windows,
     noPhones: f.noPhones,
     kioskMethod: f.kioskMethod,
@@ -204,7 +229,7 @@ function payload(dryRun = false) {
 
 let timer = null;
 watch(
-  () => [f.date, f.startTime, f.endTime, f.targets.length, f.targetStudentsText, f.modes.join(), JSON.stringify(f.windows), f.noPhones, f.kioskMethod, f.kioskShare, f.kioskSpare, f.kioskCountOverride],
+  () => [f.date, f.startTime, f.endTime, JSON.stringify(f.spec), f.owners.join(), f.modes.join(), JSON.stringify(f.windows), f.noPhones, f.kioskMethod, f.kioskShare, f.kioskSpare, f.kioskCountOverride],
   () => {
     clearTimeout(timer);
     if (!f.modes.includes("D")) return;
@@ -214,8 +239,9 @@ watch(
 
 async function preview() {
   planErr.value = "";
-  if (!f.semesterId || f.lat == null || (!f.targets.length && !f.targetStudentsText.trim()) || !f.owner) {
-    planErr.value = "กรอกวันเวลา จุดกิจกรรม กลุ่มเป้าหมาย และครูผู้รับผิดชอบ เพื่อคำนวณจำนวน iPad";
+  const missing = missingParts();
+  if (missing.length) {
+    planErr.value = `ยังขาด: ${missing.join(", ")} — กรอกให้ครบเพื่อคำนวณจำนวน iPad`;
     plan.value = null;
     return;
   }
@@ -230,10 +256,20 @@ async function preview() {
   }
 }
 
+function missingParts() {
+  const m = [];
+  if (!f.semesterId) m.push("ภาคเรียน");
+  if (f.lat == null) m.push("จุดกิจกรรม (ปักหมุดบนแผนที่)");
+  if (isEmptySpec(f.spec)) m.push("กลุ่มเป้าหมาย");
+  if (!f.owners.length) m.push("ครูผู้รับผิดชอบ");
+  return m;
+}
+
 async function save() {
   err.value = "";
-  if (f.lat == null) {
-    err.value = "กรุณาปักหมุดจุดกิจกรรมบนแผนที่";
+  const missing = missingParts();
+  if (missing.length) {
+    err.value = `กรุณากรอกให้ครบ: ${missing.join(", ")}`;
     return;
   }
   busy.value = true;
@@ -250,8 +286,9 @@ async function save() {
 }
 
 onMounted(async () => {
-  [semesters.value, classes.value, owners.value] = await Promise.all([allSemesters(), loadClasses(), loadTeachers()]);
-  owners.value = owners.value.filter((t) => t.active && t.roles?.some((r) => ["activity_owner", "affairs", "admin"].includes(r)));
+  [semesters.value, classes.value, teachers.value, groups.value] = await Promise.all([allSemesters(), loadClasses(), loadTeachers(), loadGroups().catch(() => [])]);
+  owners.value = teachers.value.filter((t) => t.active && t.roles?.some((r) => ["activity_owner", "affairs", "admin"].includes(r)));
+  if (!id) f.owners = f.owners.filter((o) => owners.value.some((t) => t.id === o));
   f.semesterId = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
   if (id) {
     const snap = await getDoc(doc(db, `activities/${id}`));
@@ -268,14 +305,13 @@ onMounted(async () => {
       endTime: splitBangkok(a.end).time,
       hours: a.hours,
       points: a.points ?? "",
-      owner: a.owner,
+      owners: a.owners?.length ? [...a.owners] : a.owner ? [a.owner] : [],
       locationName: a.location?.name ?? "",
       lat: a.location?.lat ?? null,
       lng: a.location?.lng ?? null,
       radiusM: a.radiusM,
-      targets: a.targets ?? [],
+      spec: specOfActivity(a),
       isRemedial: !!a.isRemedial,
-      targetStudentsText: (a.targetStudents ?? []).join(" "),
       modes: a.modes ?? [],
       windows: { ...f.windows, ...(a.windows ?? {}) },
       noPhones: !!a.noPhones,
@@ -293,7 +329,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.grade { border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
-.rooms { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 30px; }
+.owners { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip.owner { display: inline-flex; align-items: center; gap: 6px; }
+.chip .x { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 1rem; padding: 0 0 0 2px; }
 details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
 </style>

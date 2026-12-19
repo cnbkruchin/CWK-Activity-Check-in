@@ -23,7 +23,10 @@ service cloud.firestore {
     function canSeeClass(classId) { return schoolWide() || isHomeroomOf(classId); }
     function isKiosk() { return signedIn() && request.auth.token.get('kiosk', '') != ''; }
     function activity(id) { return get(/databases/$(database)/documents/activities/$(id)).data; }
-    function ownsActivity(id) { return hasRole('activity_owner') && activity(id).owner == tid(); }
+    function ownsActivity(id) {
+      let a = activity(id);
+      return hasRole('activity_owner') && (a.owner == tid() || a.get('owners', []).hasAny([tid()]));
+    }
     function isStr(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
     function targetedTo(a) { return a.targets.hasAny([myClass()]) || a.targetStudents.hasAny([sid()]); }
 
@@ -44,6 +47,11 @@ service cloud.firestore {
     }
     match /classes/{classId} {
       allow read: if signedIn();
+      allow write: if false;
+    }
+    // กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า (แก้ไขผ่าน Cloud Functions)
+    match /studentGroups/{groupId} {
+      allow read: if isStaff();
       allow write: if false;
     }
     match /semesters/{semesterId} {

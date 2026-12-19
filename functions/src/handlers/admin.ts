@@ -9,6 +9,7 @@ import { hashBirthDate, normalizeBirthDate } from "../lib/birthdate";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
 import { deleteFaceData } from "./face";
+import { resyncActivityTargets } from "../lib/targets";
 import { MAX_ADVISORS_PER_CLASS, MAX_HOMEROOM_CLASSES, mergeTeacherRow, normalizePhone, parseTeacherRow } from "../lib/teacherImport";
 
 /** นับจำนวนนักเรียนต่อห้องใหม่ และสร้างเอกสารห้องถ้ายังไม่มี */
@@ -123,8 +124,10 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
     }
   }
   await recountClasses([...classes]);
-  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, errors: errors.length } });
-  return { created, updated, errors };
+  // กิจกรรมที่ยังไม่ปิดซึ่งเลือก "ทุกคน/ทั้งระดับชั้น/กลุ่ม" จะได้ห้องที่เพิ่งนำเข้าโดยอัตโนมัติ
+  const activitiesSynced = await resyncActivityTargets();
+  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, errors: errors.length, activitiesSynced } });
+  return { created, updated, errors, activitiesSynced };
 });
 
 /** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */

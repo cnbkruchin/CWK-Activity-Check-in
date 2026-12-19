@@ -42,6 +42,7 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await setDoc(doc(db, "students/10001"), { studentId: "10001", classId: "m1-1", status: "active" });
     await setDoc(doc(db, "activities/act1"), { owner: "t-owner", status: "published", targets: ["m1-1"], targetStudents: [] });
+    await setDoc(doc(db, "activities/co1"), { owner: "t-owner", owners: ["t-owner", "t-owner2"], status: "published", targets: ["m1-1"], targetStudents: [] });
     const st = ctx.storage();
     await uploadBytes(ref(st, "faces/10001/thumb.jpg"), img(), { contentType: "image/jpeg" });
     await uploadBytes(ref(st, "reports/daily/2026-12-02.pdf"), img(), { contentType: "application/pdf" });
@@ -83,6 +84,8 @@ describe("Storage: รูปกิจกรรม รายงาน และ�
     await assertSucceeds(uploadBytes(ref(storageAs("own", OWNER), "activities/act1/photos/p1.jpg"), img(), { contentType: "image/jpeg" }));
     await assertFails(uploadBytes(ref(storageAs("own2", OTHER_OWNER), "activities/act1/photos/p2.jpg"), img(), { contentType: "image/jpeg" }));
     await assertFails(uploadBytes(ref(storageAs("stu_10001", STUDENT), "activities/act1/photos/p3.jpg"), img(), { contentType: "image/jpeg" }));
+    // ครูผู้รับผิดชอบร่วม (อยู่ใน owners) อัปโหลดรูปได้
+    await assertSucceeds(uploadBytes(ref(storageAs("own2", OTHER_OWNER), "activities/co1/photos/p4.jpg"), img(), { contentType: "image/jpeg" }));
   });
   it("ผู้บริหารดาวน์โหลดรายงานได้ นักเรียนไม่ได้", async () => {
     await assertSucceeds(getBytes(ref(storageAs("exec", EXEC), "reports/daily/2026-12-02.pdf")));

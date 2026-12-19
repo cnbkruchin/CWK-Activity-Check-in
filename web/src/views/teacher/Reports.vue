@@ -86,7 +86,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { db, storage } from "../../firebase";
-import { hasRole, state } from "../../lib/state";
+import { hasRole, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, targetStudents } from "../../lib/data";
@@ -127,7 +127,7 @@ async function loadActivities() {
   activities.value = snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
     .filter((a) => a.status !== "draft" && a.status !== "cancelled")
-    .filter((a) => isSchoolWide.value || a.owner === state.claims.tid || a.targets?.some((c) => myClassIds.value.includes(c)));
+    .filter((a) => isSchoolWide.value || ownsActivity(a) || a.targets?.some((c) => myClassIds.value.includes(c)));
   activityId.value = activities.value[0]?.id ?? "";
 }
 
@@ -155,7 +155,7 @@ const activityReport = (format) =>
   run(async () => {
     const a = activities.value.find((x) => x.id === activityId.value);
     let students = await targetStudents(a);
-    if (!isSchoolWide.value && a.owner !== state.claims.tid) students = students.filter((s) => myClassIds.value.includes(s.classId));
+    if (!isSchoolWide.value && !ownsActivity(a)) students = students.filter((s) => myClassIds.value.includes(s.classId));
     const attSnap = await getDocs(collection(db, `activities/${a.id}/attendance`));
     const att = {};
     attSnap.forEach((d) => (att[d.id] = d.data()));

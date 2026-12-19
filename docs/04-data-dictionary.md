@@ -121,11 +121,17 @@
 | modes | ("A"\|"B"\|"C"\|"D")[] | รูปแบบการเช็กอิน |
 | hours | number | ชั่วโมงที่ได้เมื่อเข้าร่วมครบ |
 | points | number \| null | คะแนน (null = ค่ากลาง) |
-| targets | string[] classId | ห้องเป้าหมาย |
-| targetGrades | number[] | ระดับชั้น (แสดงผล) |
-| targetStudents | string[] | นักเรียนรายบุคคล (กิจกรรมซ่อม) |
-| targetCount | number | จำนวนกลุ่มเป้าหมาย |
-| owner, ownerName | teacherId, string | ครูผู้รับผิดชอบ |
+| targetSpec | `{all, grades[], classes[], students[], groups[]}` | กลุ่มเป้าหมายตามที่ครูเลือก (ต้นฉบับ) — `all` ทุกคน, `grades` ทั้งระดับ 1–6, `classes` รายห้อง, `students` รายบุคคล, `groups` รหัสกลุ่มใน `studentGroups` |
+| targets | string[] classId | ห้องเป้าหมายที่ขยายจาก `targetSpec` แล้ว (ใช้ตรวจสิทธิ์เช็กอิน/ประมวลผล) |
+| targetGrades | number[] | ระดับชั้นของห้องเป้าหมาย (แสดงผล) |
+| targetStudents | string[] | นักเรียนรายบุคคลที่ไม่อยู่ในห้องเป้าหมาย (รวมสมาชิกรายบุคคลของกลุ่ม) |
+| targetCount | number | จำนวนนักเรียนกลุ่มเป้าหมาย (สถานะใช้งาน) |
+| targetLabel | string | คำอธิบายกลุ่มเป้าหมาย เช่น “ม.1 ทั้งระดับ · ม.4/2 · กลุ่ม: นักกีฬา · รายบุคคล 2 คน” |
+| targetGroupNames | string[] | ชื่อกลุ่มที่เลือก (แสดงผล) |
+| targetsSyncedAt | Timestamp | เวลาที่ระบบขยายกลุ่มเป้าหมายใหม่อัตโนมัติ (หลังนำเข้านักเรียน/แก้กลุ่ม) |
+| owners | string[] teacherId (1–10) | ครูผู้รับผิดชอบทุกคน (คนแรก = หลัก) มีสิทธิ์จัดการกิจกรรมเท่ากัน |
+| ownerNames | string[] | ชื่อครูผู้รับผิดชอบตามลำดับ `owners` |
+| owner, ownerName | teacherId, string | ผู้รับผิดชอบหลัก (`owners[0]`) และชื่อทุกคนคั่นด้วย “, ” (คงไว้เพื่อความเข้ากันได้) |
 | status | `draft` \| `published` \| `closed` \| `cancelled` | |
 | windows | map | ช่วงเวลา + `extendInMin`, `extendOutMin` |
 | windowStart, windowEnd | Timestamp | ช่วงที่เครื่อง iPad ถูกใช้ (ใช้ตรวจเวลาทับกัน) |
@@ -163,6 +169,20 @@
 #### `activities/{id}/private/secrets` (CF) — `kioskPin` (PIN เปิดกิจกรรมบน iPad)
 #### `activities/{id}/rejections/{auto}` (CF) — `studentId`, `kind`, `code`, `message`, `mode`, `meta`, `at` (ความพยายามที่ถูกปฏิเสธ)
 #### `activities/{id}/kioskSites/{kioskId}` (CF) — `lat`, `lng`, `accuracy`, `distanceM`, `at` (พิกัดจุดตั้ง iPad)
+
+**การขยายกลุ่มเป้าหมาย** (`functions/src/lib/targets.ts`): `all` และ `grades` ขยายเป็นห้องที่มีใน `classes` · `groups` ขยายตาม `spec` ของกลุ่ม · รายบุคคลที่อยู่ในห้องเป้าหมายแล้วจะไม่ซ้ำใน `targetStudents` · กิจกรรมที่ยังไม่ปิด (`draft`/`published`) ขยายใหม่อัตโนมัติหลัง `importStudents` และหลังแก้กลุ่มนักเรียน · ฉบับร่างบันทึกได้แม้ยังไม่มีนักเรียน แต่ **เผยแพร่ได้เมื่อมีนักเรียนกลุ่มเป้าหมาย ≥ 1 คน**
+
+### `studentGroups/{groupId}` (CF: `saveStudentGroup`, `deleteStudentGroup`) — กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| name | string ≤ 80 (ห้ามซ้ำ) | ชื่อกลุ่ม เช่น “นักกีฬาโรงเรียน” |
+| description | string ≤ 300 | |
+| spec | `{all, grades[], classes[], students[]}` | สมาชิก (กลุ่มอ้างกลุ่มอื่นไม่ได้) |
+| label | string | คำอธิบายสมาชิก |
+| classCount, studentCount | number | จำนวนห้อง / นักเรียนตอนบันทึก |
+| createdBy, createdAt, updatedBy, updatedAt | | |
+
+ลบกลุ่มไม่ได้ถ้ายังมีกิจกรรมที่ยังไม่ปิดใช้กลุ่มนั้น · ครูทุกบทบาทอ่านได้ (เพื่อเลือกเป็นกลุ่มเป้าหมาย) นักเรียนอ่านไม่ได้
 
 ### `faceProfiles/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ความหมาย |
@@ -209,6 +229,7 @@
 ### `summaries/sem_{semesterId}` (CF) — สรุปสำหรับ Dashboard
 `totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`
 (e = เป้าหมาย, a = เข้าร่วม, o = ตรงเวลา, c = ได้ชั่วโมง)
+นับเฉพาะกิจกรรมที่ปิดแล้วหรือหมดเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ไม่ถูกนับเป็น “ไม่เข้าร่วม”) · ใช้ทั้ง Dashboard, รายงานผู้บริหาร A4 (`/t/executive`) และจอ LED (`/led`)
 
 ### `summaries/day_{YYYY-MM-DD}` (CF) — สรุปประจำวัน
 `date`, `activities[]`, `totals`, `participationRate`, `onTimeRate`, `pdfPath`, `pdfAt`, `updatedAt`

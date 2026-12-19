@@ -61,6 +61,10 @@ beforeEach(async () => {
     await setDoc(doc(db, "activities/draft1"), { ...base, status: "draft", targets: ["m1-1"], start: new Date() });
     await setDoc(doc(db, "activities/other1"), { ...base, status: "published", targets: ["m2-1"], start: new Date() });
     await setDoc(doc(db, "activities/act1/private/secrets"), { kioskPin: "123456" });
+    // กิจกรรมที่มีครูผู้รับผิดชอบหลายคน
+    await setDoc(doc(db, "activities/co1"), { ...base, owners: ["t-owner", "t-owner2"], status: "published", targets: ["m1-1"], start: new Date() });
+    await setDoc(doc(db, "activities/co1/private/secrets"), { kioskPin: "654321" });
+    await setDoc(doc(db, "studentGroups/g1"), { name: "นักกีฬา", spec: { all: false, grades: [], classes: [], students: ["10001"], groups: [] } });
     await setDoc(doc(db, "activities/act1/attendance/10001"), { studentId: "10001", classId: "m1-1" });
     await setDoc(doc(db, "activities/act1/attendance/10002"), { studentId: "10002", classId: "m1-2" });
     await setDoc(doc(db, "results/2569-2_10001"), { studentId: "10001", classId: "m1-1", semesterId: "2569-2" });
@@ -211,6 +215,16 @@ describe("ครูผู้รับผิดชอบกิจกรรม", (
   it("อ่าน PIN iPad ของกิจกรรมตนเองได้ ของคนอื่นไม่ได้", async () => {
     await assertSucceeds(getDoc(doc(as("own", OWNER), "activities/act1/private/secrets")));
     await assertFails(getDoc(doc(as("own2", OTHER_OWNER), "activities/act1/private/secrets")));
+  });
+  it("ครูผู้รับผิดชอบร่วม (owners) อ่าน PIN ได้ทุกคน", async () => {
+    await assertSucceeds(getDoc(doc(as("own", OWNER), "activities/co1/private/secrets")));
+    await assertSucceeds(getDoc(doc(as("own2", OTHER_OWNER), "activities/co1/private/secrets")));
+    await assertFails(getDoc(doc(as("home", { roles: ["homeroom"], tid: "t-home", hc: ["m1-1"] }), "activities/co1/private/secrets")));
+  });
+  it("กลุ่มนักเรียน: บุคลากรอ่านได้ นักเรียนอ่านไม่ได้ และแก้ไขตรงไม่ได้", async () => {
+    await assertSucceeds(getDoc(doc(as("own", OWNER), "studentGroups/g1")));
+    await assertFails(getDoc(doc(as("s1", { roles: ["student"], sid: "10001", classId: "m1-1" }), "studentGroups/g1")));
+    await assertFails(setDoc(doc(as("own", OWNER), "studentGroups/g2"), { name: "x" }));
   });
   it("อ่านการเข้าร่วมได้ แต่แก้ไขตรงไม่ได้ (ต้องผ่าน Cloud Function พร้อมเหตุผล)", async () => {
     const db = as("own", OWNER);

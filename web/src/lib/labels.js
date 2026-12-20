@@ -1,6 +1,6 @@
 export const ROLE_LABEL = {
   student: "นักเรียน",
-  homeroom: "ครูประจำชั้น",
+  homeroom: "ครูที่ปรึกษา",
   activity_owner: "ครูผู้รับผิดชอบกิจกรรม",
   affairs: "ฝ่ายกิจการนักเรียน",
   executive: "ผู้บริหาร",
@@ -8,6 +8,31 @@ export const ROLE_LABEL = {
   kiosk: "iPad ส่วนกลาง",
 };
 export const TEACHER_ROLES = ["homeroom", "activity_owner", "affairs", "executive", "admin"];
+/** สิ่งที่แต่ละบทบาททำได้ (แสดงในฟอร์มบัญชีครู) */
+export const ROLE_DESC = {
+  homeroom: "ดูการเข้าร่วมกิจกรรม ชั่วโมง และคะแนนของนักเรียนในห้องที่ปรึกษา อนุมัติใบหน้า ใบลา และการย้ายเครื่อง",
+  activity_owner: "ดูแลกิจกรรมที่ตนรับผิดชอบ: เปิดจอ QR สแกนบัตร เช็กอินแทน ติดตามการเข้าร่วมสด",
+  affairs: "สร้าง/แก้ไขกิจกรรม ภาคเรียนและเกณฑ์ พิจารณาคำร้อง ปรับชั่วโมง/คะแนน ดูผลทั้งโรงเรียน",
+  executive: "ดู Dashboard และรายงานทั้งโรงเรียน (อ่านอย่างเดียว)",
+  admin: "จัดการบัญชีครู นักเรียน iPad การตั้งค่าระบบ และดู Audit log",
+};
+/** สถานะรายกิจกรรมในตารางการเข้าร่วม (สัญลักษณ์สั้น + สี) */
+export const ACTIVITY_STATE_MARK = {
+  attended: { mark: "✓", cls: "ok" },
+  partial: { mark: "◐", cls: "warn" },
+  no_checkout: { mark: "!", cls: "warn" },
+  absent: { mark: "✗", cls: "bad" },
+  leave: { mark: "ล", cls: "info" },
+  fraud: { mark: "⛔", cls: "bad" },
+  upcoming: { mark: "·", cls: "" },
+};
+export const POINT_SOURCE_LABEL = {
+  attendance: "เข้าร่วมกิจกรรม",
+  ontime_bonus: "โบนัสตรงเวลา",
+  streak_bonus: "โบนัสต่อเนื่อง",
+  manual: "ครูปรับคะแนน",
+  reversal: "หักคืน",
+};
 
 export const STATUS_LABEL = {
   pass: "ผ่าน",

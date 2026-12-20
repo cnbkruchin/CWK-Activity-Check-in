@@ -15,6 +15,11 @@ import { assignKiosks, availableKiosks, countTargets, planContext } from "../lib
 import { currentSlot, signActivityToken } from "../lib/qr";
 import { finalizeActivity } from "../lib/finalize";
 import { thaiDateShort, thaiTime } from "../lib/time";
+import { isEmptySpec, MAX_SPEC_CLASSES, MAX_SPEC_STUDENTS, specFromLegacy } from "../lib/targetSpec";
+import { expandTargetSpec, readSpec, unknownStudentsMessage } from "../lib/targets";
+
+/** ครูผู้รับผิดชอบต่อกิจกรรมได้สูงสุด */
+const MAX_OWNERS = 10;
 
 const MODES: CheckMode[] = ["A", "B", "C", "D"];
 
@@ -79,10 +84,23 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   const hours = num(d.hours, "ชั่วโมงกิจกรรม", { min: 0.25, max: 24 });
   const pointsRaw = num(d.points, "คะแนน", { optional: true, min: 0, max: 100, int: true });
   const points = Number.isNaN(pointsRaw) ? null : pointsRaw;
-  const targets = strArr(d.targets, "ห้องเป้าหมาย", { pattern: RE.classId, max: 60 });
-  const targetStudents = strArr(d.targetStudents, "นักเรียนเป้าหมาย", { pattern: RE.studentId, max: 1500 });
-  if (targets.length === 0 && targetStudents.length === 0) fail("invalid-argument", "กรุณาเลือกกลุ่มเป้าหมายอย่างน้อย 1 ห้อง");
-  const owner = str(d.owner, "ครูผู้รับผิดชอบ", { pattern: RE.docId });
+  // กลุ่มเป้าหมาย: รูปแบบใหม่ targetSpec (ทุกคน/ระดับชั้น/ห้อง/กลุ่ม/รายบุคคล) หรือรูปแบบเดิม targets + targetStudents
+  const targetSpec =
+    d.targetSpec !== undefined && d.targetSpec !== null
+      ? readSpec(d.targetSpec, { allowGroups: true })
+      : specFromLegacy(
+          strArr(d.targets, "ห้องเป้าหมาย", { pattern: RE.classId, max: MAX_SPEC_CLASSES }),
+          strArr(d.targetStudents, "นักเรียนเป้าหมาย", { pattern: RE.studentId, max: MAX_SPEC_STUDENTS }),
+        );
+  if (isEmptySpec(targetSpec)) {
+    fail("invalid-argument", "กรุณาเลือกกลุ่มเป้าหมายอย่างน้อย 1 รายการ (ทุกคน ระดับชั้น ห้อง กลุ่มนักเรียน หรือรายบุคคล)");
+  }
+  // ครูผู้รับผิดชอบได้หลายคน (owners) รองรับรูปแบบเดิม owner คนเดียว
+  const owners =
+    d.owners !== undefined && d.owners !== null
+      ? strArr(d.owners, "ครูผู้รับผิดชอบ", { pattern: RE.docId, min: 1, max: MAX_OWNERS })
+      : [str(d.owner, "ครูผู้รับผิดชอบ", { pattern: RE.docId })];
+  if (owners.length === 0) fail("invalid-argument", "กรุณาเลือกครูผู้รับผิดชอบอย่างน้อย 1 คน");
   const noPhones = bool(d.noPhones);
   const kioskMethod = oneOf(d.kioskMethod ?? "face", ["face", "qr"] as const, "วิธีเช็กอินบน iPad");
   const shareRaw = num(d.kioskShare, "สัดส่วนผู้ใช้ iPad", { optional: true, min: 1, max: 100 });
@@ -95,15 +113,31 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   const status = oneOf(d.status ?? prev?.status ?? "draft", ["draft", "published"] as const, "สถานะ");
   const windows = parseWindows(d.windows, settings.windows, prev?.windows);
 
-  const [semSnap, ownerSnap] = await Promise.all([
+  const [semSnap, ...ownerSnaps] = await Promise.all([
     db.doc(`semesters/${semesterId}`).get(),
-    db.doc(`teachers/${owner}`).get(),
+    ...owners.map((o) => db.doc(`teachers/${o}`).get()),
   ]);
   if (!semSnap.exists) fail("invalid-argument", "ไม่พบภาคเรียนที่เลือก");
-  if (!ownerSnap.exists || ownerSnap.get("active") !== true) fail("invalid-argument", "ไม่พบครูผู้รับผิดชอบ หรือบัญชีถูกปิดใช้งาน");
-  const ownerDoc = ownerSnap.data() as TeacherDoc;
-  if (!ownerDoc.roles.some((r) => ["activity_owner", "affairs", "admin"].includes(r))) {
-    fail("invalid-argument", "ครูที่เลือกยังไม่มีบทบาท 'ครูผู้รับผิดชอบกิจกรรม' กรุณาให้ผู้ดูแลระบบเพิ่มบทบาทก่อน");
+  const ownerNames: string[] = [];
+  for (const os of ownerSnaps) {
+    if (!os.exists || os.get("active") !== true) fail("invalid-argument", "ไม่พบครูผู้รับผิดชอบ หรือบัญชีถูกปิดใช้งาน");
+    const od = os.data() as TeacherDoc;
+    if (!od.roles.some((r) => ["activity_owner", "affairs", "admin"].includes(r))) {
+      fail("invalid-argument", `${od.name} ยังไม่มีบทบาท 'ครูผู้รับผิดชอบกิจกรรม' กรุณาให้ผู้ดูแลระบบเพิ่มบทบาทก่อน`);
+    }
+    ownerNames.push(od.name);
+  }
+  const owner = owners[0];
+
+  const expanded = await expandTargetSpec(targetSpec);
+  if (expanded.unknownStudents.length) fail("invalid-argument", unknownStudentsMessage(expanded.unknownStudents));
+  if (expanded.missingGroups.length) fail("invalid-argument", "ไม่พบกลุ่มนักเรียนที่เลือก (อาจถูกลบไปแล้ว)");
+  const { targets, targetStudents } = expanded;
+  if (targets.length === 0 && targetStudents.length === 0 && status === "published" && !dryRun) {
+    fail(
+      "failed-precondition",
+      "กลุ่มเป้าหมายที่เลือกยังไม่มีนักเรียนในระบบ กรุณานำเข้านักเรียนก่อนเผยแพร่ (บันทึกเป็นฉบับร่างได้ ระบบจะเติมห้องให้อัตโนมัติเมื่อนำเข้านักเรียน)",
+    );
   }
 
   const times = computeWindowTimes(start, end, { ...settings.windows, ...windows });
@@ -155,12 +189,17 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
       modes,
       hours,
       points,
+      targetSpec,
+      targetLabel: expanded.targetLabel,
+      targetGroupNames: expanded.groupNames,
       targets,
-      targetGrades: [...new Set(targets.map((c) => Number(c.slice(1, 2))))].sort(),
+      targetGrades: expanded.targetGrades,
       targetStudents,
       targetCount,
       owner,
-      ownerName: ownerDoc.name,
+      owners,
+      ownerNames,
+      ownerName: ownerNames.join(", "),
       status,
       windows,
       windowStart: Timestamp.fromMillis(windowStart),
@@ -194,8 +233,8 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
     actorName: t.data.name,
     action: prev ? "update_activity" : "create_activity",
     target: `activities/${ref.id}`,
-    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, hours: prev.hours, targets: prev.targets } : undefined,
-    after: { name, start, end, status, hours, targets, kioskCount: out.assigned.length },
+    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, hours: prev.hours, targets: prev.targets, owners: prev.owners ?? [prev.owner] } : undefined,
+    after: { name, start, end, status, hours, targets, targetLabel: expanded.targetLabel, owners, kioskCount: out.assigned.length },
   });
   if (status === "published" && prev?.status !== "published") {
     await notifyTargets(targets, {
@@ -226,6 +265,9 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
   if (action === "publish") {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
     if (a.status !== "draft") fail("failed-precondition", "เผยแพร่ได้เฉพาะกิจกรรมที่เป็นฉบับร่าง");
+    if (!(a.targets ?? []).length && !(a.targetStudents ?? []).length) {
+      fail("failed-precondition", "กิจกรรมนี้ยังไม่มีนักเรียนกลุ่มเป้าหมาย กรุณานำเข้านักเรียนหรือแก้ไขกลุ่มเป้าหมายก่อนเผยแพร่");
+    }
     await ref.update({ status: "published", updatedAt: FieldValue.serverTimestamp() });
     await notifyTargets(a.targets, {
       title: `กิจกรรมใหม่: ${a.name}`,

@@ -100,7 +100,7 @@ export const adjustPoints = onCall(callOpts(), async (req) => {
   return { ok: true };
 });
 
-/** คำนวณผลของนักเรียนรายห้องใหม่ (ครูประจำชั้นกดรีเฟรชได้) */
+/** คำนวณผลของนักเรียนรายห้องใหม่ (ครูที่ปรึกษากดรีเฟรชได้) */
 export const refreshClassResults = onCall(callOpts({ timeoutSeconds: 120 }), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
@@ -108,7 +108,7 @@ export const refreshClassResults = onCall(callOpts({ timeoutSeconds: 120 }), asy
   const classId = str(d.classId, "ห้อง", { pattern: RE.classId });
   const semesterId = str(d.semesterId, "ภาคเรียน", { pattern: RE.docId });
   if (!t.roles.includes("affairs") && !t.roles.includes("admin") && !(t.data.homeroomClasses ?? []).includes(classId)) {
-    fail("permission-denied", "คุณไม่ใช่ครูประจำชั้นของห้องนี้");
+    fail("permission-denied", "คุณไม่ใช่ครูที่ปรึกษาของห้องนี้");
   }
   const res = await recomputeResults(semesterId, { classIds: [classId] });
   return { ok: true, ...res };

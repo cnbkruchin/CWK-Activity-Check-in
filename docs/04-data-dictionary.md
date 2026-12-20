@@ -67,6 +67,7 @@
 | room, number | number | ห้อง, เลขที่ |
 | classId | string | `m<ชั้น>-<ห้อง>` |
 | schoolEmail, personalEmail | string \| null | อีเมลโรงเรียน / Gmail ส่วนตัวที่ผูก (ผูกได้ 1) |
+| hasNationalId | boolean | นำเข้าเลขบัตรประชาชนแล้ว (เข้าสู่ระบบด้วยรหัส + เลขบัตรได้) — **ไม่เก็บเลขบัตรจริง** |
 | boundDeviceId, boundAt | string \| null, Timestamp | เครื่องที่ผูกกับบัญชี |
 | faceStatus | `none` \| `pending` \| `approved` \| `rejected` | สถานะใบหน้า |
 | faceNote | string \| null | เหตุผลที่ไม่อนุมัติ |
@@ -81,21 +82,26 @@
 | ฟิลด์ | ความหมาย |
 | --- | --- |
 | birthDateHash | `s1$<salt base64>$<scrypt hash base64>` (scrypt N=16384, r=8, p=1, salt สุ่มรายคน) |
+| nationalIdHash | แฮชเลขบัตรประจำตัวประชาชน 13 หลัก (หรือรหัส G) รูปแบบเดียวกับ `birthDateHash` · ไม่มีถ้ายังไม่นำเข้า · ลบเมื่อจบการศึกษา/ย้ายออก |
+| updatedAt | Timestamp |
 
-> แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด
+> แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด/เลขบัตร · `importStudents` เขียนแบบ merge (นำเข้าซ้ำโดยไม่มีเลขบัตรจะไม่ลบเลขบัตรเดิม) และคืน `nationalIds` = จำนวนที่ตั้งเลขบัตร · `studentLogin` / `linkPersonalEmail` รับ `{studentId, birthDate}` หรือ `{studentId, nationalId}` นับครั้งผิดรวมกันใน `loginAttempts/sid_<studentId>`
 
-### `teachers/{teacherId}` (CF: `upsertTeacher`)
+### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
 | name, email | string | |
 | roles | string[] | homeroom, activity_owner, affairs, executive, admin |
-| homeroomClasses | string[] | ห้องที่ปรึกษา |
+| homeroomClasses | string[] | ห้องที่ปรึกษา (ไม่เกิน 6 ห้อง) |
+| phone | string \| null | เบอร์โทร (เก็บเฉพาะตัวเลข) เห็นได้เฉพาะครู |
+| department, position | string \| null | กลุ่มสาระ/ฝ่าย, ตำแหน่ง |
 | maxDevices | number \| null | ตั้งทับจำนวนเครื่องรายบุคคล |
 | active | boolean | เปิดใช้งาน |
 | authUids | string[] | บัญชี Auth ที่ผูก (Google / อีเมล+รหัสผ่าน) |
 
 ### `classes/{classId}` (CF)
-`classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId), `studentCount` (นักเรียนสถานะใช้งาน)
+`classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId ของครูที่ปรึกษาที่เปิดใช้งาน), `advisors[]` (`{id, name}` ชื่อครูที่ปรึกษาสำหรับแสดงผล เช่น หน้าบัญชีของนักเรียน), `studentCount` (นักเรียนสถานะใช้งาน)
+ทั้ง `homeroomTeachers` และ `advisors` คำนวณใหม่จาก `teachers` ทุกครั้งที่ `upsertTeacher`, `importTeachers`, `setClassAdvisors` ทำงาน (ไม่แก้ด้วยมือ)
 
 ### `semesters/{semesterId}` (CF: `upsertSemester`, `processSemester`)
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -118,11 +124,17 @@
 | modes | ("A"\|"B"\|"C"\|"D")[] | รูปแบบการเช็กอิน |
 | hours | number | ชั่วโมงที่ได้เมื่อเข้าร่วมครบ |
 | points | number \| null | คะแนน (null = ค่ากลาง) |
-| targets | string[] classId | ห้องเป้าหมาย |
-| targetGrades | number[] | ระดับชั้น (แสดงผล) |
-| targetStudents | string[] | นักเรียนรายบุคคล (กิจกรรมซ่อม) |
-| targetCount | number | จำนวนกลุ่มเป้าหมาย |
-| owner, ownerName | teacherId, string | ครูผู้รับผิดชอบ |
+| targetSpec | `{all, grades[], classes[], students[], groups[]}` | กลุ่มเป้าหมายตามที่ครูเลือก (ต้นฉบับ) — `all` ทุกคน, `grades` ทั้งระดับ 1–6, `classes` รายห้อง, `students` รายบุคคล, `groups` รหัสกลุ่มใน `studentGroups` |
+| targets | string[] classId | ห้องเป้าหมายที่ขยายจาก `targetSpec` แล้ว (ใช้ตรวจสิทธิ์เช็กอิน/ประมวลผล) |
+| targetGrades | number[] | ระดับชั้นของห้องเป้าหมาย (แสดงผล) |
+| targetStudents | string[] | นักเรียนรายบุคคลที่ไม่อยู่ในห้องเป้าหมาย (รวมสมาชิกรายบุคคลของกลุ่ม) |
+| targetCount | number | จำนวนนักเรียนกลุ่มเป้าหมาย (สถานะใช้งาน) |
+| targetLabel | string | คำอธิบายกลุ่มเป้าหมาย เช่น “ม.1 ทั้งระดับ · ม.4/2 · กลุ่ม: นักกีฬา · รายบุคคล 2 คน” |
+| targetGroupNames | string[] | ชื่อกลุ่มที่เลือก (แสดงผล) |
+| targetsSyncedAt | Timestamp | เวลาที่ระบบขยายกลุ่มเป้าหมายใหม่อัตโนมัติ (หลังนำเข้านักเรียน/แก้กลุ่ม) |
+| owners | string[] teacherId (1–10) | ครูผู้รับผิดชอบทุกคน (คนแรก = หลัก) มีสิทธิ์จัดการกิจกรรมเท่ากัน |
+| ownerNames | string[] | ชื่อครูผู้รับผิดชอบตามลำดับ `owners` |
+| owner, ownerName | teacherId, string | ผู้รับผิดชอบหลัก (`owners[0]`) และชื่อทุกคนคั่นด้วย “, ” (คงไว้เพื่อความเข้ากันได้) |
 | status | `draft` \| `published` \| `closed` \| `cancelled` | |
 | windows | map | ช่วงเวลา + `extendInMin`, `extendOutMin` |
 | windowStart, windowEnd | Timestamp | ช่วงที่เครื่อง iPad ถูกใช้ (ใช้ตรวจเวลาทับกัน) |
@@ -161,6 +173,20 @@
 #### `activities/{id}/rejections/{auto}` (CF) — `studentId`, `kind`, `code`, `message`, `mode`, `meta`, `at` (ความพยายามที่ถูกปฏิเสธ)
 #### `activities/{id}/kioskSites/{kioskId}` (CF) — `lat`, `lng`, `accuracy`, `distanceM`, `at` (พิกัดจุดตั้ง iPad)
 
+**การขยายกลุ่มเป้าหมาย** (`functions/src/lib/targets.ts`): `all` และ `grades` ขยายเป็นห้องที่มีใน `classes` · `groups` ขยายตาม `spec` ของกลุ่ม · รายบุคคลที่อยู่ในห้องเป้าหมายแล้วจะไม่ซ้ำใน `targetStudents` · กิจกรรมที่ยังไม่ปิด (`draft`/`published`) ขยายใหม่อัตโนมัติหลัง `importStudents` และหลังแก้กลุ่มนักเรียน · ฉบับร่างบันทึกได้แม้ยังไม่มีนักเรียน แต่ **เผยแพร่ได้เมื่อมีนักเรียนกลุ่มเป้าหมาย ≥ 1 คน**
+
+### `studentGroups/{groupId}` (CF: `saveStudentGroup`, `deleteStudentGroup`) — กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| name | string ≤ 80 (ห้ามซ้ำ) | ชื่อกลุ่ม เช่น “นักกีฬาโรงเรียน” |
+| description | string ≤ 300 | |
+| spec | `{all, grades[], classes[], students[]}` | สมาชิก (กลุ่มอ้างกลุ่มอื่นไม่ได้) |
+| label | string | คำอธิบายสมาชิก |
+| classCount, studentCount | number | จำนวนห้อง / นักเรียนตอนบันทึก |
+| createdBy, createdAt, updatedBy, updatedAt | | |
+
+ลบกลุ่มไม่ได้ถ้ายังมีกิจกรรมที่ยังไม่ปิดใช้กลุ่มนั้น · ครูทุกบทบาทอ่านได้ (เพื่อเลือกเป็นกลุ่มเป้าหมาย) นักเรียนอ่านไม่ได้
+
 ### `faceProfiles/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ความหมาย |
 | --- | --- |
@@ -176,7 +202,7 @@
 ### `appeals/{id}` (Client สร้าง: นักเรียน · CF: พิจารณา)
 `studentId`, `studentName`, `classId`, `activityId`, `activityName`, `semesterId`, `type` (`missing_checkin`/`missing_checkout`/`wrong_status`/`other`), `detail`, `evidencePath`, `status`, `createdAt`, `decision`, `granted`, `reviewedBy`, `reviewerName`, `reviewedAt`
 
-### `notes/{id}` (Client: ครูประจำชั้น)
+### `notes/{id}` (Client: ครูที่ปรึกษา)
 `studentId`, `classId`, `text`, `by` (teacherId), `byName`, `at`
 
 ### `pointsLedger/{id}` (CF)
@@ -206,6 +232,7 @@
 ### `summaries/sem_{semesterId}` (CF) — สรุปสำหรับ Dashboard
 `totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`
 (e = เป้าหมาย, a = เข้าร่วม, o = ตรงเวลา, c = ได้ชั่วโมง)
+นับเฉพาะกิจกรรมที่ปิดแล้วหรือหมดเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ไม่ถูกนับเป็น “ไม่เข้าร่วม”) · ใช้ทั้ง Dashboard, รายงานผู้บริหาร A4 (`/t/executive`) และจอ LED (`/led`)
 
 ### `summaries/day_{YYYY-MM-DD}` (CF) — สรุปประจำวัน
 `date`, `activities[]`, `totals`, `participationRate`, `onTimeRate`, `pdfPath`, `pdfAt`, `updatedAt`

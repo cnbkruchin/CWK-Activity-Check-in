@@ -8,6 +8,10 @@
       <RouterLink v-for="c in hc" :key="c" class="kpi link" :to="`/t/class/${c}`">
         <div class="v">{{ classLabel(c) }}</div>
         <div class="l">ใบหน้ารออนุมัติ {{ pending[c]?.faces ?? 0 }} · ใบลา {{ pending[c]?.leaves ?? 0 }} · ย้ายเครื่อง {{ pending[c]?.devices ?? 0 }}</div>
+        <div v-if="pending[c]?.res" class="l">
+          ผ่าน {{ pending[c].res.pass }} · <span :class="{ warn: pending[c].res.atRisk }">เสี่ยง {{ pending[c].res.atRisk }}</span> ·
+          <span :class="{ bad: pending[c].res.fail }">ไม่ผ่าน {{ pending[c].res.fail }}</span> · คะแนนรวม {{ pending[c].res.points }}
+        </div>
       </RouterLink>
     </div>
 
@@ -25,8 +29,8 @@
         <h3><RouterLink :to="`/t/activities/${a.id}`">{{ a.name }}</RouterLink></h3>
         <span class="small">{{ thaiTime(a.start) }}–{{ thaiTime(a.end) }}</span>
       </div>
-      <p class="small muted">📍 {{ a.location?.name }} · ผู้รับผิดชอบ {{ a.ownerName }} · เป้าหมาย {{ a.targetCount }} คน</p>
-      <div v-if="a.owner === state.claims.tid || hasRole('affairs', 'admin')" class="row">
+      <p class="small muted">📍 {{ a.location?.name }} · ผู้รับผิดชอบ {{ ownerNamesOf(a) }} · เป้าหมาย {{ a.targetCount }} คน</p>
+      <div v-if="ownsActivity(a) || hasRole('affairs', 'admin')" class="row">
         <RouterLink class="btn sm primary" :to="`/t/activities/${a.id}`">ติดตามสด</RouterLink>
         <RouterLink v-if="a.modes?.includes('A')" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
         <RouterLink v-if="a.modes?.includes('C')" class="btn sm" :to="`/t/activities/${a.id}/scan`">สแกนบัตร</RouterLink>
@@ -39,9 +43,10 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { collection, getCountFromServer, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
-import { hasRole, state } from "../../lib/state";
+import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { classLabel, ROLE_LABEL } from "../../lib/labels";
 import { dateKey, thaiTime, thaiWeekday } from "../../lib/time";
+import { activeSemester } from "../../lib/semester";
 import InstallHint from "../../components/InstallHint.vue";
 
 const hc = computed(() => state.teacher?.homeroomClasses ?? state.claims.hc ?? []);
@@ -65,12 +70,23 @@ onMounted(async () => {
   const snap = await getDocs(query(collection(db, "activities"), where("status", "==", "published"), where("start", ">=", start), where("start", "<", end))).catch(() => null);
   today.value = (snap?.docs ?? [])
     .map((d) => ({ id: d.id, ...d.data() }))
-    .filter((a) => hasRole("affairs", "admin", "executive") || a.owner === state.claims.tid || a.targets?.some((c) => hc.value.includes(c)))
+    .filter((a) => hasRole("affairs", "admin", "executive") || ownsActivity(a) || a.targets?.some((c) => hc.value.includes(c)))
     .sort((x, y) => x.start.toMillis() - y.start.toMillis());
   loading.value = false;
 
+  const sem = hc.value.length ? await activeSemester().catch(() => null) : null;
   for (const c of hc.value) {
+    let res = null;
+    if (sem) {
+      const r = await getDocs(query(collection(db, "results"), where("semesterId", "==", sem.id), where("classId", "==", c))).catch(() => null);
+      const list = r?.docs.map((d) => d.data()) ?? [];
+      if (list.length) {
+        const n = (...st) => list.filter((x) => st.includes(x.status)).length;
+        res = { pass: n("pass", "pass_remedial"), atRisk: n("at_risk"), fail: n("fail"), points: list.reduce((a, x) => a + (x.points ?? 0), 0) };
+      }
+    }
     pending[c] = {
+      res,
       faces: await count(query(collection(db, "students"), where("classId", "==", c), where("faceStatus", "==", "pending"))),
       leaves: await count(query(collection(db, "leaves"), where("classId", "==", c), where("status", "==", "pending"))),
       devices: await count(query(collection(db, "deviceRequests"), where("classId", "==", c), where("status", "==", "pending"))),
@@ -82,5 +98,7 @@ onMounted(async () => {
 
 <style scoped>
 .kpi.link { text-decoration: none; color: inherit; }
+.kpi .warn { color: var(--warn); font-weight: 700; }
+.kpi .bad { color: var(--bad); font-weight: 700; }
 .mt { margin-top: 14px; }
 </style>

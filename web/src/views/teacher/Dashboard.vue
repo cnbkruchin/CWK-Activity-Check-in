@@ -1,6 +1,12 @@
 <template>
   <main class="container dash">
-    <h1>Dashboard ผู้บริหาร</h1>
+    <div class="dash-head">
+      <h1>Dashboard ผู้บริหาร</h1>
+      <div class="dash-links">
+        <RouterLink class="btn" to="/t/executive">รายงานผู้บริหาร (A4)</RouterLink>
+        <RouterLink class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
+      </div>
+    </div>
 
     <section class="card filters">
       <label class="field">ปี/ภาคเรียน
@@ -333,6 +339,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.dash-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.dash-head h1 { margin: 0; }
+.dash-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
 .tiles { margin-bottom: 14px; }
 .chart-box { position: relative; height: 280px; }

@@ -7,7 +7,7 @@
           <h1>{{ a.name }}</h1>
           <p class="muted small">
             {{ thaiWeekday(a.start) }} {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }} · 📍 {{ a.location?.name || "จุดกิจกรรม" }} (รัศมี {{ a.radiusM }} ม.) ·
-            {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ a.ownerName }}
+            {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ ownerNamesOf(a) }}
           </p>
           <p class="small">
             เปิดเช็กอิน {{ thaiTime(t.checkInOpen) }} · ตรงเวลาถึง {{ thaiTime(t.onTimeUntil) }} · ปิดเช็กอิน {{ thaiTime(t.checkInClose) }} ·
@@ -158,7 +158,7 @@ import { useRoute } from "vue-router";
 import { collection, doc, documentId, getDoc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref, uploadBytes } from "firebase/storage";
 import { db, storage } from "../../firebase";
-import { hasRole, state } from "../../lib/state";
+import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { targetStudents } from "../../lib/data";
 import { ACTIVITY_STATUS_LABEL, classLabel, classSort, FLAG_LABEL, MODE_SHORT } from "../../lib/labels";
@@ -183,7 +183,7 @@ const manualReason = ref("");
 const override = ref("");
 const unsubs = [];
 
-const canManage = computed(() => a.value && (hasRole("affairs", "admin") || a.value.owner === state.claims.tid));
+const canManage = computed(() => a.value && (hasRole("affairs", "admin") || ownsActivity(a.value)));
 const t = computed(() => (a.value ? windowTimes(a.value, state.settings?.windows) : {}));
 const pct = (x, n) => (n ? `${Math.round((x / n) * 100)}%` : "0%");
 

@@ -79,6 +79,10 @@ function markReady() {
 }
 
 export const hasRole = (...roles) => roles.some((r) => state.roles.includes(r));
+/** เป็นครูผู้รับผิดชอบกิจกรรมนี้หรือไม่ (รองรับผู้รับผิดชอบหลายคน) */
+export const ownsActivity = (a) => !!a && !!state.claims.tid && (a.owner === state.claims.tid || (a.owners ?? []).includes(state.claims.tid));
+/** ชื่อครูผู้รับผิดชอบทั้งหมดของกิจกรรม */
+export const ownerNamesOf = (a) => (a?.ownerNames?.length ? a.ownerNames.join(", ") : a?.ownerName ?? "");
 
 /** โหลดค่าที่เปิดเผยได้ (ชื่อโรงเรียน โลโก้ สีธีม) */
 async function loadPublicSettings() {
@@ -216,8 +220,9 @@ export function initAuth() {
 }
 
 // ---------- การเข้าสู่ระบบ ----------
-export async function loginStudent(studentId, birthDate) {
-  const { token } = await call("studentLogin", { studentId: String(studentId).trim(), birthDate });
+/** proof = { birthDate } หรือ { nationalId } (เลขบัตรประชาชนส่งไปให้ Cloud Function ตรวจกับค่าแฮช ไม่เก็บในเครื่อง) */
+export async function loginStudent(studentId, proof) {
+  const { token } = await call("studentLogin", { studentId: String(studentId).trim(), ...proof });
   await signInWithCustomToken(auth, token);
 }
 
@@ -258,9 +263,9 @@ export async function resetPassword(email) {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
-/** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด */
-export async function linkGmail(studentId, birthDate) {
-  const r = await call("linkPersonalEmail", { studentId: String(studentId).trim(), birthDate });
+/** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด หรือเลขบัตรประชาชน */
+export async function linkGmail(studentId, proof) {
+  const r = await call("linkPersonalEmail", { studentId: String(studentId).trim(), ...proof });
   await signInWithCustomToken(auth, r.token);
   return r.message;
 }

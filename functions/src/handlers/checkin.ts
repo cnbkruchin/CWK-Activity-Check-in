@@ -275,7 +275,7 @@ export const editAttendance = onCall(callOpts(), async (req) => {
   return { ok: true };
 });
 
-/** QR บนบัตรนักเรียน (ลงลายมือชื่อ) – นักเรียนดูของตนเอง ครูประจำชั้นพิมพ์ทั้งห้อง */
+/** QR บนบัตรนักเรียน (ลงลายมือชื่อ) – นักเรียนดูของตนเอง ครูที่ปรึกษาพิมพ์ทั้งห้อง */
 export const getStudentCards = onCall(callOpts({ secrets: [QR_SECRET] }), async (req) => {
   const ctx = ctxOf(req);
   const secret = QR_SECRET.value();
@@ -286,7 +286,7 @@ export const getStudentCards = onCall(callOpts({ secrets: [QR_SECRET] }), async 
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
   const d = obj(req.data);
   const classId = str(d.classId, "ห้อง", { pattern: RE.classId });
-  if (!canManageClass(t, classId)) fail("permission-denied", "คุณไม่ใช่ครูประจำชั้นของห้องนี้");
+  if (!canManageClass(t, classId)) fail("permission-denied", "คุณไม่ใช่ครูที่ปรึกษาของห้องนี้");
   const snap = await db.collection("students").where("classId", "==", classId).where("status", "==", "active").get();
   const cards = snap.docs
     .map((x) => x.data() as StudentDoc)

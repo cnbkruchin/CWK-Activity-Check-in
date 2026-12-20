@@ -6,6 +6,7 @@ import { requireTeacher } from "./ctx";
 import { computeWindowTimes, type WindowTimes } from "./windows";
 import type { AppSettings, WindowSettings } from "./settings";
 import type { KioskPlan } from "./kiosk";
+import type { TargetSpec } from "./targetSpec";
 
 export type CheckMode = "A" | "B" | "C" | "D";
 export type ActivityStatus = "draft" | "published" | "closed" | "cancelled";
@@ -26,8 +27,15 @@ export interface ActivityDoc {
   targetGrades: number[];
   targetStudents: string[];
   targetCount: number;
+  /** ครูผู้รับผิดชอบคนแรก (คงไว้เพื่อความเข้ากันได้) */
   owner: string;
   ownerName: string;
+  /** ครูผู้รับผิดชอบทั้งหมด (หลายคนได้) */
+  owners?: string[];
+  ownerNames?: string[];
+  /** กลุ่มเป้าหมายที่ผู้สร้างเลือก (ก่อนแตกเป็น targets/targetStudents) */
+  targetSpec?: TargetSpec;
+  targetLabel?: string;
   status: ActivityStatus;
   windows: WindowSettings;
   windowStart: Timestamp;
@@ -60,11 +68,15 @@ export function isTargeted(a: Pick<ActivityDoc, "targets" | "targetStudents">, s
   return (a.targets ?? []).includes(s.classId) || (a.targetStudents ?? []).includes(studentId);
 }
 
+export function isActivityOwner(a: Pick<ActivityDoc, "owner" | "owners">, teacherId: string): boolean {
+  return a.owner === teacherId || (a.owners ?? []).includes(teacherId);
+}
+
 /** ครูที่จัดการกิจกรรมได้: ครูผู้รับผิดชอบ หรือ ฝ่ายกิจการฯ / ผู้ดูแลระบบ */
 export async function requireActivityManager(ctx: Ctx, a: ActivityDoc): Promise<Teacher> {
   const t = await requireTeacher(ctx);
   if (t.roles.includes("affairs") || t.roles.includes("admin")) return t;
-  if (a.owner === t.id) return t;
+  if (isActivityOwner(a, t.id)) return t;
   fail("permission-denied", "เฉพาะครูผู้รับผิดชอบกิจกรรมหรือฝ่ายกิจการนักเรียนเท่านั้น");
 }
 

@@ -282,7 +282,7 @@ export async function transcriptPdf(student, rows, ledger, results = []) {
     },
     { text: `รวมชั่วโมงกิจกรรม ${fmtNum(total)} ชั่วโมง · คะแนนเชิงบวกรวม ${points} คะแนน`, bold: true, margin: [0, 8, 0, 0] },
     ...results.map((x) => ({ text: `${x.semesterLabel ?? x.semesterId}: ${STATUS_LABEL[x.status]} (${fmtNum(x.earnedHours)}/${fmtNum(x.baseHours)} ชม.)`, margin: [0, 2, 0, 0] })),
-    { text: "\n\nลงชื่อ ................................................ ครูประจำชั้น\n\nลงชื่อ ................................................ หัวหน้างานกิจการนักเรียน", alignment: "right", margin: [0, 24, 0, 0] },
+    { text: "\n\nลงชื่อ ................................................ ครูที่ปรึกษา\n\nลงชื่อ ................................................ หัวหน้างานกิจการนักเรียน", alignment: "right", margin: [0, 24, 0, 0] },
   ];
   await savePdf({ content }, `transcript-${student.studentId}.pdf`);
 }

@@ -45,6 +45,9 @@ export interface TeacherDoc {
   maxDevices?: number | null;
   active: boolean;
   authUids?: string[];
+  phone?: string | null;
+  department?: string | null;
+  position?: string | null;
 }
 
 export interface Teacher {
@@ -85,6 +88,8 @@ export interface StudentDoc {
   classId: string;
   number: number;
   schoolEmail?: string | null;
+  /** มีเลขบัตรประชาชน (แฮช) สำหรับเข้าสู่ระบบแล้ว — ไม่เก็บเลขจริง */
+  hasNationalId?: boolean;
   personalEmail?: string | null;
   boundDeviceId?: string | null;
   faceStatus: "none" | "pending" | "approved" | "rejected";

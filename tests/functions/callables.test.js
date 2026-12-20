@@ -23,7 +23,7 @@ const FACE_A = faceVector(1);
 const FACE_B = faceVector(2);
 const MIN = 60_000;
 
-let owner; // ครูผู้รับผิดชอบ + ครูประจำชั้น ม.1/1
+let owner; // ครูผู้รับผิดชอบ + ครูที่ปรึกษา ม.1/1
 let affairs; // ฝ่ายกิจการฯ + ผู้ดูแลระบบ
 let student; // 10001 (มีใบหน้า A)
 const now = Date.now();
@@ -98,7 +98,7 @@ beforeAll(async () => {
   });
 }, 120_000);
 
-describe("เข้าสู่ระบบนักเรียน (รหัส + วันเกิด)", () => {
+describe("เข้าสู่ระบบนักเรียน (รหัส + วันเกิด / เลขบัตรประชาชน)", () => {
   it("วันเกิดผิดแจ้งจำนวนครั้งที่เหลือ และใส่ผิด 5 ครั้งล็อก 15 นาที", async () => {
     const anon = await clientFor();
     await expectError(anon.call("studentLogin", { studentId: "10003", birthDate: "2012-01-01" }), /เหลืออีก 4 ครั้ง/);
@@ -116,6 +116,58 @@ describe("เข้าสู่ระบบนักเรียน (รหั�
     expect(claims.sid).toBe("10001");
     expect(claims.classId).toBe("m1-1");
   });
+
+  it("นำเข้าเลขบัตรประชาชน (เก็บเป็นแฮช) แล้วเข้าสู่ระบบด้วยรหัส + เลขบัตรได้อีกทางหนึ่ง", async () => {
+    const NID = "1100800123457";
+    const row = (over) => ({ row: 2, studentId: "40001", gradeLevel: 4, room: 9, number: 1, prefix: "นาย", firstName: "บัตร", lastName: "ทดสอบ", birthDate: "15/03/2553", ...over });
+    const imp = await affairs.call("importStudents", {
+      rows: [
+        row({ nationalId: "1-1008-00123-45-7" }),
+        row({ row: 3, studentId: "40002", number: 2, nationalId: "1100800123458" }),
+        row({ row: 4, studentId: "40003", number: 3, nationalId: NID }),
+        row({ row: 5, studentId: "40004", number: 4, nationalId: 5701001234566 }),
+      ],
+    });
+    expect(imp.created).toBe(2);
+    expect(imp.nationalIds).toBe(2);
+    expect(imp.errors).toEqual([
+      { row: 3, message: expect.stringMatching(/เลขบัตรประจำตัวประชาชนไม่ถูกต้อง/) },
+      { row: 4, message: expect.stringMatching(/ซ้ำกับรหัสนักเรียน 40001/) },
+    ]);
+    // ไม่มีเลขจริงในฐานข้อมูล มีเพียงค่าแฮช
+    const stu = (await adb.doc("students/40001").get()).data();
+    const sec = (await adb.doc("studentSecrets/40001").get()).data();
+    expect(stu.hasNationalId).toBe(true);
+    expect(JSON.stringify(stu)).not.toContain(NID);
+    expect(sec.nationalIdHash).toMatch(/^s1\$/);
+    expect(JSON.stringify(sec)).not.toContain(NID);
+
+    const anon = await clientFor();
+    await expectError(anon.call("studentLogin", { studentId: "40001", nationalId: "5701001234566" }), /เลขบัตรประจำตัวประชาชนไม่ถูกต้อง \(เหลืออีก 4 ครั้ง\)/);
+    const { token } = await anon.call("studentLogin", { studentId: "40001", nationalId: "1-1008-00123-45-7" });
+    const c = await clientFor(token);
+    expect(c.auth.currentUser.uid).toBe("stu_40001");
+    // วันเกิดยังใช้ได้เหมือนเดิม
+    await anon.call("studentLogin", { studentId: "40001", birthDate: "15/03/2553" });
+    // นักเรียนที่ยังไม่มีเลขบัตรในระบบ เข้าด้วยเลขบัตรไม่ได้ (ข้อความไม่บอกว่ามีหรือไม่มี)
+    await expectError(anon.call("studentLogin", { studentId: "10002", nationalId: NID }), /รหัสประจำตัวหรือเลขบัตรประจำตัวประชาชนไม่ถูกต้อง/);
+    await expectError(anon.call("studentLogin", { studentId: "40001" }), /กรุณากรอกวันเกิด หรือเลขบัตรประจำตัวประชาชน/);
+
+    // นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร → คงเลขบัตรเดิม
+    const again = await affairs.call("importStudents", { rows: [row({ firstName: "บัตรใหม่" })] });
+    expect(again).toMatchObject({ updated: 1, nationalIds: 0, errors: [] });
+    await anon.call("studentLogin", { studentId: "40001", nationalId: NID });
+    expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(true);
+    // เลขเลข 0 นำหน้าที่ Excel ตัดหาย (12 หลัก) ถูกเติมคืน
+    await affairs.call("importStudents", { rows: [row({ studentId: "40004", number: 4, nationalId: 560100123452 })] });
+    await anon.call("studentLogin", { studentId: "40004", nationalId: "0560100123452" });
+
+    // จบการศึกษา → ลบแฮชเลขบัตร
+    await affairs.call("setStudentStatus", { studentIds: ["40001"], status: "graduated", reason: "ทดสอบ" });
+    expect((await adb.doc("studentSecrets/40001").get()).get("nationalIdHash")).toBeUndefined();
+    expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(false);
+    expect((await adb.doc("studentSecrets/40001").get()).get("birthDateHash")).toBeTruthy();
+  }, 120_000);
 });
 
 describe("จำกัดจำนวนเครื่อง", () => {
@@ -370,7 +422,7 @@ describe("ความยินยอมและข้อมูลใบหน�
     expect(s.faceStatus).toBe("none");
     expect(s.consent.withdrawnAt).toBeTruthy();
   });
-  it("นักเรียนขอย้ายเครื่อง ครูประจำชั้นอนุมัติแล้วผูกเครื่องใหม่", async () => {
+  it("นักเรียนขอย้ายเครื่อง ครูที่ปรึกษาอนุมัติแล้วผูกเครื่องใหม่", async () => {
     await student.call("requestDeviceTransfer", { deviceId: "dev-new-9999", label: "Android ใหม่" });
     expect((await artdb.ref("presence/stu_10001").get()).exists()).toBe(true);
     await owner.call("reviewDeviceTransfer", { studentId: "10001", approve: true });
@@ -379,4 +431,151 @@ describe("ความยินยอมและข้อมูลใบหน�
     const u = await aauth.getUser("stu_10001");
     expect(u.uid).toBe("stu_10001");
   });
+});
+
+describe("บัญชีครูและครูที่ปรึกษา", () => {
+  it("นำเข้าครูจาก Excel: เพิ่มใหม่ อัปเดตครูเดิม (ช่องว่างคงค่าเดิม) และแจ้งแถวที่ผิด", async () => {
+    // ครูที่เคยเข้าสู่ระบบด้วย Google แล้ว (มีบัญชี Auth) → ผูกบัญชีและตั้งสิทธิ์ทันที
+    await aauth.createUser({ uid: "uid-google-somsri", email: "somsri@demo-cwk.test", emailVerified: true });
+    const r = await affairs.call("importTeachers", {
+      rows: [
+        { row: 2, name: "นางสาวสมศรี ใจดี", email: "Somsri@demo-cwk.test", roles: "ครูกิจกรรม", homeroomClasses: "ม.1/2", phone: "081-111-2222", department: "คณิตศาสตร์" },
+        { row: 3, name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", phone: "0899999999", position: "ครูชำนาญการ" },
+        { row: 4, name: "ครูอีเมลผิด", email: "not-an-email" },
+        { row: 5, name: "ครูบทบาทผิด", email: "x@demo-cwk.test", roles: "นักการภารโรง" },
+        { row: 6, name: "ซ้ำ", email: "somsri@demo-cwk.test" },
+      ],
+    });
+    expect(r.created).toBe(1);
+    expect(r.updated).toBe(1);
+    expect(r.errors.map((e) => e.row)).toEqual([4, 5, 6]);
+    expect(r.errors[1].message).toMatch(/ไม่รู้จักบทบาท/);
+
+    const idx = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).data();
+    const somsri = (await adb.doc(`teachers/${idx.teacherId}`).get()).data();
+    expect(somsri).toMatchObject({ roles: ["homeroom", "activity_owner"], homeroomClasses: ["m1-2"], phone: "0811112222", department: "คณิตศาสตร์", active: true });
+    expect(somsri.authUids).toContain("uid-google-somsri");
+    expect((await aauth.getUser("uid-google-somsri")).customClaims).toMatchObject({ tid: idx.teacherId, hc: ["m1-2"] });
+
+    const ownerDoc = (await adb.doc("teachers/t-owner").get()).data();
+    expect(ownerDoc).toMatchObject({ roles: ["activity_owner", "homeroom"], homeroomClasses: ["m1-1"], phone: "0899999999", position: "ครูชำนาญการ" });
+    expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: idx.teacherId, name: "นางสาวสมศรี ใจดี" }]);
+  });
+
+  it("ครูที่ไม่ใช่ผู้ดูแลระบบนำเข้าหรือกำหนดครูที่ปรึกษาไม่ได้", async () => {
+    await expectError(owner.call("importTeachers", { rows: [{ name: "ก", email: "k@demo-cwk.test" }] }), /ไม่มีสิทธิ์/);
+    await expectError(owner.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["t-owner"] }), /ไม่มีสิทธิ์/);
+  });
+
+  it("กำหนดครูที่ปรึกษารายห้อง: ย้ายห้องและอัปเดตสิทธิ์ทั้งสองฝั่ง", async () => {
+    const somsriId = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).get("teacherId");
+    await affairs.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["t-owner"] });
+    expect((await adb.doc("teachers/t-owner").get()).get("homeroomClasses")).toEqual(["m1-1", "m1-2"]);
+    expect((await adb.doc(`teachers/${somsriId}`).get()).get("homeroomClasses")).toEqual([]);
+    expect((await aauth.getUser("uid-t-owner")).customClaims.hc).toEqual(["m1-1", "m1-2"]);
+    expect((await aauth.getUser("uid-google-somsri")).customClaims.hc).toEqual([]);
+    const cls = (await adb.doc("classes/m1-2").get()).data();
+    expect(cls.homeroomTeachers).toEqual(["t-owner"]);
+    expect(cls.advisors).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
+    await expectError(affairs.call("setClassAdvisors", { classId: "m1-2", teacherIds: ["no-such-teacher"] }), /ไม่พบครู/);
+  });
+
+  it("แก้ไขบัญชีครูพร้อมเบอร์โทร/กลุ่มสาระ และปิดบัญชีแล้วรายชื่อครูที่ปรึกษาของห้องอัปเดต", async () => {
+    await affairs.call("upsertTeacher", {
+      id: "t-owner", name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", roles: ["activity_owner", "homeroom"],
+      homeroomClasses: ["m1-1", "m1-2"], phone: "089 999 9999", department: "สังคมศึกษาฯ", active: true,
+    });
+    expect((await adb.doc("teachers/t-owner").get()).data()).toMatchObject({ phone: "0899999999", department: "สังคมศึกษาฯ" });
+    await expectError(
+      affairs.call("upsertTeacher", { id: "t-owner", name: "ครูผู้รับผิดชอบ", email: "t-owner@demo-cwk.test", roles: ["homeroom"], phone: "โทรหาได้" }),
+      /เบอร์โทรศัพท์ไม่ถูกต้อง/,
+    );
+    const somsriId = (await adb.doc("emailIndex/somsri@demo-cwk.test").get()).get("teacherId");
+    await affairs.call("upsertTeacher", { id: somsriId, name: "นางสาวสมศรี ใจดี", email: "somsri@demo-cwk.test", roles: ["homeroom"], homeroomClasses: ["m1-2"], active: false });
+    expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
+  });
+});
+
+describe("กลุ่มเป้าหมายและครูผู้รับผิดชอบหลายคน", () => {
+  const base = (over = {}) => ({
+    name: "กิจกรรมกลุ่มเป้าหมาย",
+    type: "อบรมคุณธรรม",
+    semesterId: SEM,
+    start: new Date(now + 5 * 86_400_000).toISOString(),
+    end: new Date(now + 5 * 86_400_000 + 60 * MIN).toISOString(),
+    location: LOC,
+    radiusM: 30,
+    modes: ["A"],
+    hours: 1,
+    ...over,
+  });
+
+  it("ยังไม่มีห้องในระบบ: เลือกทั้งระดับชั้นบันทึกฉบับร่างได้ เผยแพร่ไม่ได้ และเติมห้องอัตโนมัติเมื่อนำเข้านักเรียน", async () => {
+    const r = await affairs.call("upsertActivity", base({ name: "ปฐมนิเทศ ม.3", targetSpec: { grades: [3] }, owners: ["t-owner"], status: "draft" }));
+    let a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a).toMatchObject({ targets: [], targetStudents: [], targetCount: 0, targetGrades: [3], targetLabel: "ม.3 ทั้งระดับ" });
+    await expectError(
+      affairs.call("upsertActivity", base({ id: r.id, name: "ปฐมนิเทศ ม.3", targetSpec: { grades: [3] }, owners: ["t-owner"], status: "published" })),
+      /ยังไม่มีนักเรียนในระบบ/,
+    );
+    await expectError(affairs.call("setActivityStatus", { id: r.id, action: "publish" }), /ยังไม่มีนักเรียนกลุ่มเป้าหมาย/);
+    await expectError(affairs.call("upsertActivity", base({ targetSpec: {}, owners: ["t-owner"] })), /กรุณาเลือกกลุ่มเป้าหมาย/);
+
+    const imp = await affairs.call("importStudents", {
+      rows: [
+        { row: 2, studentId: "30001", gradeLevel: 3, room: 1, number: 1, firstName: "สมชาย", lastName: "ทดสอบ", birthDate: "01/02/2554" },
+        { row: 3, studentId: "30002", gradeLevel: 3, room: 2, number: 1, firstName: "สมหญิง", lastName: "ทดสอบ", birthDate: "02/03/2554" },
+      ],
+    });
+    expect(imp.created).toBe(2);
+    expect(imp.activitiesSynced).toBeGreaterThanOrEqual(1);
+    a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a.targets).toEqual(["m3-1", "m3-2"]);
+    expect(a.targetCount).toBe(2);
+    await affairs.call("setActivityStatus", { id: r.id, action: "publish" });
+    expect((await adb.doc(`activities/${r.id}`).get()).get("status")).toBe("published");
+  }, 120_000);
+
+  it("กลุ่มนักเรียนตั้งล่วงหน้า + ครูผู้รับผิดชอบหลายคน และแก้กลุ่มแล้วกิจกรรมอัปเดตตาม", async () => {
+    const co = await seedTeacher("t-co", { roles: ["activity_owner"], name: "ครูร่วม" });
+    const other = await seedTeacher("t-other", { roles: ["activity_owner"], name: "ครูอื่น" });
+    await expectError(owner.call("saveStudentGroup", { name: "ทุกคน", spec: { all: true } }), /ไม่มีสิทธิ์/);
+    await expectError(affairs.call("saveStudentGroup", { name: "นักกีฬา", spec: { students: ["10003", "99999"] } }), /ไม่พบรหัสนักเรียนในระบบ: 99999/);
+    await expectError(affairs.call("saveStudentGroup", { name: "ว่าง", spec: {} }), /กรุณาเลือกสมาชิกของกลุ่ม/);
+    const g = await affairs.call("saveStudentGroup", { name: "นักกีฬา", description: "ทีมฟุตบอล", spec: { students: ["10003"] } });
+    expect(g.studentCount).toBe(1);
+    await expectError(affairs.call("saveStudentGroup", { name: "นักกีฬา", spec: { all: true } }), /มีกลุ่มชื่อ/);
+
+    const p = await affairs.call("previewTargets", { spec: { classes: ["m1-1"], groups: [g.id] } });
+    expect(p).toMatchObject({ targetCount: 3, classCount: 1, individualCount: 1, label: "ม.1/1 · กลุ่ม: นักกีฬา" });
+
+    await expectError(affairs.call("upsertActivity", base({ targetSpec: { classes: ["m1-1"] }, owners: ["t-owner", "t-home-x"] })), /ไม่พบครูผู้รับผิดชอบ/);
+    const r = await affairs.call("upsertActivity", base({ name: "ซ้อมกีฬาสี", targetSpec: { classes: ["m1-1"], groups: [g.id] }, owners: ["t-owner", "t-co"], status: "published" }));
+    let a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a).toMatchObject({
+      targets: ["m1-1"],
+      targetStudents: ["10003"],
+      targetCount: 3,
+      owner: "t-owner",
+      owners: ["t-owner", "t-co"],
+      ownerNames: ["ครูผู้รับผิดชอบ", "ครูร่วม"],
+      ownerName: "ครูผู้รับผิดชอบ, ครูร่วม",
+      targetLabel: "ม.1/1 · กลุ่ม: นักกีฬา",
+    });
+
+    // แก้สมาชิกกลุ่ม → กิจกรรมที่ยังไม่ปิดได้สมาชิกล่าสุด
+    const g2 = await affairs.call("saveStudentGroup", { id: g.id, name: "นักกีฬา", spec: { classes: ["m1-2"] } });
+    expect(g2.resynced).toBe(1);
+    a = (await adb.doc(`activities/${r.id}`).get()).data();
+    expect(a.targets).toEqual(["m1-1", "m1-2"]);
+    expect(a.targetStudents).toEqual([]);
+    await expectError(affairs.call("deleteStudentGroup", { id: g.id }), /ยังใช้ในกิจกรรมที่ยังไม่ปิด: ซ้อมกีฬาสี/);
+
+    // ครูผู้รับผิดชอบร่วมจัดการกิจกรรมได้ ครูที่ไม่เกี่ยวข้องไม่ได้
+    await expectError(other.call("setActivityStatus", { id: r.id, action: "close" }), /เฉพาะครูผู้รับผิดชอบ/);
+    await co.call("setActivityStatus", { id: r.id, action: "close" });
+    expect((await adb.doc(`activities/${r.id}`).get()).get("status")).toBe("closed");
+    await affairs.call("deleteStudentGroup", { id: g.id });
+    expect((await adb.doc(`studentGroups/${g.id}`).get()).exists).toBe(false);
+  }, 120_000);
 });

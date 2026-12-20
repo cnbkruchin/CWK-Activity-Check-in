@@ -5,10 +5,13 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { clearSettingsCache, DEFAULT_SETTINGS, getSettings, mergeDeep, publicSettings, TEACHER_ROLES, type AppSettings, type Role } from "../lib/settings";
 import { bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
-import { hashBirthDate, normalizeBirthDate } from "../lib/birthdate";
+import { hashBirthDate, hashSecret, normalizeBirthDate } from "../lib/birthdate";
+import { isBlankNationalId, normalizeNationalId } from "../lib/nationalId";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
 import { deleteFaceData } from "./face";
+import { resyncActivityTargets } from "../lib/targets";
+import { MAX_ADVISORS_PER_CLASS, MAX_HOMEROOM_CLASSES, mergeTeacherRow, normalizePhone, parseTeacherRow } from "../lib/teacherImport";
 
 /** นับจำนวนนักเรียนต่อห้องใหม่ และสร้างเอกสารห้องถ้ายังไม่มี */
 export async function recountClasses(classIds: string[]): Promise<void> {
@@ -34,6 +37,8 @@ interface ImportRow {
   number: number;
   birthDate: string;
   schoolEmail: string;
+  /** เลขบัตรประชาชน (null = ไม่ได้กรอก → คงค่าเดิมไว้) ใช้ในหน่วยความจำเท่านั้น ไม่บันทึกเป็นข้อความ */
+  nationalId: string | null;
 }
 
 /** นำเข้านักเรียนจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 300 แถว) */
@@ -46,6 +51,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   const errors: { row: number; message: string }[] = [];
   const rows: ImportRow[] = [];
   const seen = new Set<string>();
+  const seenNationalIds = new Map<string, string>();
   (d.rows as Record<string, unknown>[]).forEach((r, i) => {
     const rowNo = typeof r.row === "number" ? r.row : i + 2;
     try {
@@ -66,7 +72,15 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       if (!birthDate) throw new Error("วันเกิดไม่ถูกต้อง (ใช้รูปแบบ วว/ดด/ปปปป พ.ศ.)");
       const schoolEmail = String(r.schoolEmail ?? "").trim().toLowerCase();
       if (schoolEmail && !RE.email.test(schoolEmail)) throw new Error("อีเมลโรงเรียนไม่ถูกต้อง");
-      rows.push({ row: rowNo, studentId, prefix: String(r.prefix ?? "").trim().slice(0, 20), firstName, lastName, gradeLevel, room, number, birthDate, schoolEmail });
+      let nationalId: string | null = null;
+      if (!isBlankNationalId(r.nationalId)) {
+        nationalId = normalizeNationalId(r.nationalId);
+        if (!nationalId) throw new Error("เลขบัตรประจำตัวประชาชนไม่ถูกต้อง (ต้องเป็นตัวเลข 13 หลักที่หลักสุดท้ายตรวจสอบถูกต้อง)");
+        const dup = seenNationalIds.get(nationalId);
+        if (dup) throw new Error(`เลขบัตรประจำตัวประชาชนซ้ำกับรหัสนักเรียน ${dup} ในไฟล์`);
+        seenNationalIds.set(nationalId, studentId);
+      }
+      rows.push({ row: rowNo, studentId, prefix: String(r.prefix ?? "").trim().slice(0, 20), firstName, lastName, gradeLevel, room, number, birthDate, schoolEmail, nationalId });
     } catch (e) {
       errors.push({ row: rowNo, message: (e as Error).message });
     }
@@ -74,6 +88,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
 
   let created = 0;
   let updated = 0;
+  let nationalIds = 0;
   const classes = new Set<string>();
   for (const r of rows) {
     try {
@@ -101,12 +116,17 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
         schoolEmail: r.schoolEmail || null,
         updatedAt: FieldValue.serverTimestamp(),
       };
+      // เก็บเพียงสถานะว่ามีเลขบัตรแล้ว (เลขจริงไม่ถูกบันทึกที่ใด มีแต่ค่าแฮชใน studentSecrets)
+      if (r.nationalId) doc.hasNationalId = true;
       if (!prev) {
         Object.assign(doc, { personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0, createdAt: FieldValue.serverTimestamp() });
       }
       await db.runTransaction(async (tx) => {
         tx.set(ref, doc, { merge: true });
-        tx.set(db.doc(`studentSecrets/${r.studentId}`), { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() });
+        const secrets: Record<string, unknown> = { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() };
+        if (r.nationalId) secrets.nationalIdHash = hashSecret(r.nationalId);
+        // merge: นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร จะไม่ลบเลขบัตรที่เคยนำเข้าไว้
+        tx.set(db.doc(`studentSecrets/${r.studentId}`), secrets, { merge: true });
         if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
         if (r.schoolEmail) tx.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
       });
@@ -117,14 +137,111 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       classes.add(classId);
       if (prev) updated++;
       else created++;
+      if (r.nationalId) nationalIds++;
     } catch (e) {
       errors.push({ row: r.row, message: (e as Error).message });
     }
   }
   await recountClasses([...classes]);
-  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, errors: errors.length } });
-  return { created, updated, errors };
+  // กิจกรรมที่ยังไม่ปิดซึ่งเลือก "ทุกคน/ทั้งระดับชั้น/กลุ่ม" จะได้ห้องที่เพิ่งนำเข้าโดยอัตโนมัติ
+  const activitiesSynced = await resyncActivityTargets();
+  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, nationalIds, errors: errors.length, activitiesSynced } });
+  return { created, updated, nationalIds, errors, activitiesSynced };
 });
+
+/** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */
+export async function syncClassAdvisors(classIds: string[]): Promise<void> {
+  for (const cid of [...new Set(classIds)]) {
+    const m = cid.match(/^m([1-6])-(\d{1,2})$/);
+    if (!m) continue;
+    const snap = await db.collection("teachers").where("homeroomClasses", "array-contains", cid).where("active", "==", true).get();
+    const advisors = snap.docs
+      .filter((d) => ((d.get("roles") as Role[] | undefined) ?? []).includes("homeroom"))
+      .map((d) => ({ id: d.id, name: String(d.get("name") ?? "") }))
+      .sort((a, b) => a.name.localeCompare(b.name, "th"));
+    await db.doc(`classes/${cid}`).set(
+      {
+        classId: cid,
+        gradeLevel: Number(m[1]),
+        room: Number(m[2]),
+        label: classLabel(cid),
+        homeroomTeachers: advisors.map((a) => a.id),
+        advisors,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+  }
+}
+
+interface SaveTeacherInput {
+  ref: FirebaseFirestore.DocumentReference;
+  prev: TeacherDoc | null;
+  name: string;
+  email: string;
+  roles: Role[];
+  homeroomClasses: string[];
+  phone: string | null;
+  department: string | null;
+  position: string | null;
+  maxDevices: number | null;
+  active: boolean;
+  password?: string;
+}
+
+/** บันทึกบัญชีครู 1 คน (ใช้ร่วมกันระหว่างฟอร์มและการนำเข้า) คืนรายการห้องที่ต้องปรับรายชื่อครูที่ปรึกษา */
+async function saveTeacher(i: SaveTeacherInput): Promise<string[]> {
+  const { ref, prev, email } = i;
+  const idx = await db.doc(`emailIndex/${email}`).get();
+  if (idx.exists && !(idx.get("type") === "teacher" && idx.get("teacherId") === ref.id)) {
+    fail("already-exists", "อีเมลนี้ถูกใช้กับบัญชีอื่นในระบบแล้ว");
+  }
+
+  const authUids = new Set(prev?.authUids ?? []);
+  try {
+    const u = await auth.getUserByEmail(email);
+    authUids.add(u.uid);
+    if (i.password && !u.providerData.some((p) => p.providerId === "password")) {
+      await auth.updateUser(u.uid, { password: i.password });
+    }
+  } catch (e) {
+    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
+    if (i.password) {
+      const u = await auth.createUser({ email, password: i.password, displayName: i.name, emailVerified: false });
+      authUids.add(u.uid);
+    }
+  }
+
+  const doc: TeacherDoc & Record<string, unknown> = {
+    name: i.name,
+    email,
+    roles: i.roles,
+    homeroomClasses: i.roles.includes("homeroom") ? i.homeroomClasses : [],
+    phone: i.phone,
+    department: i.department,
+    position: i.position,
+    maxDevices: i.maxDevices,
+    active: i.active,
+    authUids: [...authUids],
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  await db.runTransaction(async (tx) => {
+    tx.set(ref, prev ? doc : { ...doc, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (prev && prev.email !== email) tx.delete(db.doc(`emailIndex/${prev.email}`));
+    tx.set(db.doc(`emailIndex/${email}`), { type: "teacher", teacherId: ref.id });
+  });
+
+  await syncTeacherClaims(ref.id, doc);
+  if (!i.active) {
+    for (const uid of authUids) {
+      await rtdb.ref(`presence/${uid}`).remove();
+      await auth.revokeRefreshTokens(uid).catch(() => undefined);
+    }
+  }
+  return [...new Set([...(prev?.homeroomClasses ?? []), ...doc.homeroomClasses])];
+}
+
+const optText = (v: unknown, label: string, max: number): string | null => str(v, label, { optional: true, max }) || null;
 
 /** เพิ่ม/แก้ไขบัญชีครูและบทบาท (ผู้ดูแลระบบ) */
 export const upsertTeacher = onCall(callOpts(), async (req) => {
@@ -136,10 +253,11 @@ export const upsertTeacher = onCall(callOpts(), async (req) => {
   const email = str(d.email, "อีเมล", { pattern: RE.email, max: 200 }).toLowerCase();
   const roles = strArr(d.roles, "บทบาท", { min: 1, max: 6 }) as Role[];
   if (roles.some((r) => !TEACHER_ROLES.includes(r))) fail("invalid-argument", "บทบาทไม่ถูกต้อง");
-  const homeroomClasses = strArr(d.homeroomClasses, "ห้องที่ปรึกษา", { pattern: RE.classId, max: 6 });
-  if (homeroomClasses.length > 0 && !roles.includes("homeroom")) fail("invalid-argument", "ต้องมีบทบาทครูประจำชั้นจึงกำหนดห้องที่ปรึกษาได้");
+  const homeroomClasses = strArr(d.homeroomClasses, "ห้องที่ปรึกษา", { pattern: RE.classId, max: MAX_HOMEROOM_CLASSES });
+  if (homeroomClasses.length > 0 && !roles.includes("homeroom")) fail("invalid-argument", "ต้องมีบทบาทครูที่ปรึกษาจึงกำหนดห้องที่ปรึกษาได้");
+  const phone = normalizePhone(d.phone);
+  if (phone === null) fail("invalid-argument", "เบอร์โทรศัพท์ไม่ถูกต้อง");
   const maxRaw = num(d.maxDevices, "จำนวนเครื่องสูงสุด", { optional: true, min: 1, max: 10, int: true });
-  const maxDevices = Number.isNaN(maxRaw) ? null : maxRaw;
   const active = bool(d.active, true);
   const password = str(d.password, "รหัสผ่านเริ่มต้น", { optional: true, min: 8, max: 64 });
   if (id === admin.id && (!active || !roles.includes("admin"))) fail("failed-precondition", "ไม่สามารถถอดสิทธิ์ผู้ดูแลระบบหรือปิดบัญชีของตนเองได้");
@@ -148,61 +266,135 @@ export const upsertTeacher = onCall(callOpts(), async (req) => {
   const prevSnap = await ref.get();
   if (id && !prevSnap.exists) fail("not-found", "ไม่พบครู");
   const prev = prevSnap.exists ? (prevSnap.data() as TeacherDoc) : null;
-  const idx = await db.doc(`emailIndex/${email}`).get();
-  if (idx.exists && !(idx.get("type") === "teacher" && idx.get("teacherId") === ref.id)) {
-    fail("already-exists", "อีเมลนี้ถูกใช้กับบัญชีอื่นในระบบแล้ว");
-  }
 
-  const authUids = new Set(prev?.authUids ?? []);
-  try {
-    const u = await auth.getUserByEmail(email);
-    authUids.add(u.uid);
-    if (password && !u.providerData.some((p) => p.providerId === "password")) {
-      await auth.updateUser(u.uid, { password });
-    }
-  } catch (e) {
-    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
-    if (password) {
-      const u = await auth.createUser({ email, password, displayName: name, emailVerified: false });
-      authUids.add(u.uid);
-    }
-  }
-
-  const doc: TeacherDoc & Record<string, unknown> = {
+  const classes = await saveTeacher({
+    ref,
+    prev,
     name,
     email,
     roles,
     homeroomClasses,
-    maxDevices,
+    phone: phone || null,
+    department: optText(d.department, "กลุ่มสาระ/ฝ่าย", 100),
+    position: optText(d.position, "ตำแหน่ง", 100),
+    maxDevices: Number.isNaN(maxRaw) ? null : maxRaw,
     active,
-    authUids: [...authUids],
-    updatedAt: FieldValue.serverTimestamp(),
-  };
-  await db.runTransaction(async (tx) => {
-    tx.set(ref, prev ? doc : { ...doc, createdAt: FieldValue.serverTimestamp() }, { merge: true });
-    if (prev && prev.email !== email) tx.delete(db.doc(`emailIndex/${prev.email}`));
-    tx.set(db.doc(`emailIndex/${email}`), { type: "teacher", teacherId: ref.id });
+    password: password || undefined,
   });
-  const removed = (prev?.homeroomClasses ?? []).filter((c) => !homeroomClasses.includes(c));
-  for (const c of removed) await db.doc(`classes/${c}`).set({ homeroomTeachers: FieldValue.arrayRemove(ref.id) }, { merge: true });
-  for (const c of homeroomClasses) await db.doc(`classes/${c}`).set({ homeroomTeachers: FieldValue.arrayUnion(ref.id) }, { merge: true });
-
-  await syncTeacherClaims(ref.id, doc);
-  if (!active) {
-    for (const uid of authUids) {
-      await rtdb.ref(`presence/${uid}`).remove();
-      await auth.revokeRefreshTokens(uid).catch(() => undefined);
-    }
-  }
+  await syncClassAdvisors(classes);
   await writeAudit({
     actorUid: ctx.uid,
     actorName: admin.data.name,
     action: prev ? "update_teacher" : "create_teacher",
     target: `teachers/${ref.id}`,
     before: prev ? { roles: prev.roles, homeroomClasses: prev.homeroomClasses, active: prev.active, maxDevices: prev.maxDevices } : undefined,
-    after: { roles, homeroomClasses, active, maxDevices },
+    after: { roles, homeroomClasses, active, maxDevices: Number.isNaN(maxRaw) ? null : maxRaw },
   });
   return { id: ref.id };
+});
+
+/**
+ * นำเข้าบัญชีครูจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 200 แถว)
+ * จับคู่ครูเดิมด้วยอีเมล ช่องที่ว่างจะคงค่าเดิม ไม่เปลี่ยนสถานะเปิด/ปิดบัญชี และไม่ตั้งรหัสผ่าน
+ */
+export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (req) => {
+  const ctx = ctxOf(req);
+  const admin = await requireTeacher(ctx, "admin");
+  const d = obj(req.data);
+  if (!Array.isArray(d.rows) || d.rows.length === 0) fail("invalid-argument", "ไม่พบข้อมูลครูในไฟล์");
+  if (d.rows.length > 200) fail("invalid-argument", "ส่งได้ครั้งละไม่เกิน 200 แถว");
+
+  const errors: { row: number; message: string }[] = [];
+  const seen = new Set<string>();
+  const touched = new Set<string>();
+  let created = 0;
+  let updated = 0;
+  for (const [i, r] of (d.rows as Record<string, unknown>[]).entries()) {
+    const rowNo = typeof r?.row === "number" ? r.row : i + 2;
+    try {
+      if (!r || typeof r !== "object") throw new Error("ข้อมูลแถวไม่ถูกต้อง");
+      const p = parseTeacherRow(r);
+      if (seen.has(p.email)) throw new Error("อีเมลซ้ำในไฟล์");
+      seen.add(p.email);
+
+      const idx = await db.doc(`emailIndex/${p.email}`).get();
+      if (idx.exists && idx.get("type") !== "teacher") throw new Error("อีเมลนี้เป็นบัญชีนักเรียน");
+      const ref = idx.exists ? db.doc(`teachers/${idx.get("teacherId") as string}`) : db.collection("teachers").doc();
+      const prevSnap = await ref.get();
+      const prev = prevSnap.exists ? (prevSnap.data() as TeacherDoc) : null;
+      const { roles, homeroomClasses } = mergeTeacherRow(p, prev);
+      if (ref.id === admin.id && !roles.includes("admin")) throw new Error("ไม่สามารถถอดสิทธิ์ผู้ดูแลระบบของตนเองได้");
+
+      const classes = await saveTeacher({
+        ref,
+        prev,
+        name: p.name,
+        email: p.email,
+        roles,
+        homeroomClasses,
+        phone: p.phone ?? prev?.phone ?? null,
+        department: p.department ?? prev?.department ?? null,
+        position: p.position ?? prev?.position ?? null,
+        maxDevices: prev?.maxDevices ?? null,
+        active: prev?.active ?? true,
+      });
+      classes.forEach((c) => touched.add(c));
+      if (prev) updated++;
+      else created++;
+    } catch (e) {
+      errors.push({ row: rowNo, message: (e as Error).message });
+    }
+  }
+  await syncClassAdvisors([...touched]);
+  await writeAudit({ actorUid: ctx.uid, actorName: admin.data.name, action: "import_teachers", target: "teachers", after: { created, updated, errors: errors.length } });
+  return { created, updated, errors };
+});
+
+/** กำหนดครูที่ปรึกษาของห้อง (ผู้ดูแลระบบ) ครูที่เพิ่มจะได้บทบาทครูที่ปรึกษาอัตโนมัติ */
+export const setClassAdvisors = onCall(callOpts(), async (req) => {
+  const ctx = ctxOf(req);
+  const admin = await requireTeacher(ctx, "admin");
+  const d = obj(req.data);
+  const classId = str(d.classId, "ห้อง", { pattern: RE.classId });
+  const teacherIds = strArr(d.teacherIds, "ครูที่ปรึกษา", { pattern: RE.docId, max: MAX_ADVISORS_PER_CLASS });
+
+  const current = await db.collection("teachers").where("homeroomClasses", "array-contains", classId).get();
+  const before = current.docs.map((x) => x.id);
+  const changes: { id: string; data: TeacherDoc }[] = [];
+
+  for (const doc of current.docs) {
+    if (teacherIds.includes(doc.id)) continue;
+    const t = doc.data() as TeacherDoc;
+    changes.push({ id: doc.id, data: { ...t, homeroomClasses: (t.homeroomClasses ?? []).filter((c) => c !== classId) } });
+  }
+  for (const id of teacherIds) {
+    const snap = await db.doc(`teachers/${id}`).get();
+    if (!snap.exists) fail("not-found", "ไม่พบครูที่เลือก");
+    const t = snap.data() as TeacherDoc;
+    if (!t.active) fail("failed-precondition", `บัญชีของ ${t.name} ถูกปิดการใช้งาน`);
+    const hc = t.homeroomClasses ?? [];
+    if (hc.includes(classId) && t.roles.includes("homeroom")) continue;
+    if (!hc.includes(classId) && hc.length >= MAX_HOMEROOM_CLASSES) {
+      fail("failed-precondition", `${t.name} เป็นครูที่ปรึกษาครบ ${MAX_HOMEROOM_CLASSES} ห้องแล้ว`);
+    }
+    const roles: Role[] = t.roles.includes("homeroom") ? t.roles : ["homeroom", ...t.roles];
+    changes.push({ id, data: { ...t, roles, homeroomClasses: hc.includes(classId) ? hc : [...hc, classId] } });
+  }
+
+  for (const c of changes) {
+    await db.doc(`teachers/${c.id}`).update({ roles: c.data.roles, homeroomClasses: c.data.homeroomClasses, updatedAt: FieldValue.serverTimestamp() });
+    await syncTeacherClaims(c.id, c.data);
+  }
+  await syncClassAdvisors([classId]);
+  await writeAudit({
+    actorUid: ctx.uid,
+    actorName: admin.data.name,
+    action: "set_class_advisors",
+    target: `classes/${classId}`,
+    before: { teacherIds: before },
+    after: { teacherIds },
+  });
+  return { ok: true, changed: changes.length };
 });
 
 /** เปลี่ยนสถานะนักเรียน (จบการศึกษา/ย้ายออก → ลบข้อมูลใบหน้าทันที) */
@@ -224,7 +416,9 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
     const patch: Record<string, unknown> = { status, statusReason: reason, statusAt: FieldValue.serverTimestamp() };
     if (status === "graduated" || status === "transferred") {
       await deleteFaceData(sid);
-      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, "consent.withdrawnAt": FieldValue.serverTimestamp() });
+      // ลบค่าแฮชเลขบัตรประชาชนด้วย (คงแฮชวันเกิดไว้สำหรับดูผลย้อนหลัง/คืนสถานะ)
+      await db.doc(`studentSecrets/${sid}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
+      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, hasNationalId: false, "consent.withdrawnAt": FieldValue.serverTimestamp() });
     }
     if (status !== "active") {
       await rtdb.ref(`presence/${studentUid(sid)}`).remove();

@@ -40,14 +40,19 @@ service firebase.storage {
         || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
     }
 
+    // ครูผู้รับผิดชอบหลัก (owner) หรือครูผู้รับผิดชอบร่วม (owners)
+    function ownsActivity(activityId) {
+      let a = firestore.get(/databases/(default)/documents/activities/$(activityId)).data;
+      return a.owner == request.auth.token.tid || a.get('owners', []).hasAny([request.auth.token.tid]);
+    }
+
     // รูปกิจกรรม (ครูผู้รับผิดชอบ/ฝ่ายกิจการฯ ไม่เกิน 10 MB)
     match /activities/{activityId}/photos/{file} {
       allow read: if isStaff();
       allow create: if request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*')
         && (hasAnyRole(['affairs', 'admin'])
-            || (hasAnyRole(['activity_owner'])
-                && firestore.get(/databases/(default)/documents/activities/$(activityId)).data.owner == request.auth.token.tid));
+            || (hasAnyRole(['activity_owner']) && ownsActivity(activityId)));
     }
 
     // รายงานที่สร้างอัตโนมัติ

@@ -83,7 +83,8 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
   for (const doc of acts.docs) {
     const a = doc.data() as ActivityDoc;
     if (a.status !== "published" && a.status !== "closed") continue;
-    if (a.start.toMillis() > now) continue; // ยังไม่เริ่ม
+    // นับเฉพาะกิจกรรมที่ปิดแล้วหรือจบเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ทำให้อัตราเข้าร่วมของภาคเรียนลดลงชั่วคราว)
+    if (a.status !== "closed" && a.end.toMillis() > now) continue;
     const per =
       a.status === "closed" && a.actual?.perClass
         ? (a.actual.perClass as Record<string, ClassCell>)

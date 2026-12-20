@@ -45,6 +45,14 @@ async function hashBirth(iso) {
   return ["s1", salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
+/** เลขบัตรประชาชนสาธิต (หลักตรวจสอบถูกต้อง แต่ไม่ใช่ของบุคคลจริง) */
+function demoNationalId(n) {
+  const base = `19999${String(n).padStart(7, "0")}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(base[i]) * (13 - i);
+  return `${base}${(11 - (sum % 11)) % 10}`;
+}
+
 async function commitAll(ops) {
   for (let i = 0; i < ops.length; i += 400) {
     const b = db.batch();
@@ -53,7 +61,7 @@ async function commitAll(ops) {
   }
 }
 
-async function teacher(id, name, email, roles, homeroomClasses = []) {
+async function teacher(id, name, email, roles, homeroomClasses = [], extra = {}) {
   let uid;
   try {
     uid = (await auth.getUserByEmail(email)).uid;
@@ -61,7 +69,10 @@ async function teacher(id, name, email, roles, homeroomClasses = []) {
     uid = (await auth.createUser({ email, password: PASSWORD, displayName: name, emailVerified: true })).uid;
   }
   await auth.setCustomUserClaims(uid, { roles, tid: id, hc: homeroomClasses, admin: roles.includes("admin") });
-  await db.doc(`teachers/${id}`).set({ name, email, roles, homeroomClasses, maxDevices: null, active: true, authUids: [uid], createdAt: FieldValue.serverTimestamp() });
+  await db.doc(`teachers/${id}`).set({
+    name, email, roles, homeroomClasses, maxDevices: null, active: true, authUids: [uid],
+    phone: extra.phone ?? null, department: extra.department ?? null, position: extra.position ?? null, createdAt: FieldValue.serverTimestamp(),
+  });
   await db.doc(`emailIndex/${email}`).set({ type: "teacher", teacherId: id });
   return id;
 }
@@ -86,10 +97,20 @@ await teacher("t-admin", "ผู้ดูแลระบบ (ตัวอย่�
 await teacher("t-affairs", "หัวหน้างานกิจการนักเรียน", "affairs@demo-cwk.test", ["affairs", "activity_owner"]);
 await teacher("t-exec", "ผู้อำนวยการ (ตัวอย่าง)", "director@demo-cwk.test", ["executive"]);
 await teacher("t-owner", "ครูผู้รับผิดชอบกิจกรรม", "owner@demo-cwk.test", ["activity_owner"]);
+const DEPARTMENTS = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์และเทคโนโลยี", "สังคมศึกษา ศาสนาและวัฒนธรรม", "ภาษาต่างประเทศ", "สุขศึกษาและพลศึกษา", "ศิลปะ", "การงานอาชีพ"];
 for (const [i, c] of classIds.entries()) {
   const roles = i % 4 === 0 ? ["homeroom", "activity_owner"] : ["homeroom"];
-  await teacher(`t-hr-${c}`, `ครูประจำชั้น ${c.replace("m", "ม.").replace("-", "/")}`, `hr-${c}@demo-cwk.test`, roles, [c]);
-  await db.doc(`classes/${c}`).set({ classId: c, gradeLevel: Number(c[1]), room: Number(c.split("-")[1]), label: c.replace("m", "ม.").replace("-", "/"), homeroomTeachers: [`t-hr-${c}`] }, { merge: true });
+  const label = c.replace("m", "ม.").replace("-", "/");
+  const name = `ครูที่ปรึกษา ${label}`;
+  await teacher(`t-hr-${c}`, name, `hr-${c}@demo-cwk.test`, roles, [c], {
+    department: DEPARTMENTS[i % DEPARTMENTS.length],
+    position: "ครู",
+    phone: `08${String(10000000 + i * 7919).slice(-8)}`,
+  });
+  await db.doc(`classes/${c}`).set(
+    { classId: c, gradeLevel: Number(c[1]), room: Number(c.split("-")[1]), label, homeroomTeachers: [`t-hr-${c}`], advisors: [{ id: `t-hr-${c}`, name }] },
+    { merge: true },
+  );
 }
 
 // ---------- นักเรียน 1,200 คน ----------
@@ -107,21 +128,25 @@ for (const c of classIds) {
     const prefix = grade <= 3 ? (male ? "ด.ช." : "ด.ญ.") : male ? "นาย" : "นางสาว";
     const yearCE = 2026 - 12 - grade;
     const birth = `${yearCE}-${String(1 + Math.floor(rnd() * 12)).padStart(2, "0")}-${String(1 + Math.floor(rnd() * 28)).padStart(2, "0")}`;
-    students.push({ studentId: String(sid++), classId: c, grade, number: k, prefix, first, last, birth });
+    // ห้อง ม.1/1 มีเลขบัตรประชาชนสาธิต (ทดลองเข้าสู่ระบบด้วยรหัส + เลขบัตร)
+    const nationalId = c === "m1-1" ? demoNationalId(sid) : null;
+    students.push({ studentId: String(sid++), classId: c, grade, number: k, prefix, first, last, birth, nationalId });
   }
 }
 const ops = [];
 for (let i = 0; i < students.length; i += 32) {
   const chunk = students.slice(i, i + 32);
   const hashes = await Promise.all(chunk.map((s) => hashBirth(s.birth)));
+  const nidHashes = await Promise.all(chunk.map((s) => (s.nationalId ? hashBirth(s.nationalId) : null)));
   chunk.forEach((s, j) => {
     const email = `${s.studentId}@student.demo-cwk.test`;
     ops.push([db.doc(`students/${s.studentId}`), {
       studentId: s.studentId, prefix: s.prefix, firstName: s.first, lastName: s.last, fullName: `${s.prefix}${s.first} ${s.last}`,
       gradeLevel: s.grade, room: Number(s.classId.split("-")[1]), classId: s.classId, number: s.number,
       schoolEmail: email, personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0,
+      hasNationalId: !!s.nationalId,
     }]);
-    ops.push([db.doc(`studentSecrets/${s.studentId}`), { birthDateHash: hashes[j] }]);
+    ops.push([db.doc(`studentSecrets/${s.studentId}`), nidHashes[j] ? { birthDateHash: hashes[j], nationalIdHash: nidHashes[j] } : { birthDateHash: hashes[j] }]);
     ops.push([db.doc(`emailIndex/${email}`), { type: "student", studentId: s.studentId }]);
   });
   process.stdout.write(`\rนักเรียน ${Math.min(i + 32, students.length)}/${students.length}`);
@@ -138,31 +163,52 @@ for (let k = 1; k <= 8; k++) {
 
 // ---------- กิจกรรม ----------
 const W = { openBeforeMin: 30, onTimeMin: 10, lateUntilMin: 30, checkoutBeforeEndMin: 15, checkoutAfterEndMin: 30, extendInMin: 0, extendOutMin: 0 };
-function activity(id, { name, type, start, hours, status, targets, owner = "t-owner", modes = ["A", "B", "C", "D"], durMin = 60 * hours }) {
+const OWNER_NAME = { "t-owner": "ครูผู้รับผิดชอบกิจกรรม", "t-affairs": "หัวหน้างานกิจการนักเรียน" };
+const LOW = [1, 2, 3];
+const HIGH = [4, 5, 6];
+const gradeLabel = (gs) => (gs.length === 6 ? "นักเรียนทุกคน" : gs.map((g) => `ม.${g} ทั้งระดับ`).join(", "));
+function activity(id, { name, type, start, hours, status, grades = [1, 2, 3, 4, 5, 6], owners = ["t-owner"], modes = ["A", "B", "C", "D"], durMin = 60 * hours }) {
   const end = start + durMin * MIN;
+  const targets = classIds.filter((c) => grades.includes(Number(c[1])));
   const targetCount = students.filter((s) => targets.includes(s.classId)).length;
+  const owner = owners[0];
+  const ownerNames = owners.map((o) => OWNER_NAME[o]);
   return [id, {
     name, type, description: "", semesterId: SEM, start: Timestamp.fromMillis(start), end: Timestamp.fromMillis(end), location: LOC, radiusM: 40,
-    modes, hours, points: null, targets, targetGrades: [...new Set(targets.map((c) => Number(c[1])))], targetStudents: [], targetCount, owner,
-    ownerName: owner === "t-owner" ? "ครูผู้รับผิดชอบกิจกรรม" : "หัวหน้างานกิจการนักเรียน", status, windows: W,
+    modes, hours, points: null, targets, targetGrades: grades, targetStudents: [], targetCount, owner, owners, ownerNames, ownerName: ownerNames.join(", "),
+    targetSpec: { all: grades.length === 6, grades: grades.length === 6 ? [] : grades, classes: [], students: [], groups: [] }, targetLabel: gradeLabel(grades),
+    status, windows: W,
     windowStart: Timestamp.fromMillis(start - 30 * MIN), windowEnd: Timestamp.fromMillis(end + 30 * MIN), kioskShare: null, noPhones: false,
     kioskMethod: "face", kioskSpare: null, kioskCountAuto: 0, kioskCountOverride: null, assignedKiosks: [], kioskPlan: null, isRemedial: false, photos: [],
     createdBy: "t-affairs", createdAt: FieldValue.serverTimestamp(), ...(status === "closed" ? { closedAt: Timestamp.fromMillis(end + 60 * MIN), closedBy: "system" } : {}),
   }];
 }
-const allClasses = classIds;
 const today9 = Date.parse(`${new Date(now + 7 * 3600_000).toISOString().slice(0, 10)}T09:00:00+07:00`);
 const acts = [
-  activity("seed-moral", { name: "อบรมคุณธรรมจริยธรรม", type: "อบรมคุณธรรม", start: today9 - 28 * DAY, hours: 1, status: "closed", targets: allClasses }),
-  activity("seed-drug", { name: "วันต้านยาเสพติดโลก", type: "วันต้านยาเสพติด", start: today9 - 21 * DAY, hours: 1, status: "closed", targets: allClasses, owner: "t-affairs" }),
-  activity("seed-volunteer", { name: "จิตอาสาพัฒนาโรงเรียน", type: "จิตอาสา", start: today9 - 14 * DAY, hours: 1, status: "closed", targets: allClasses.filter((c) => Number(c[1]) <= 3) }),
-  activity("seed-develop", { name: "อบรมพัฒนาผู้เรียน (ม.ปลาย)", type: "อบรมพัฒนา", start: today9 - 7 * DAY, hours: 1, status: "closed", targets: allClasses.filter((c) => Number(c[1]) >= 4) }),
-  activity("seed-today", { name: "กิจกรรมหน้าเสาธงพิเศษ (วันนี้)", type: "วันสำคัญ", start: now + 10 * MIN, hours: 1, status: "published", targets: allClasses }),
-  activity("seed-next", { name: "อบรมคุณธรรม ครั้งที่ 2", type: "อบรมคุณธรรม", start: today9 + 14 * DAY, hours: 1, status: "published", targets: allClasses }),
+  activity("seed-moral", { name: "อบรมคุณธรรมจริยธรรม", type: "อบรมคุณธรรม", start: today9 - 28 * DAY, hours: 1, status: "closed" }),
+  activity("seed-drug", { name: "วันต้านยาเสพติดโลก", type: "วันต้านยาเสพติด", start: today9 - 21 * DAY, hours: 1, status: "closed", owners: ["t-affairs", "t-owner"] }),
+  activity("seed-volunteer", { name: "จิตอาสาพัฒนาโรงเรียน", type: "จิตอาสา", start: today9 - 14 * DAY, hours: 1, status: "closed", grades: LOW }),
+  activity("seed-develop", { name: "อบรมพัฒนาผู้เรียน (ม.ปลาย)", type: "อบรมพัฒนา", start: today9 - 7 * DAY, hours: 1, status: "closed", grades: HIGH }),
+  activity("seed-today", { name: "กิจกรรมหน้าเสาธงพิเศษ (วันนี้)", type: "วันสำคัญ", start: now + 10 * MIN, hours: 1, status: "published", owners: ["t-owner", "t-affairs"] }),
+  activity("seed-next", { name: "อบรมคุณธรรม ครั้งที่ 2", type: "อบรมคุณธรรม", start: today9 + 14 * DAY, hours: 1, status: "published" }),
 ];
 for (const [id, data] of acts) {
   await db.doc(`activities/${id}`).set(data);
   await db.doc(`activities/${id}/private/secrets`).set({ kioskPin: "135790" });
+}
+
+// ---------- กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า ----------
+const countOf = (pred) => students.filter(pred).length;
+const athletes = students.filter((x) => x.number <= 2 && ["m2-3", "m4-1", "m5-2"].includes(x.classId)).map((x) => x.studentId);
+const groups = [
+  ["grp-all", { name: "นักเรียนทุกคน", description: "ทุกระดับชั้น", spec: { all: true, grades: [], classes: [], students: [], groups: [] }, label: "นักเรียนทุกคน", studentCount: students.length }],
+  ["grp-low", { name: "ม.ต้น", description: "ม.1–ม.3", spec: { all: false, grades: LOW, classes: [], students: [], groups: [] }, label: gradeLabel(LOW), studentCount: countOf((x) => Number(x.classId[1]) <= 3) }],
+  ["grp-high", { name: "ม.ปลาย", description: "ม.4–ม.6", spec: { all: false, grades: HIGH, classes: [], students: [], groups: [] }, label: gradeLabel(HIGH), studentCount: countOf((x) => Number(x.classId[1]) >= 4) }],
+  ["grp-athletes", { name: "นักกีฬาโรงเรียน", description: "ตัวอย่างกลุ่มรายบุคคล", spec: { all: false, grades: [], classes: [], students: athletes, groups: [] }, label: `รายบุคคล ${athletes.length} คน`, studentCount: athletes.length }],
+];
+for (const [id, g] of groups) {
+  const classCount = g.spec.all ? classIds.length : classIds.filter((c) => g.spec.grades.includes(Number(c[1]))).length;
+  await db.doc(`studentGroups/${id}`).set({ ...g, classCount, createdBy: "t-affairs", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), updatedBy: "t-affairs" });
 }
 
 // การเข้าร่วมของกิจกรรมที่ปิดแล้ว (~88% เข้าร่วม, 80% ตรงเวลา, 3% ไม่เช็กเอาต์)
@@ -226,8 +272,9 @@ console.log(`
   affairs@demo-cwk.test    ฝ่ายกิจการนักเรียน
   director@demo-cwk.test   ผู้บริหาร
   owner@demo-cwk.test      ครูผู้รับผิดชอบกิจกรรม
-  hr-m1-1@demo-cwk.test    ครูประจำชั้น ม.1/1 (มีทุกห้อง hr-m<ชั้น>-<ห้อง>)
+  hr-m1-1@demo-cwk.test    ครูที่ปรึกษา ม.1/1 (มีทุกห้อง hr-m<ชั้น>-<ห้อง>)
 นักเรียน: รหัส 10001–${10000 + TOTAL} วันเกิดดูได้จาก Emulator UI ไม่ได้ (เก็บเป็น hash) → ตัวอย่าง: ${students[0].studentId} วันเกิด ${students[0].birth}
+  เข้าด้วยเลขบัตรประชาชน (ห้อง ม.1/1): ${students[0].studentId} เลขบัตร ${students[0].nationalId}
 PIN iPad ทุกกิจกรรม: 135790
 `);
 process.exit(0);

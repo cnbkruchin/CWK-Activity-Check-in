@@ -238,14 +238,14 @@
 `date`, `activities[]`, `totals`, `participationRate`, `onTimeRate`, `pdfPath`, `pdfAt`, `updatedAt`
 
 ### `kiosks/{kioskId}` (CF · iPad อัปเดตได้เฉพาะ `stats`)
-`name`, `status` (`unpaired`/`active`/`revoked`), `publicKeyJwk` (ECDSA P-256 ใช้ตรวจลายมือชื่อคิว), `deviceLabel`, `pairedAt`, `measuredRate` {face, qr} (คน/นาที ค่าเฉลี่ยถ่วงน้ำหนัก), `measuredSamples`, `stats` {lastSeen, activityId, openedAt, lastSyncAt, ratePerMin, queue, processed, online, mode}
+`name`, `status` (`unpaired`/`active`/`revoked`), `publicKeyJwk` (ECDSA P-256 ใช้ตรวจลายมือชื่อคิว), `deviceLabel`, `pairedAt`, `pairGen` (ครั้งที่จับคู่ เพิ่มทุกครั้งที่จับคู่สำเร็จ — token ของ iPad มี claim `kg` ต้องเท่ากับค่านี้ ทั้ง Cloud Functions และ Security Rules ตรวจ จึงเซสชันจากการจับคู่ครั้งก่อนหลุดทันที), `pairing` {issuedAt, expiresAt, issuedBy} (มีรหัสรอใช้ — ไม่เก็บตัวรหัส), `reactivatedAt`, `revokedAt`, `measuredRate` {face, qr} (คน/นาที ค่าเฉลี่ยถ่วงน้ำหนัก), `measuredSamples`, `stats` {lastSeen, activityId, openedAt, lastSyncAt, ratePerMin, queue, processed, online, mode}
 
 ### ข้อมูลที่ client เข้าถึงไม่ได้ (CF เท่านั้น)
 
 | คอลเลกชัน | ข้อมูล |
 | --- | --- |
 | `kioskSecrets/{kioskId}` | `exitPin` {salt, iterations, hash} (PBKDF2-SHA256) |
-| `kioskPairings/{code}` | `kioskId`, `expiresAt` (ใช้ครั้งเดียว 15 นาที) |
+| `kioskPairings/{code}` | `kioskId`, `expiresAt`, `issuedBy`, `issuedAt` — ใช้ครั้งเดียว 15 นาที · ออกรหัสใหม่/จับคู่สำเร็จ/ยกเลิกเครื่อง จะลบรหัสอื่นที่ค้างของเครื่องนั้นทั้งหมด (มีรหัสใช้ได้เพียงรหัสเดียวต่อเครื่อง) |
 | `kioskItems/{itemId}` | ผลของรายการจาก iPad (กันส่งซ้ำ ลบอัตโนมัติหลัง 30 วัน) |
 | `emailIndex/{email}` | `{type: "teacher", teacherId}` หรือ `{type: "student", studentId}` |
 | `deviceIndex/{deviceId}` | `studentIds[]` (ติดธงเมื่อเครื่องเดียวใช้หลายรหัส) |

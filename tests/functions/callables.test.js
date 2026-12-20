@@ -412,6 +412,59 @@ describe("iPad ส่วนกลาง (รูปแบบ D)", () => {
     await affairs.call("revokeKiosk", { kioskId: created.kioskId, reason: "ทดสอบยกเลิก" });
     await expectError(kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "246810" }), /ถูกยกเลิก/);
   });
+
+  it("ใช้เครื่องเดิมได้ แต่ทุกการจับคู่ต้องใช้รหัสที่ออกใหม่ และเซสชันเดิมหลุดทันที", async () => {
+    const pairWith = async (code) => {
+      const keys = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      const jwk = await webcrypto.subtle.exportKey("jwk", keys.publicKey);
+      return (await clientFor()).call("kioskPair", { code, publicKeyJwk: jwk, deviceLabel: "iPad เครื่องเดิม" });
+    };
+    const anon = await clientFor();
+    const c1 = await affairs.call("createKiosk", { name: "iPad-R1", exitPin: "1234" });
+    expect(c1.pairGen).toBe(0);
+    // ออกรหัสใหม่ → รหัสเดิมที่ยังไม่ได้ใช้ถูกยกเลิก (ใช้ได้เฉพาะรหัสล่าสุด)
+    const c2 = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    expect(c2.code).not.toBe(c1.code);
+    await expectError(pairWith(c1.code), /ถูกแทนที่ด้วยรหัสใหม่/);
+    const p1 = await pairWith(c2.code);
+    expect(p1.pairGen).toBe(1);
+    await expectError(pairWith(c2.code), /ถูกใช้ไปแล้ว/);
+    const dev1 = await clientFor(p1.token);
+    expect((await dev1.auth.currentUser.getIdTokenResult()).claims.kg).toBe(1);
+    await expectError(dev1.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+
+    // จับคู่เครื่องเดิมอีกครั้งด้วยรหัสใหม่ (เปลี่ยน PIN ออกด้วย) → เซสชันจากรอบก่อนใช้ไม่ได้ทันที
+    const c3 = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId, exitPin: "8642" });
+    expect((await adb.doc(`kiosks/${c1.kioskId}`).get()).get("status")).toBe("active"); // เครื่องเดิมทำงานต่อได้จนกว่าจะจับคู่ใหม่
+    const p2 = await pairWith(c3.code);
+    expect(p2.pairGen).toBe(2);
+    expect(p2.exitPin.hash).not.toBe(p1.exitPin.hash);
+    await expectError(dev1.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /ถูกจับคู่ใหม่แล้ว/);
+    const dev2 = await clientFor(p2.token);
+    await expectError(dev2.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+
+    // ยกเลิกเครื่อง: รหัสที่ค้างอยู่ใช้ไม่ได้ / สร้างชื่อซ้ำไม่ได้แต่ใช้เครื่องเดิมอีกครั้งได้
+    const pending = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    await affairs.call("revokeKiosk", { kioskId: c1.kioskId, reason: "ส่งซ่อม" });
+    await expectError(pairWith(pending.code), /ถูกแทนที่ด้วยรหัสใหม่|ถูกใช้ไปแล้ว/);
+    await expectError(affairs.call("createKiosk", { name: "iPad-R1", exitPin: "1234" }), /ใช้เครื่องเดิมอีกครั้ง/);
+    const again = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    expect(again.reactivated).toBe(true);
+    expect((await adb.doc(`kiosks/${c1.kioskId}`).get()).get("status")).toBe("unpaired");
+    const p3 = await pairWith(again.code);
+    expect(p3.pairGen).toBe(3);
+    const k = (await adb.doc(`kiosks/${c1.kioskId}`).get()).data();
+    expect(k).toMatchObject({ status: "active", pairGen: 3, deviceLabel: "iPad เครื่องเดิม" });
+    expect(k.pairing).toBeUndefined();
+    const dev3 = await clientFor(p3.token);
+    await expectError(dev3.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+    expect((await adb.collection("kioskPairings").where("kioskId", "==", c1.kioskId).get()).size).toBe(0);
+    // รหัสหมดอายุ
+    const old = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    await adb.doc(`kioskPairings/${old.code}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await expectError(pairWith(old.code), /หมดอายุ/);
+    await expectError(anon.call("kioskPair", { code: old.code, publicKeyJwk: {} }), /กุญแจของเครื่องไม่ถูกต้อง/);
+  }, 120_000);
 });
 
 describe("ความยินยอมและข้อมูลใบหน้า (PDPA)", () => {

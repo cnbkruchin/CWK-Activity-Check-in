@@ -22,6 +22,9 @@ service cloud.firestore {
     function isHomeroomOf(classId) { return hasRole('homeroom') && request.auth.token.get('hc', []).hasAny([classId]); }
     function canSeeClass(classId) { return schoolWide() || isHomeroomOf(classId); }
     function isKiosk() { return signedIn() && request.auth.token.get('kiosk', '') != ''; }
+    // iPad ที่ยังใช้งานอยู่ และ token มาจากการจับคู่ครั้งล่าสุด (kg == pairGen) — เครื่อง/เซสชันจากการจับคู่ครั้งก่อนหลุดทันที
+    function kioskOk(k) { return k.get('status', '') == 'active' && k.get('pairGen', 0) == request.auth.token.get('kg', 0); }
+    function liveKiosk() { return isKiosk() && kioskOk(get(/databases/$(database)/documents/kiosks/$(request.auth.token.kiosk)).data); }
     function activity(id) { return get(/databases/$(database)/documents/activities/$(id)).data; }
     function ownsActivity(id) {
       let a = activity(id);
@@ -62,7 +65,7 @@ service cloud.firestore {
     // ---------- กิจกรรม ----------
     match /activities/{activityId} {
       allow read: if isStaff()
-        || isKiosk()
+        || liveKiosk()
         || (isStudent() && resource.data.status in ['published', 'closed'] && targetedTo(resource.data));
       allow write: if false;
 
@@ -167,11 +170,13 @@ service cloud.firestore {
 
     // ---------- iPad ส่วนกลาง ----------
     match /kiosks/{kioskId} {
+      // เครื่องอ่านเอกสารของตนได้เสมอ (เพื่อรู้ว่าถูกยกเลิก/จับคู่ใหม่แล้วและล้างข้อมูลในเครื่อง)
       allow read: if isStaff() || (isKiosk() && request.auth.token.kiosk == kioskId);
       // iPad อัปเดตได้เฉพาะสถิติของตนเอง (คิว ความเร็ว เวลาออนไลน์ล่าสุด)
       allow update: if isKiosk()
         && request.auth.token.kiosk == kioskId
         && resource.data.status == 'active'
+        && resource.data.get('pairGen', 0) == request.auth.token.get('kg', 0)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats'])
         && request.resource.data.stats is map
         && request.resource.data.stats.keys().hasOnly(['lastSeen', 'activityId', 'openedAt', 'lastSyncAt', 'ratePerMin', 'queue', 'processed', 'online', 'mode'])

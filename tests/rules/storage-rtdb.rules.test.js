@@ -16,7 +16,7 @@ const OWNER = { roles: ["activity_owner"], tid: "t-owner" };
 const OTHER_OWNER = { roles: ["activity_owner"], tid: "t-owner2" };
 const EXEC = { roles: ["executive"], tid: "t-exec" };
 const ADMIN = { roles: ["admin"], tid: "t-admin", admin: true };
-const KIOSK = { roles: ["kiosk"], kiosk: "ipad-01" };
+const KIOSK = { roles: ["kiosk"], kiosk: "ipad-01", kg: 2 };
 
 const img = (size = 1024) => new Uint8Array(size);
 const storageAs = (uid, claims) => env.authenticatedContext(uid, claims).storage();
@@ -43,6 +43,8 @@ beforeEach(async () => {
     await setDoc(doc(db, "students/10001"), { studentId: "10001", classId: "m1-1", status: "active" });
     await setDoc(doc(db, "activities/act1"), { owner: "t-owner", status: "published", targets: ["m1-1"], targetStudents: [] });
     await setDoc(doc(db, "activities/co1"), { owner: "t-owner", owners: ["t-owner", "t-owner2"], status: "published", targets: ["m1-1"], targetStudents: [] });
+    await setDoc(doc(db, "kiosks/ipad-01"), { name: "iPad-01", status: "active", pairGen: 2 });
+    await setDoc(doc(db, "kiosks/ipad-09"), { name: "iPad-09", status: "revoked", pairGen: 1 });
     const st = ctx.storage();
     await uploadBytes(ref(st, "faces/10001/thumb.jpg"), img(), { contentType: "image/jpeg" });
     await uploadBytes(ref(st, "reports/daily/2026-12-02.pdf"), img(), { contentType: "application/pdf" });
@@ -58,6 +60,10 @@ describe("Storage: ภาพย่อใบหน้า", () => {
     await assertSucceeds(getBytes(ref(storageAs("stu_10001", STUDENT), "faces/10001/thumb.jpg")));
     await assertSucceeds(getBytes(ref(storageAs("home", HOMEROOM), "faces/10001/thumb.jpg")));
     await assertSucceeds(getBytes(ref(storageAs("kiosk_ipad-01", KIOSK), "faces/10001/thumb.jpg")));
+  });
+  it("iPad ที่ถูกยกเลิก หรือ token จากการจับคู่ครั้งก่อน อ่านภาพใบหน้าไม่ได้", async () => {
+    await assertFails(getBytes(ref(storageAs("kiosk_ipad-01", { roles: ["kiosk"], kiosk: "ipad-01", kg: 1 }), "faces/10001/thumb.jpg")));
+    await assertFails(getBytes(ref(storageAs("kiosk_ipad-09", { roles: ["kiosk"], kiosk: "ipad-09", kg: 1 }), "faces/10001/thumb.jpg")));
   });
   it("นักเรียนคนอื่น ครูห้องอื่น ผู้บริหาร อ่านไม่ได้ และไม่มีใครอัปโหลดเองได้", async () => {
     await assertFails(getBytes(ref(storageAs("stu_10002", OTHER), "faces/10001/thumb.jpg")));

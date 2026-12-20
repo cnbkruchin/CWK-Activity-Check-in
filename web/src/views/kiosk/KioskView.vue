@@ -11,7 +11,8 @@
     <!-- จับคู่เครื่อง -->
     <section v-else-if="phase === 'pair'" class="panel stack">
       <h1>จับคู่ iPad ส่วนกลาง</h1>
-      <p>ให้ผู้ดูแลระบบสร้างเครื่องที่เมนู ผู้ดูแลระบบ › iPad แล้วสแกน QR จับคู่ หรือพิมพ์รหัส 8 ตัว</p>
+      <p>ให้ผู้ดูแลระบบเปิดเมนู <strong>iPad</strong> แล้วกด <strong>สร้างเครื่อง</strong> (เครื่องใหม่) หรือ <strong>ออกรหัสจับคู่ใหม่ / ใช้เครื่องเดิมอีกครั้ง</strong> (เครื่องเดิม) จากนั้นสแกน QR หรือพิมพ์รหัส 8 ตัว</p>
+      <p class="small muted">ทุกครั้งที่จับคู่ต้องใช้รหัสที่ออกใหม่ล่าสุด รหัสใช้ได้ครั้งเดียวภายใน 15 นาที และรหัสเก่าจะใช้ไม่ได้ทันทีเมื่อมีการออกรหัสใหม่</p>
       <QrScanner facing="user" hint="สแกน QR จับคู่จากหน้าจอผู้ดูแลระบบ" @decode="onPairQr" />
       <form class="row" @submit.prevent="pair(code)">
         <input v-model="code" maxlength="8" placeholder="รหัสจับคู่" class="mono" style="max-width: 220px; text-transform: uppercase" />
@@ -47,6 +48,10 @@
           <li>ออกจาก Guided Access: กดปุ่ม 3 ครั้งแล้วใส่รหัส · ออกจากโหมด kiosk ในแอปต้องใช้ PIN ของเครื่อง</li>
         </ol>
       </details>
+      <div class="row between small muted">
+        <span>จับคู่ครั้งที่ {{ cfg?.pairGen ?? "-" }}</span>
+        <button class="btn ghost sm" type="button" :disabled="busy" @click="repair">จับคู่ใหม่ (ใช้รหัสใหม่)</button>
+      </div>
     </section>
 
     <!-- หน้างาน -->
@@ -202,13 +207,48 @@ async function pair(c) {
   try {
     await K.newSigningKey();
     const r = await call("kioskPair", { code: String(c).toUpperCase(), publicKeyJwk: await K.publicJwk(), deviceLabel: deviceLabel() });
-    await K.kvSet("config", { kioskId: r.kioskId, name: r.name, exitPin: r.exitPin });
+    await K.kvSet("config", { kioskId: r.kioskId, name: r.name, exitPin: r.exitPin, pairGen: r.pairGen ?? 0 });
+    code.value = "";
     await signInWithCustomToken(auth, r.token);
     await start();
   } catch (e) {
     msg.value = errorText(e);
   }
   busy.value = false;
+}
+
+/** ล้างการจับคู่ในเครื่อง (ข้อมูลใบหน้า กุญแจ การตั้งค่า) แล้วกลับไปหน้าจับคู่ */
+async function resetDevice(message) {
+  unsubs.splice(0).forEach((u) => u());
+  clearInterval(syncTimer);
+  clearInterval(beatTimer);
+  stopCamera(stream);
+  stream = null;
+  clearTimeout(loopTimer);
+  pkg.value = null;
+  gallery = [];
+  await K.resetAll();
+  await fbSignOut(auth).catch(() => undefined);
+  cfg.value = null;
+  msg.value = message;
+  phase.value = "pair";
+}
+
+/** ใช้เครื่องเดิมจับคู่ใหม่ (ต้องใส่ PIN ของเครื่อง และต้องส่งรายการที่ค้างให้ครบก่อน) */
+async function repair() {
+  const p = window.prompt("ใส่ PIN ของเครื่องเพื่อจับคู่ใหม่");
+  if (p === null) return;
+  if (!(await K.verifyExitPin(p, cfg.value?.exitPin))) {
+    window.alert("PIN ไม่ถูกต้อง");
+    return;
+  }
+  const pending = (await K.queueAll()).length;
+  if (pending) {
+    window.alert(`ยังมีรายการเช็กอินรอส่ง ${pending} รายการ กรุณาเชื่อมต่ออินเทอร์เน็ตให้ส่งครบก่อนจับคู่ใหม่`);
+    return;
+  }
+  if (!window.confirm("ล้างการจับคู่ของเครื่องนี้ แล้วจับคู่ใหม่ด้วยรหัสที่ผู้ดูแลระบบออกให้ใหม่?")) return;
+  await resetDevice("ล้างการจับคู่แล้ว ให้ผู้ดูแลระบบกด “ออกรหัสจับคู่ใหม่” แล้วสแกน QR หรือพิมพ์รหัส");
 }
 
 async function logoutUser() {
@@ -530,20 +570,30 @@ async function start() {
   phase.value = "select";
   unsubs.push(
     onSnapshot(doc(db, `kiosks/${cfg.value.kioskId}`), async (snap) => {
-      if (snap.get("status") === "revoked") {
-        await K.resetAll();
-        await fbSignOut(auth);
-        msg.value = "เครื่องนี้ถูกยกเลิกโดยผู้ดูแลระบบ";
-        phase.value = "pair";
+      if (!cfg.value || !snap.exists()) return;
+      const gen = snap.get("pairGen") ?? 0;
+      const mine = cfg.value.pairGen ?? 0;
+      // ข้อมูลเก่าจากแคชในเครื่อง (ก่อนการจับคู่ครั้งนี้) — ไม่ใช่สัญญาณให้ล้างเครื่อง
+      if (gen < mine) return;
+      if (gen > mine) {
+        // มีการจับคู่ด้วยรหัสใหม่ (บนเครื่องอื่นหรือการตั้งค่าใหม่) — การจับคู่ของเครื่องนี้สิ้นสุดแล้ว
+        await resetDevice("เครื่องนี้ถูกจับคู่ใหม่ด้วยรหัสอื่นแล้ว หากจะใช้เครื่องนี้ต่อ ให้ผู้ดูแลระบบออกรหัสจับคู่ใหม่");
+      } else if (snap.get("status") === "revoked") {
+        await resetDevice("เครื่องนี้ถูกยกเลิกโดยผู้ดูแลระบบ หากจะใช้เครื่องเดิมต่อ ให้ผู้ดูแลระบบกด “ใช้เครื่องเดิมอีกครั้ง” เพื่อออกรหัสใหม่");
       }
     }),
   );
   syncTimer = setInterval(sync, 5000);
   beatTimer = setInterval(heartbeat, 30_000);
   heartbeat();
-  const saved = await K.loadPackage();
-  if (saved) await enterRun(saved);
-  else await loadActivities();
+  try {
+    const saved = await K.loadPackage();
+    if (saved) await enterRun(saved);
+    else await loadActivities();
+  } catch (e) {
+    // ถ้าเครื่องถูกล้างการจับคู่ระหว่างโหลด ข้อความจาก resetDevice สำคัญกว่าข้อผิดพลาดของการโหลด
+    if (cfg.value) throw e;
+  }
 }
 
 const setOnline = () => (online.value = navigator.onLine);

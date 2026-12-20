@@ -32,12 +32,42 @@ function newPairingCode(): string {
   return s;
 }
 
-async function issuePairing(kioskId: string): Promise<{ code: string; expiresAt: number; url: string }> {
+const PAIRING_TTL_MS = 15 * 60_000;
+
+/** รหัสจับคู่ที่ยังไม่ถูกใช้ของเครื่องนี้ (ใช้ลบทิ้งเมื่อออกรหัสใหม่/จับคู่สำเร็จ/ยกเลิกเครื่อง) */
+const pairingCodesOf = (kioskId: string) => db.collection("kioskPairings").where("kioskId", "==", kioskId);
+
+async function cancelPairingCodes(kioskId: string): Promise<number> {
+  const snap = await pairingCodesOf(kioskId).get();
+  if (snap.empty) return 0;
+  const b = db.batch();
+  snap.docs.forEach((d) => b.delete(d.ref));
+  await b.commit();
+  return snap.size;
+}
+
+/**
+ * ออกรหัสจับคู่ใหม่ทุกครั้ง: รหัสเดิมที่ยังไม่ถูกใช้ของเครื่องนี้ถูกยกเลิกทันที (ใช้ได้เพียงรหัสล่าสุด)
+ * รหัสใช้ได้ครั้งเดียว ภายใน 15 นาที
+ */
+async function issuePairing(kioskId: string, issuedBy: string): Promise<{ code: string; expiresAt: number; url: string; pairGen: number }> {
+  await cancelPairingCodes(kioskId);
   const code = newPairingCode();
-  const expiresAt = Date.now() + 15 * 60_000;
-  await db.doc(`kioskPairings/${code}`).set({ kioskId, expiresAt: Timestamp.fromMillis(expiresAt) });
+  const expiresAt = Date.now() + PAIRING_TTL_MS;
+  await db.doc(`kioskPairings/${code}`).set({ kioskId, expiresAt: Timestamp.fromMillis(expiresAt), issuedBy, issuedAt: FieldValue.serverTimestamp() });
+  // บนเอกสารเครื่องเก็บเฉพาะเวลา (ไม่เก็บตัวรหัส เพราะครูทุกคนอ่านเอกสารเครื่องได้)
+  await db.doc(`kiosks/${kioskId}`).update({ pairing: { issuedAt: FieldValue.serverTimestamp(), expiresAt: Timestamp.fromMillis(expiresAt), issuedBy } });
+  const k = await db.doc(`kiosks/${kioskId}`).get();
   const base = APP_URL.value().replace(/\/$/, "");
-  return { code, expiresAt, url: `${base}/kiosk?pair=${code}` };
+  return { code, expiresAt, url: `${base}/kiosk?pair=${code}`, pairGen: (k.get("pairGen") as number | undefined) ?? 0 };
+}
+
+async function assertKioskQuota(): Promise<void> {
+  const settings = await getSettings();
+  const active = await db.collection("kiosks").where("status", "in", ["active", "unpaired"]).count().get();
+  if (active.data().count >= settings.maxKiosks) {
+    fail("resource-exhausted", `มีเครื่องครบ ${settings.maxKiosks} เครื่องตามที่ตั้งค่าไว้แล้ว (แก้ไขได้ที่หน้าตั้งค่า หรือยกเลิกเครื่องที่ไม่ใช้ก่อน)`);
+  }
 }
 
 /** ผู้ดูแลระบบสร้างเครื่อง iPad ส่วนกลาง (ไม่เกิน settings.maxKiosks) */
@@ -49,31 +79,54 @@ export const createKiosk = onCall(callOpts(), async (req) => {
   const exitPin = str(d.exitPin, "PIN ออกจากโหมด kiosk", { pattern: RE.pin });
   const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `kiosk-${Date.now()}`;
   if (!RE.docId.test(id)) fail("invalid-argument", "ชื่อเครื่องต้องเป็นภาษาอังกฤษหรือตัวเลข เช่น iPad-01");
-  const settings = await getSettings();
-  const active = await db.collection("kiosks").where("status", "in", ["active", "unpaired"]).count().get();
-  if (active.data().count >= settings.maxKiosks) {
-    fail("resource-exhausted", `มีเครื่องครบ ${settings.maxKiosks} เครื่องตามที่ตั้งค่าไว้แล้ว (แก้ไขได้ที่หน้าตั้งค่า)`);
-  }
   const ref = db.doc(`kiosks/${id}`);
-  if ((await ref.get()).exists) fail("already-exists", "มีเครื่องชื่อนี้อยู่แล้ว");
-  await ref.set({ name, status: "unpaired", createdAt: FieldValue.serverTimestamp(), createdBy: t.id, measuredRate: {}, stats: {} });
+  const existing = await ref.get();
+  if (existing.exists) {
+    fail(
+      "already-exists",
+      existing.get("status") === "revoked"
+        ? `มีเครื่อง ${id} อยู่แล้ว (ยกเลิกไว้) หากเป็นเครื่องเดิม ให้กด “ใช้เครื่องเดิมอีกครั้ง” ที่รายการเครื่อง ระบบจะออกรหัสจับคู่ใหม่ให้`
+        : `มีเครื่อง ${id} อยู่แล้ว หากต้องการจับคู่ใหม่ ให้กด “ออกรหัสจับคู่ใหม่” ที่รายการเครื่อง`,
+    );
+  }
+  await assertKioskQuota();
+  await ref.set({ name, status: "unpaired", pairGen: 0, createdAt: FieldValue.serverTimestamp(), createdBy: t.id, measuredRate: {}, stats: {} });
   await db.doc(`kioskSecrets/${id}`).set({ exitPin: hashPin(exitPin) });
-  const pairing = await issuePairing(id);
+  const pairing = await issuePairing(id, t.id);
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "create_kiosk", target: `kiosks/${id}` });
   return { kioskId: id, ...pairing };
 });
 
-/** สร้างรหัสจับคู่ใหม่ (กรณีจับคู่เครื่องใหม่หรือรหัสหมดอายุ) */
+/**
+ * ออกรหัสจับคู่ใหม่ (ใช้เครื่องเดิมได้เสมอ แต่ทุกการจับคู่ต้องใช้รหัสที่ออกใหม่)
+ * - เครื่องที่ใช้งานอยู่: เครื่องเดิมยังทำงานต่อได้จนกว่าจะจับคู่ด้วยรหัสใหม่สำเร็จ แล้วเครื่องเดิมจะหลุดทันที
+ * - เครื่องที่ยกเลิกแล้ว: นำกลับมาใช้ชื่อ/ประวัติเดิมได้ (นับรวมใน maxKiosks)
+ * - ตั้ง PIN ออกจากโหมด kiosk ใหม่ได้ (เว้นว่าง = ใช้ PIN เดิม)
+ */
 export const newKioskPairingCode = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  await requireTeacher(ctx, "admin");
+  const t = await requireTeacher(ctx, "admin");
   const d = obj(req.data);
   const kioskId = str(d.kioskId, "เครื่อง", { pattern: RE.docId });
-  const k = await db.doc(`kiosks/${kioskId}`).get();
+  const ref = db.doc(`kiosks/${kioskId}`);
+  const k = await ref.get();
   if (!k.exists) fail("not-found", "ไม่พบเครื่องนี้");
-  if (k.get("status") === "revoked") fail("failed-precondition", "เครื่องนี้ถูกยกเลิกแล้ว");
-  if (d.exitPin) await db.doc(`kioskSecrets/${kioskId}`).set({ exitPin: hashPin(str(d.exitPin, "PIN", { pattern: RE.pin })) }, { merge: true });
-  return issuePairing(kioskId);
+  const exitPin = d.exitPin ? str(d.exitPin, "PIN ออกจากโหมด kiosk", { pattern: RE.pin }) : null;
+  const reactivated = k.get("status") === "revoked";
+  if (reactivated) {
+    await assertKioskQuota();
+    await ref.update({ status: "unpaired", reactivatedAt: FieldValue.serverTimestamp() });
+  }
+  if (exitPin) await db.doc(`kioskSecrets/${kioskId}`).set({ exitPin: hashPin(exitPin) }, { merge: true });
+  const pairing = await issuePairing(kioskId, t.id);
+  await writeAudit({
+    actorUid: ctx.uid,
+    actorName: t.data.name,
+    action: reactivated ? "reactivate_kiosk" : "new_kiosk_pairing_code",
+    target: `kiosks/${kioskId}`,
+    after: { reactivated, newExitPin: !!exitPin, expiresAt: pairing.expiresAt },
+  });
+  return { ...pairing, reactivated };
 });
 
 /** iPad สแกน QR จับคู่ครั้งเดียว → custom token (claim kiosk ที่ไม่ผูกกับผู้ใช้) */
@@ -89,34 +142,53 @@ export const kioskPair = onCall(callOpts(), async (req) => {
   } catch {
     fail("invalid-argument", "กุญแจของเครื่องไม่ถูกต้อง");
   }
+  const deviceLabel = str(d.deviceLabel, "ชื่ออุปกรณ์", { optional: true, max: 80 }) ?? null;
   const pRef = db.doc(`kioskPairings/${code}`);
-  const kioskId = await db.runTransaction(async (tx) => {
+  const { kioskId, gen } = await db.runTransaction(async (tx) => {
     const p = await tx.get(pRef);
-    if (!p.exists) fail("not-found", "รหัสจับคู่ไม่ถูกต้องหรือถูกใช้ไปแล้ว");
-    if ((p.get("expiresAt") as Timestamp).toMillis() < Date.now()) fail("deadline-exceeded", "รหัสจับคู่หมดอายุแล้ว กรุณาให้ผู้ดูแลระบบสร้างใหม่");
+    if (!p.exists) fail("not-found", "รหัสจับคู่ไม่ถูกต้อง ถูกใช้ไปแล้ว หรือถูกแทนที่ด้วยรหัสใหม่ กรุณาใช้รหัสล่าสุดจากผู้ดูแลระบบ");
+    if ((p.get("expiresAt") as Timestamp).toMillis() < Date.now()) {
+      tx.delete(pRef);
+      return { kioskId: "", gen: -1 };
+    }
     const id = p.get("kioskId") as string;
+    const kRef = db.doc(`kiosks/${id}`);
+    const k = await tx.get(kRef);
+    const others = await tx.get(pairingCodesOf(id));
+    if (!k.exists || k.get("status") === "revoked") {
+      fail("failed-precondition", "เครื่องนี้ถูกยกเลิกแล้ว กรุณาให้ผู้ดูแลระบบกด “ใช้เครื่องเดิมอีกครั้ง” เพื่อออกรหัสใหม่");
+    }
+    // รหัสนี้และรหัสอื่นที่ค้างของเครื่องนี้ใช้ไม่ได้อีก — การจับคู่ครั้งถัดไปต้องออกรหัสใหม่
     tx.delete(pRef);
-    tx.update(db.doc(`kiosks/${id}`), {
+    others.docs.forEach((x) => tx.delete(x.ref));
+    const next = ((k.get("pairGen") as number | undefined) ?? 0) + 1;
+    tx.update(kRef, {
       status: "active",
       publicKeyJwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y },
       pairedAt: FieldValue.serverTimestamp(),
-      deviceLabel: str(d.deviceLabel, "ชื่ออุปกรณ์", { optional: true, max: 80 }),
+      pairGen: next,
+      pairing: FieldValue.delete(),
+      deviceLabel,
     });
-    return id;
+    return { kioskId: id, gen: next };
   });
+  if (gen < 0) fail("deadline-exceeded", "รหัสจับคู่หมดอายุแล้ว กรุณาให้ผู้ดูแลระบบออกรหัสใหม่");
   const uid = `kiosk_${kioskId}`;
   try {
-    await auth.getUser(uid);
+    const u = await auth.getUser(uid);
+    if (u.disabled) await auth.updateUser(uid, { disabled: false });
     await auth.revokeRefreshTokens(uid);
   } catch {
     await auth.createUser({ uid, displayName: kioskId });
   }
-  const claims = { roles: ["kiosk"], kiosk: kioskId };
+  // kg = รอบการจับคู่ เครื่อง/เซสชันจากการจับคู่ครั้งก่อนจะใช้งานไม่ได้ทันที (ตรวจทั้งใน Cloud Functions และ Security Rules)
+  const claims = { roles: ["kiosk"], kiosk: kioskId, kg: gen };
   await auth.setCustomUserClaims(uid, claims);
   const token = await auth.createCustomToken(uid, claims);
   const secrets = await db.doc(`kioskSecrets/${kioskId}`).get();
   const k = await db.doc(`kiosks/${kioskId}`).get();
-  return { token, kioskId, name: k.get("name"), exitPin: secrets.get("exitPin") };
+  await writeAudit({ actorUid: uid, actorName: String(k.get("name") ?? kioskId), action: "pair_kiosk", target: `kiosks/${kioskId}`, after: { pairGen: gen, deviceLabel } });
+  return { token, kioskId, name: k.get("name"), exitPin: secrets.get("exitPin"), pairGen: gen };
 });
 
 /** ผู้ดูแลระบบยกเลิกเครื่องได้ทันที */
@@ -126,7 +198,11 @@ export const revokeKiosk = onCall(callOpts(), async (req) => {
   const d = obj(req.data);
   const kioskId = str(d.kioskId, "เครื่อง", { pattern: RE.docId });
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });
-  await db.doc(`kiosks/${kioskId}`).update({ status: "revoked", publicKeyJwk: null, revokedAt: FieldValue.serverTimestamp() });
+  const ref = db.doc(`kiosks/${kioskId}`);
+  if (!(await ref.get()).exists) fail("not-found", "ไม่พบเครื่องนี้");
+  // ยกเลิกรหัสจับคู่ที่ค้างอยู่ด้วย (รหัสเก่าจะนำเครื่องกลับมาใช้ไม่ได้)
+  await cancelPairingCodes(kioskId);
+  await ref.update({ status: "revoked", publicKeyJwk: null, pairing: FieldValue.delete(), revokedAt: FieldValue.serverTimestamp() });
   try {
     await auth.revokeRefreshTokens(`kiosk_${kioskId}`);
     await auth.updateUser(`kiosk_${kioskId}`, { disabled: true });

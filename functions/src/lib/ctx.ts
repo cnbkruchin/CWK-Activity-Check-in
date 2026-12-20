@@ -11,6 +11,8 @@ export interface Ctx {
   tid?: string;
   hc: string[];
   kioskId?: string;
+  /** รอบการจับคู่ของ iPad ที่ออก token นี้ (claim kg) */
+  kioskGen?: number;
   email?: string;
   emailVerified: boolean;
   provider?: string;
@@ -30,6 +32,7 @@ export function ctxOf(req: CallableRequest): Ctx {
     tid: typeof t.tid === "string" ? t.tid : undefined,
     hc: Array.isArray(t.hc) ? (t.hc as string[]) : [],
     kioskId: typeof t.kiosk === "string" ? t.kiosk : undefined,
+    kioskGen: typeof t.kg === "number" ? t.kg : undefined,
     email: typeof t.email === "string" ? t.email.toLowerCase() : undefined,
     emailVerified: t.email_verified === true,
     provider: firebase.sign_in_provider,
@@ -120,6 +123,10 @@ export async function requireKiosk(ctx: Ctx): Promise<{ id: string; data: Record
   const snap = await db.doc(`kiosks/${ctx.kioskId}`).get();
   if (!snap.exists || snap.get("status") !== "active") {
     fail("permission-denied", "เครื่อง iPad นี้ถูกยกเลิกแล้ว กรุณาติดต่อผู้ดูแลระบบ");
+  }
+  // token จากการจับคู่ครั้งก่อน (เครื่องเดิม/เครื่องอื่นที่จับคู่ใหม่ไปแล้ว) ใช้ไม่ได้
+  if ((ctx.kioskGen ?? 0) !== ((snap.get("pairGen") as number | undefined) ?? 0)) {
+    fail("permission-denied", "เครื่อง iPad นี้ถูกจับคู่ใหม่แล้ว กรุณาจับคู่ด้วยรหัสใหม่จากผู้ดูแลระบบ");
   }
   return { id: snap.id, data: snap.data() ?? {} };
 }

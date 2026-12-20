@@ -38,13 +38,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Chec
 | ทางเลือก | หน้าเว็บ (PWA) | Backend | คำสั่ง/ขั้นตอน |
 | --- | --- | --- | --- |
 | **Firebase Hosting (แนะนำ)** | `https://<project-id>.web.app` | Firebase | คำสั่งเดียวบน Cloud Shell (ติดตั้งและอัปเดต) |
-| GitHub Pages | `https://cnbkruchin.github.io/CWK-Activity-Check-in/` | Firebase | คัดลอก [ต้นแบบ workflow](deploy/github-pages-workflow.yml) ไปที่ `.github/workflows/deploy-pages.yml` ครั้งเดียว แล้ว push/merge เข้า `main` → build และ deploy ให้ · backend: `npm run deploy:backend` |
+| GitHub Pages | `https://cnbkruchin.github.io/CWK-Activity-Check-in/` | Firebase | ติดตั้ง backend ด้วยคำสั่งเดียวก่อน แล้วรัน `bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Check-in/main/scripts/pages-setup.sh)` บน Cloud Shell เพื่อตั้งค่าและ deploy (ดู [docs/07](docs/07-โฮสต์บน-GitHub-Pages.md)) |
 
 ## โครงสร้างโปรเจกต์
 
 ```
 ├── cloudshell.sh                     คำสั่งเดียวบน Cloud Shell: ดึงโค้ด แล้วเรียก install.sh --auto
 ├── install.sh, scripts/install.mjs   ตัวติดตั้งอัตโนมัติ (ทดสอบ: scripts/install.test.mjs)
+├── scripts/pages-setup.sh           คำสั่งเดียวบน Cloud Shell: ตั้ง Variables ของ GitHub Pages + Authorized domain แล้วสั่ง deploy
 ├── docs/cloudshell-tutorial.md       คำแนะนำทีละขั้นที่แสดงใน Cloud Shell (ปุ่ม Open in Cloud Shell)
 ├── deploy/github-pages-workflow.yml  ต้นแบบ GitHub Actions: ตรวจโค้ด build และ deploy PWA ขึ้น GitHub Pages
 ├── firebase.json, .firebaserc        การตั้งค่า Firebase (Hosting, Functions, Emulator)

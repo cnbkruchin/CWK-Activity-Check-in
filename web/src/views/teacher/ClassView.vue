@@ -568,6 +568,8 @@ async function printCards() {
 }
 
 watch(classId, load);
+// ผู้ดูแลระบบเพิ่ม/เปลี่ยนห้องที่ปรึกษาระหว่างใช้งาน → โหลดใหม่เมื่อสิทธิ์อัปเดตแล้ว
+watch(() => (state.claims.hc ?? []).join(","), load);
 onMounted(load);
 </script>
 

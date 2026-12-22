@@ -1,4 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { arabicDigits } from "./validate";
 
 const THAI_MONTHS: Record<string, number> = {
   "ม.ค.": 1, "มกราคม": 1, "ก.พ.": 2, "กุมภาพันธ์": 2, "มี.ค.": 3, "มีนาคม": 3,
@@ -33,7 +34,7 @@ export function normalizeBirthDate(input: unknown): string | null {
     return null;
   }
   if (typeof input !== "string") return null;
-  const s = input.trim().replace(/\s+/g, " ");
+  const s = arabicDigits(input).trim().replace(/\s+/g, " ");
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (m) return build(+m[1], +m[2], +m[3]);
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);

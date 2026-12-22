@@ -99,6 +99,7 @@ import { linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword,
 import { errorText } from "../lib/api";
 import { toast } from "../lib/toast";
 import { normalizeNationalId } from "../lib/nationalId";
+import { arabicDigits } from "../lib/classes";
 import { store } from "../lib/platform";
 
 const BASE = import.meta.env.BASE_URL;
@@ -114,7 +115,7 @@ function setMethod(m) {
   err.value = "";
   store.set(METHOD_KEY, m);
 }
-const nidDigits = computed(() => nid.value.replace(/[\s-]/g, ""));
+const nidDigits = computed(() => arabicDigits(nid.value).replace(/[\s-]/g, ""));
 const nidHint = computed(() => {
   const v = nidDigits.value;
   if (!v || v.length < 13) return "";

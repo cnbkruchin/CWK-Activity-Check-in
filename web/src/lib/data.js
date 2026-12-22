@@ -27,12 +27,10 @@ export async function studentsOfClasses(classIds, { includeInactive = false } = 
 }
 
 export async function studentsByIds(ids) {
-  const out = [];
-  for (let i = 0; i < ids.length; i += 30) {
-    const snap = await getDocs(query(collection(db, "students"), where(documentId(), "in", ids.slice(i, i + 30))));
-    snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
-  }
-  return out;
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30));
+  const snaps = await Promise.all(chunks.map((c) => getDocs(query(collection(db, "students"), where(documentId(), "in", c)))));
+  return snaps.flatMap((snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })));
 }
 
 /** รายชื่อกลุ่มเป้าหมายของกิจกรรม */

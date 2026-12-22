@@ -83,3 +83,8 @@ export function classLabel(classId: string): string {
 export function classIdOf(grade: number, room: number): string {
   return `m${grade}-${room}`;
 }
+
+/** เลขไทย ๐–๙ → 0–9 (ไฟล์ Excel ของโรงเรียนมักใช้เลขไทย เช่น ม.๑/๓) */
+export function arabicDigits(v: unknown): string {
+  return String(v ?? "").replace(/[\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) - 0x0e50));
+}

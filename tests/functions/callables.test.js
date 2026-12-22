@@ -547,6 +547,38 @@ describe("บัญชีครูและครูที่ปรึกษา"
     await affairs.call("upsertTeacher", { id: somsriId, name: "นางสาวสมศรี ใจดี", email: "somsri@demo-cwk.test", roles: ["homeroom"], homeroomClasses: ["m1-2"], active: false });
     expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
   });
+
+  it("ห้องไม่หาย: เลขไทยนำเข้าได้ ห้องที่พิมพ์ผิดแก้ด้วยการนำเข้าซ้ำแล้วห้องว่างหายไป และเพิ่มห้องใหม่ด้วยการกำหนดครูที่ปรึกษา", async () => {
+    const row = (over) => ({ row: 2, studentId: "๗๐๐๐๑", gradeLevel: "ม.๕", room: "๙", number: "๑", prefix: "ด.ญ.", firstName: "เลขไทย", lastName: "ทดสอบ", birthDate: "๐๒/๑๑/๒๕๕๒", ...over });
+    const imp = await affairs.call("importStudents", { rows: [row()] });
+    expect(imp).toMatchObject({ created: 1, moved: 0, errors: [] });
+    expect((await adb.doc("students/70001").get()).data()).toMatchObject({ classId: "m5-9", gradeLevel: 5, room: 9, number: 1 });
+    expect((await adb.doc("classes/m5-9").get()).get("studentCount")).toBe(1);
+    // นักเรียนพิมพ์รหัสด้วยแป้นเลขไทยบนมือถือได้
+    const anon = await clientFor();
+    await anon.call("studentLogin", { studentId: "๗๐๐๐๑", birthDate: "02/11/2552" });
+
+    // เดิมห้อง "1/3" ถูกอ่านเป็นห้อง 13 → นักเรียนไปอยู่ห้องที่ไม่มีจริง
+    await affairs.call("importStudents", { rows: [row({ studentId: "70002", room: 13, number: 2, firstName: "ห้องผิด" })] });
+    expect((await adb.doc("classes/m5-13").get()).get("studentCount")).toBe(1);
+    // นำเข้าไฟล์ที่แก้แล้ว → ย้ายกลับห้องที่ถูก และห้องที่ผิดถูกลบออกจากรายการ
+    const fix = await affairs.call("importStudents", { rows: [row({ studentId: "70002", number: 2, firstName: "ห้องผิด" })] });
+    expect(fix).toMatchObject({ updated: 1, moved: 1, errors: [] });
+    expect((await adb.doc("classes/m5-13").get()).exists).toBe(false);
+    expect((await adb.doc("classes/m5-9").get()).get("studentCount")).toBe(2);
+
+    // เพิ่มห้องที่ยังไม่มีนักเรียน (ม.5/8) ด้วยการกำหนดครูที่ปรึกษา → ห้องแสดงในระบบ
+    await affairs.call("setClassAdvisors", { classId: "m5-8", teacherIds: ["t-owner"] });
+    expect((await adb.doc("classes/m5-8").get()).data()).toMatchObject({ label: "ม.5/8", advisors: [{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }] });
+    expect((await aauth.getUser("uid-t-owner")).customClaims.hc).toEqual(["m1-1", "m1-2", "m5-8"]);
+    // เอาครูออกจากห้องที่ไม่มีนักเรียน → ห้องว่างหายไป · ห้องที่มีนักเรียนยังอยู่แม้ไม่มีครูที่ปรึกษา
+    await affairs.call("setClassAdvisors", { classId: "m5-8", teacherIds: [] });
+    expect((await adb.doc("classes/m5-8").get()).exists).toBe(false);
+    await affairs.call("setClassAdvisors", { classId: "m5-9", teacherIds: ["t-owner"] });
+    await affairs.call("setClassAdvisors", { classId: "m5-9", teacherIds: [] });
+    expect((await adb.doc("classes/m5-9").get()).data()).toMatchObject({ studentCount: 2, advisors: [] });
+    expect((await adb.doc("teachers/t-owner").get()).get("homeroomClasses")).toEqual(["m1-1", "m1-2"]);
+  }, 120_000);
 });
 
 describe("กลุ่มเป้าหมายและครูผู้รับผิดชอบหลายคน", () => {

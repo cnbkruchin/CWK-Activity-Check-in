@@ -1,4 +1,5 @@
 import type { Role } from "./settings";
+import { arabicDigits } from "./validate";
 
 /**
  * แปลงข้อมูลครูจากไฟล์ Excel (ใช้ร่วมกับฟอร์มเพิ่มครู) ไม่มีการเรียกฐานข้อมูล จึงทดสอบแบบ unit ได้
@@ -43,10 +44,10 @@ export function parseRoles(v: unknown): { roles: Role[]; unknown: string[] } {
   return { roles, unknown };
 }
 
-/** "ม.1/1", "ม1/1", "1/1", "m1-1" → "m1-1" */
+/** "ม.1/1", "ม1/1", "1/1", "m1-1", "ม.๑/๑", "มัธยมศึกษาปีที่ 1/1" → "m1-1" */
 export function parseClassId(raw: string): string | null {
-  const s = raw.trim().toLowerCase().replace(/\s+/g, "");
-  const m = s.match(/^(?:ม\.?|m)?([1-6])[/-](\d{1,2})$/);
+  const s = arabicDigits(raw).trim().toLowerCase().replace(/\s+/g, "");
+  const m = s.match(/^(?:ม\.?|m|มัธยมศึกษาปีที่|มัธยม)?([1-6])[/-](\d{1,2})$/);
   if (!m) return null;
   const room = Number(m[2]);
   if (room < 1 || room > 20) return null;
@@ -55,7 +56,7 @@ export function parseClassId(raw: string): string | null {
 
 /** รายการห้องคั่นด้วยจุลภาค/บรรทัดใหม่ (รองรับเว้นวรรคระหว่างห้อง เช่น "ม.1/1 ม.1/2") */
 export function parseClassList(v: unknown): { classIds: string[]; invalid: string[] } {
-  const parts = Array.isArray(v) ? v.map(String) : String(v ?? "").split(/[,;\n、]+|(?<=\d)\s+(?=(?:ม\.?|m)?\s*[1-6]\s*[/-])/i);
+  const parts = Array.isArray(v) ? v.map(String) : arabicDigits(v).split(/[,;\n、]+|(?<=\d)\s+(?=(?:ม\.?|m)?\s*[1-6]\s*[/-])/i);
   const classIds: string[] = [];
   const invalid: string[] = [];
   for (const raw of parts.map((s) => s.trim()).filter(Boolean)) {

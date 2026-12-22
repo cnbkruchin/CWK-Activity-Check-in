@@ -5,6 +5,8 @@
  * - รองรับรหัส G (นักเรียนที่ไม่มีเลขประจำตัวประชาชน ตามที่ สพฐ. ออกให้) เช่น G123456789012
  */
 
+import { arabicDigits } from "./validate";
+
 /** ตรวจหลักตรวจสอบ (หลักที่ 13) ของเลขประจำตัวประชาชนไทย */
 export function isValidThaiId(digits: string): boolean {
   if (!/^\d{13}$/.test(digits)) return false;
@@ -21,7 +23,7 @@ export function normalizeNationalId(input: unknown): string | null {
     s = String(input);
     if (s.length === 12) s = `0${s}`; // Excel ตัดเลข 0 นำหน้า
   } else if (typeof input === "string") {
-    s = input.normalize("NFKC").replace(/[\s\-._/]/g, "").toUpperCase();
+    s = arabicDigits(input.normalize("NFKC")).replace(/[\s\-._/]/g, "").toUpperCase();
   } else {
     return null;
   }

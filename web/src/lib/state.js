@@ -145,6 +145,30 @@ function startPresence(uid, sid) {
   );
 }
 
+let claimRun = 0;
+const claimKey = (roles, hc) => JSON.stringify([[...(roles ?? [])].sort(), [...(hc ?? [])].sort()]);
+
+/**
+ * ผู้ดูแลระบบเปลี่ยนบทบาท/ห้องที่ปรึกษาของครูที่กำลังใช้งานอยู่ → ขอ token ใหม่จนสิทธิ์ตรงกับข้อมูลครู
+ * (เซิร์ฟเวอร์ตั้ง claims หลังบันทึกเอกสารครูเล็กน้อย จึงลองซ้ำ) ครูไม่ต้องออกจากระบบแล้วเข้าใหม่
+ */
+async function refreshTeacherClaims(user, t) {
+  if (t.active === false) return;
+  const want = claimKey(t.roles, t.homeroomClasses);
+  if (claimKey(state.claims.roles, state.claims.hc) === want) return;
+  const run = ++claimRun;
+  for (let i = 0; i < 6; i++) {
+    if (run !== claimRun || auth.currentUser !== user) return;
+    const c = (await user.getIdTokenResult(true).catch(() => null))?.claims;
+    if (c && claimKey(c.roles, c.hc) === want) {
+      state.claims = c;
+      state.roles = c.roles ?? [];
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+  }
+}
+
 async function afterSignIn(user) {
   let tr = await user.getIdTokenResult(true);
   let claims = tr.claims;
@@ -186,7 +210,16 @@ async function afterSignIn(user) {
   if (state.kind === "student") {
     unsubs.push(onSnapshot(doc(db, `students/${claims.sid}`), (s) => (state.student = s.exists() ? { id: s.id, ...s.data() } : null), () => undefined));
   } else if (state.kind === "teacher" && claims.tid) {
-    unsubs.push(onSnapshot(doc(db, `teachers/${claims.tid}`), (s) => (state.teacher = s.exists() ? { id: s.id, ...s.data() } : null), () => undefined));
+    unsubs.push(
+      onSnapshot(
+        doc(db, `teachers/${claims.tid}`),
+        (s) => {
+          state.teacher = s.exists() ? { id: s.id, ...s.data() } : null;
+          if (state.teacher) refreshTeacherClaims(user, state.teacher);
+        },
+        () => undefined,
+      ),
+    );
   }
   if (state.kind !== "kiosk") await registerDeviceSession();
   return true;

@@ -4,7 +4,7 @@ import { auth, db, FieldValue, rtdb } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { clearSettingsCache, DEFAULT_SETTINGS, getSettings, mergeDeep, publicSettings, TEACHER_ROLES, type AppSettings, type Role } from "../lib/settings";
-import { bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
+import { arabicDigits, bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { hashBirthDate, hashSecret, normalizeBirthDate } from "../lib/birthdate";
 import { isBlankNationalId, normalizeNationalId } from "../lib/nationalId";
 import { writeAudit } from "../lib/audit";
@@ -13,12 +13,29 @@ import { deleteFaceData } from "./face";
 import { resyncActivityTargets } from "../lib/targets";
 import { MAX_ADVISORS_PER_CLASS, MAX_HOMEROOM_CLASSES, mergeTeacherRow, normalizePhone, parseTeacherRow } from "../lib/teacherImport";
 
-/** นับจำนวนนักเรียนต่อห้องใหม่ และสร้างเอกสารห้องถ้ายังไม่มี */
+/**
+ * ห้องว่างจริง: ไม่มีนักเรียน (ทุกสถานะ) ไม่มีครูที่ปรึกษา และไม่มีผลการประเมินย้อนหลัง
+ * เช่น ห้องที่เกิดจากพิมพ์ห้องผิด (ม.1/13 แทน ม.1/3) แล้วนำเข้าไฟล์ที่แก้แล้ว
+ */
+async function isEmptyClass(cid: string): Promise<boolean> {
+  const [stu, adv, res] = await Promise.all([
+    db.collection("students").where("classId", "==", cid).limit(1).get(),
+    db.collection("teachers").where("homeroomClasses", "array-contains", cid).where("active", "==", true).limit(1).get(),
+    db.collection("results").where("classId", "==", cid).limit(1).get(),
+  ]);
+  return stu.empty && adv.empty && res.empty;
+}
+
+/** นับจำนวนนักเรียนต่อห้องใหม่ สร้างเอกสารห้องถ้ายังไม่มี และลบห้องที่ว่างจริงออกจากรายการ */
 export async function recountClasses(classIds: string[]): Promise<void> {
   for (const cid of [...new Set(classIds)]) {
     const m = cid.match(/^m([1-6])-(\d{1,2})$/);
     if (!m) continue;
     const count = (await db.collection("students").where("classId", "==", cid).where("status", "==", "active").count().get()).data().count;
+    if (count === 0 && (await isEmptyClass(cid))) {
+      await db.doc(`classes/${cid}`).delete();
+      continue;
+    }
     await db.doc(`classes/${cid}`).set(
       { classId: cid, gradeLevel: Number(m[1]), room: Number(m[2]), label: classLabel(cid), studentCount: count, updatedAt: FieldValue.serverTimestamp() },
       { merge: true },
@@ -55,13 +72,13 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   (d.rows as Record<string, unknown>[]).forEach((r, i) => {
     const rowNo = typeof r.row === "number" ? r.row : i + 2;
     try {
-      const studentId = String(r.studentId ?? "").trim();
+      const studentId = arabicDigits(r.studentId).trim();
       if (!RE.studentId.test(studentId)) throw new Error("รหัสนักเรียนไม่ถูกต้อง");
       if (seen.has(studentId)) throw new Error("รหัสนักเรียนซ้ำในไฟล์");
       seen.add(studentId);
-      const gradeLevel = Number(String(r.gradeLevel ?? "").replace(/[^\d]/g, ""));
-      const room = Number(r.room);
-      const number = Number(r.number);
+      const gradeLevel = Number(arabicDigits(r.gradeLevel).replace(/[^\d]/g, ""));
+      const room = Number(arabicDigits(r.room).trim());
+      const number = Number(arabicDigits(r.number).trim());
       if (!(gradeLevel >= 1 && gradeLevel <= 6)) throw new Error("ระดับชั้นต้องเป็น 1–6");
       if (!(Number.isInteger(room) && room >= 1 && room <= 20)) throw new Error("ห้องไม่ถูกต้อง");
       if (!(Number.isInteger(number) && number >= 1 && number <= 80)) throw new Error("เลขที่ไม่ถูกต้อง");
@@ -88,6 +105,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
 
   let created = 0;
   let updated = 0;
+  let moved = 0;
   let nationalIds = 0;
   const classes = new Set<string>();
   for (const r of rows) {
@@ -132,6 +150,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       });
       if (prev && prev.classId !== classId) {
         classes.add(prev.classId);
+        moved++;
         await syncStudentClaims(r.studentId, { ...prev, classId, gradeLevel: r.gradeLevel });
       }
       classes.add(classId);
@@ -145,8 +164,14 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   await recountClasses([...classes]);
   // กิจกรรมที่ยังไม่ปิดซึ่งเลือก "ทุกคน/ทั้งระดับชั้น/กลุ่ม" จะได้ห้องที่เพิ่งนำเข้าโดยอัตโนมัติ
   const activitiesSynced = await resyncActivityTargets();
-  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "import_students", target: "students", after: { created, updated, nationalIds, errors: errors.length, activitiesSynced } });
-  return { created, updated, nationalIds, errors, activitiesSynced };
+  await writeAudit({
+    actorUid: ctx.uid,
+    actorName: t.data.name,
+    action: "import_students",
+    target: "students",
+    after: { created, updated, moved, nationalIds, errors: errors.length, activitiesSynced, classes: [...classes].sort() },
+  });
+  return { created, updated, moved, nationalIds, errors, activitiesSynced };
 });
 
 /** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */
@@ -159,6 +184,11 @@ export async function syncClassAdvisors(classIds: string[]): Promise<void> {
       .filter((d) => ((d.get("roles") as Role[] | undefined) ?? []).includes("homeroom"))
       .map((d) => ({ id: d.id, name: String(d.get("name") ?? "") }))
       .sort((a, b) => a.name.localeCompare(b.name, "th"));
+    // ห้องที่ไม่มีนักเรียนและไม่เหลือครูที่ปรึกษา (เช่น เพิ่มห้องผิดแล้วเอาครูออก) ไม่ต้องแสดงในรายการ
+    if (!advisors.length && (await isEmptyClass(cid))) {
+      await db.doc(`classes/${cid}`).delete();
+      continue;
+    }
     await db.doc(`classes/${cid}`).set(
       {
         classId: cid,

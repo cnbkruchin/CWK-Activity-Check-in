@@ -76,6 +76,7 @@ describe("ใบหน้า", () => {
 describe("วันเกิด", () => {
   it("แปลงรูปแบบต่าง ๆ เป็น ค.ศ.", () => {
     expect(normalizeBirthDate("15/03/2553")).toBe("2010-03-15");
+    expect(normalizeBirthDate("๑๕/๐๓/๒๕๕๓")).toBe("2010-03-15");
     expect(normalizeBirthDate("2010-03-15")).toBe("2010-03-15");
     expect(normalizeBirthDate("2553-03-15")).toBe("2010-03-15");
     expect(normalizeBirthDate("15 มี.ค. 2553")).toBe("2010-03-15");

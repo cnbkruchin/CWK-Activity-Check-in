@@ -1,5 +1,6 @@
 // เลขบัตรประจำตัวประชาชน (ตรรกะเดียวกับ functions/src/lib/nationalId.ts — ใช้ตรวจก่อนส่ง/แสดงตัวอย่าง)
 // ระบบไม่เก็บเลขจริง: ส่งให้ Cloud Function แฮชทันที
+import { arabicDigits } from "./classes";
 
 export function isValidThaiId(digits) {
   if (!/^\d{13}$/.test(digits)) return false;
@@ -16,7 +17,7 @@ export function normalizeNationalId(input) {
     s = String(input);
     if (s.length === 12) s = `0${s}`;
   } else if (typeof input === "string") {
-    s = input.normalize("NFKC").replace(/[\s\-._/]/g, "").toUpperCase();
+    s = arabicDigits(input.normalize("NFKC")).replace(/[\s\-._/]/g, "").toUpperCase();
   } else {
     return null;
   }

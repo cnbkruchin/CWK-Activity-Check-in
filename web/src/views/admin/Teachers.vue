@@ -31,15 +31,19 @@
 
         <fieldset v-if="form.roles.includes('homeroom')">
           <legend>ห้องที่ปรึกษา (ไม่เกิน {{ MAX_CLASSES }} ห้อง) · เลือกแล้ว {{ form.homeroomClasses.length }}</legend>
-          <p v-if="!classes.length" class="small muted">ยังไม่มีห้องในระบบ ห้องจะแสดงหลังนำเข้านักเรียน หรือระบุห้องในไฟล์นำเข้าครูได้เลย</p>
-          <div v-for="g in grades" :key="g.grade" class="grade-row">
+          <p v-if="!formGrades.length" class="small muted">ยังไม่มีห้องในระบบ — พิมพ์ห้องด้านล่างเพื่อเพิ่ม (เช่น ม.1/3) หรือนำเข้านักเรียนก่อน</p>
+          <div v-for="g in formGrades" :key="g.grade" class="grade-row">
             <span class="small muted grade">ม.{{ g.grade }}</span>
             <label v-for="c in g.classes" :key="c.id" class="room" :class="{ on: form.homeroomClasses.includes(c.id) }" :title="otherAdvisors(c).join(', ')">
               <input v-model="form.homeroomClasses" type="checkbox" :value="c.id" :disabled="!form.homeroomClasses.includes(c.id) && form.homeroomClasses.length >= MAX_CLASSES" />
               {{ c.label ?? classLabel(c.id) }}<sup v-if="otherAdvisors(c).length">{{ otherAdvisors(c).length }}</sup>
             </label>
           </div>
-          <p class="small muted">ตัวเลขยก = จำนวนครูที่ปรึกษาคนอื่นของห้องนั้น (ชี้เมาส์เพื่อดูชื่อ)</p>
+          <div class="row">
+            <input v-model="formRoom" placeholder="เพิ่มห้องที่ยังไม่มีในรายการ เช่น ม.1/3" style="max-width: 280px" @keydown.enter.prevent="addFormRoom" />
+            <button class="btn sm" type="button" :disabled="!formRoom.trim()" @click="addFormRoom">เพิ่มห้อง</button>
+          </div>
+          <p class="small muted">ตัวเลขยก = จำนวนครูที่ปรึกษาคนอื่นของห้องนั้น (ชี้เมาส์เพื่อดูชื่อ) · ห้องที่เพิ่มเองจะแสดงในระบบเมื่อบันทึก และนำเข้านักเรียนเข้าห้องนั้นภายหลังได้</p>
         </fieldset>
 
         <div class="grid-2">
@@ -89,13 +93,19 @@
         <span :class="{ err: noAdvisor.length }">ยังไม่มีครูที่ปรึกษา {{ noAdvisor.length }} ห้อง</span>
         <span v-if="noAdvisor.length" class="muted">({{ noAdvisor.map((c) => c.label ?? classLabel(c.id)).join(", ") }})</span>
       </p>
-      <label class="check"><input v-model="onlyMissing" type="checkbox" /> แสดงเฉพาะห้องที่ยังไม่มีครูที่ปรึกษา</label>
+      <div class="row">
+        <label class="check"><input v-model="onlyMissing" type="checkbox" /> แสดงเฉพาะห้องที่ยังไม่มีครูที่ปรึกษา</label>
+        <span style="flex: 1"></span>
+        <input v-model="newRoom" placeholder="ห้องที่ไม่มีในรายการ เช่น ม.1/3" style="max-width: 240px" @keydown.enter.prevent="addRoom" />
+        <button class="btn sm" type="button" :disabled="!newRoom.trim()" @click="addRoom">เพิ่มห้อง</button>
+      </div>
+      <p class="small muted">ห้องจะแสดงในรายการเมื่อมีนักเรียนหรือมีครูที่ปรึกษา · ห้องที่เพิ่มใหม่ให้กำหนดครูแล้วกดบันทึก จากนั้นนำเข้านักเรียนของห้องนั้นได้ตามปกติ</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>ห้อง</th><th class="right">นักเรียน</th><th>ครูที่ปรึกษา</th><th></th></tr></thead>
           <tbody>
             <tr v-for="c in advisorRows" :key="c.id">
-              <td><strong>{{ c.label ?? classLabel(c.id) }}</strong></td>
+              <td><strong>{{ c.label ?? classLabel(c.id) }}</strong> <span v-if="c.local" class="badge info">ใหม่ ยังไม่บันทึก</span></td>
               <td class="right">{{ c.studentCount ?? 0 }}</td>
               <td>
                 <template v-if="editingClass === c.id">
@@ -117,7 +127,7 @@
               <td class="row">
                 <template v-if="editingClass === c.id">
                   <button class="btn sm primary" type="button" :disabled="busy" @click="saveAdvisors(c)">บันทึก</button>
-                  <button class="btn sm ghost" type="button" @click="editingClass = ''">ยกเลิก</button>
+                  <button class="btn sm ghost" type="button" @click="cancelAdvisors(c)">ยกเลิก</button>
                 </template>
                 <button v-else class="btn sm" type="button" @click="startAdvisors(c)">กำหนดครู</button>
               </td>
@@ -172,6 +182,7 @@ import { computed, onMounted, ref } from "vue";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { classLabel, classSort, ROLE_DESC, ROLE_LABEL, TEACHER_ROLES } from "../../lib/labels";
+import { parseClassId } from "../../lib/classes";
 import { toast } from "../../lib/toast";
 
 const MAX_CLASSES = 6;
@@ -201,6 +212,16 @@ const pick = ref([]);
 const rows = ref([]);
 const report = ref(null);
 const progress = ref(0);
+/** ห้องที่ผู้ดูแลระบบเพิ่มเอง (ยังไม่มีเอกสารห้อง จนกว่าจะบันทึกครูที่ปรึกษา) */
+const extraRooms = ref([]);
+const newRoom = ref("");
+const formRoom = ref("");
+const placeholder = (id) => ({ id, label: classLabel(id), gradeLevel: Number(id.slice(1, 2)), studentCount: 0, local: true });
+const allClasses = computed(() => {
+  const known = new Set(classes.value.map((c) => c.id));
+  const extra = extraRooms.value.filter((id) => !known.has(id)).map(placeholder);
+  return [...classes.value, ...extra].sort((a, b) => classSort(a.id, b.id));
+});
 
 const byId = computed(() => Object.fromEntries(list.value.map((t) => [t.id, t])));
 const byEmail = computed(() => Object.fromEntries(list.value.map((t) => [String(t.email).toLowerCase(), t])));
@@ -212,20 +233,26 @@ const shown = computed(() =>
     return !s || `${t.name} ${t.email} ${t.department ?? ""} ${t.position ?? ""}`.toLowerCase().includes(s);
   }),
 );
-const grades = computed(() => {
+/** ห้องในฟอร์มครู: ห้องในระบบ + ห้องที่ครูคนนี้เป็นที่ปรึกษาอยู่แล้วแม้ยังไม่มีเอกสารห้อง (จะได้เห็นและเอาออกได้) */
+const formGrades = computed(() => {
+  const known = new Set(allClasses.value.map((c) => c.id));
+  const mine = (form.value?.homeroomClasses ?? []).filter((id) => !known.has(id)).map(placeholder);
+  return groupByGrade([...allClasses.value, ...mine].sort((a, b) => classSort(a.id, b.id)));
+});
+function groupByGrade(list) {
   const m = new Map();
-  for (const c of classes.value) {
+  for (const c of list) {
     const g = Number(c.gradeLevel ?? String(c.id).slice(1, 2));
     if (!m.has(g)) m.set(g, []);
     m.get(g).push(c);
   }
   return [...m.entries()].sort(([a], [b]) => a - b).map(([grade, cs]) => ({ grade, classes: cs }));
-});
+}
 /** ครูที่ปรึกษาของห้อง (จากข้อมูลครูจริง ไม่ใช่สำเนาบนเอกสารห้อง) */
 const advisorsOf = (c) => list.value.filter((t) => t.active !== false && t.roles?.includes("homeroom") && t.homeroomClasses?.includes(c.id));
 const otherAdvisors = (c) => advisorsOf(c).filter((t) => t.id !== form.value?.id).map((t) => t.name);
 const noAdvisor = computed(() => classes.value.filter((c) => !advisorsOf(c).length));
-const advisorRows = computed(() => (onlyMissing.value ? noAdvisor.value : classes.value));
+const advisorRows = computed(() => (onlyMissing.value ? allClasses.value.filter((c) => c.local || !advisorsOf(c).length) : allClasses.value));
 const pickable = computed(() => list.value.filter((t) => t.active !== false && !pick.value.includes(t.id)));
 const teacherName = (id) => byId.value[id]?.name ?? id;
 const fmtPhone = (p) => (/^0\d{9}$/.test(p) ? `${p.slice(0, 3)}-${p.slice(3, 6)}-${p.slice(6)}` : p);
@@ -281,6 +308,32 @@ async function save() {
 function startAdvisors(c) {
   editingClass.value = c.id;
   pick.value = advisorsOf(c).map((t) => t.id);
+}
+function cancelAdvisors(c) {
+  editingClass.value = "";
+  if (c.local) extraRooms.value = extraRooms.value.filter((id) => id !== c.id);
+}
+/** เพิ่มห้องในแท็บครูที่ปรึกษารายห้อง แล้วเปิดให้เลือกครูทันที */
+function addRoom() {
+  const id = parseClassId(newRoom.value);
+  if (!id) return toast("รูปแบบห้องไม่ถูกต้อง ใช้ ม.1/3 (ชั้น 1–6 ห้อง 1–20)", "bad");
+  newRoom.value = "";
+  if (!allClasses.value.some((c) => c.id === id)) extraRooms.value = [...extraRooms.value, id];
+  else toast(`${classLabel(id)} มีอยู่ในรายการแล้ว`, "info");
+  onlyMissing.value = false;
+  startAdvisors(allClasses.value.find((c) => c.id === id));
+}
+/** เพิ่มห้องในฟอร์มครู และเลือกให้ทันที */
+function addFormRoom() {
+  const id = parseClassId(formRoom.value);
+  if (!id) return toast("รูปแบบห้องไม่ถูกต้อง ใช้ ม.1/3 (ชั้น 1–6 ห้อง 1–20)", "bad");
+  formRoom.value = "";
+  if (!allClasses.value.some((c) => c.id === id)) extraRooms.value = [...extraRooms.value, id];
+  const f = form.value;
+  if (!f.homeroomClasses.includes(id)) {
+    if (f.homeroomClasses.length >= MAX_CLASSES) return toast(`เป็นครูที่ปรึกษาได้ไม่เกิน ${MAX_CLASSES} ห้อง`, "bad");
+    f.homeroomClasses.push(id);
+  }
 }
 function addPick(id) {
   if (id && !pick.value.includes(id)) pick.value = [...pick.value, id];

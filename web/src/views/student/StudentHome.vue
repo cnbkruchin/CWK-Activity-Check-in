@@ -182,6 +182,8 @@ async function load() {
 }
 
 onMounted(load);
+// ผู้ดูแลระบบย้ายห้องระหว่างใช้งาน → โหลดกิจกรรมของห้องใหม่
+watch(() => state.claims.classId, load);
 </script>
 
 <style scoped>

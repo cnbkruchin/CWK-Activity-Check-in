@@ -3,10 +3,10 @@ import { logger } from "firebase-functions/v2";
 import { BOOTSTRAP_ADMIN_EMAIL, callOpts } from "../config";
 import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
 import { fail } from "../lib/errors";
-import { ctxOf, type StudentDoc, type TeacherDoc } from "../lib/ctx";
+import { ctxOf, requireStudent, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { normalizeBirthDate, verifyBirthDate, verifySecret } from "../lib/birthdate";
 import { normalizeNationalId } from "../lib/nationalId";
-import { issueStudentToken, syncTeacherClaims, teacherClaims } from "../lib/claims";
+import { issueStudentToken, studentUid, syncTeacherClaims, teacherClaims } from "../lib/claims";
 import { arabicDigits, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
@@ -106,6 +106,17 @@ export const studentLogin = onCall(callOpts(), async (req) => {
   const s = await verifyStudentCredentials(d.studentId, { birthDate: d.birthDate, nationalId: d.nationalId });
   const token = await issueStudentToken(s.id, s.data);
   return { token };
+});
+
+/**
+ * นักเรียนที่กำลังใช้งานถูกย้ายห้อง → ออก token ใหม่ตามข้อมูลล่าสุด
+ * แอปเรียกเองเมื่อห้องใน token ไม่ตรงกับข้อมูลนักเรียน (รวมถึงเซสชันเก่าที่ฝังห้องเดิมไว้ใน token)
+ */
+export const renewStudentToken = onCall(callOpts(), async (req) => {
+  const ctx = ctxOf(req);
+  const s = await requireStudent(ctx);
+  if (ctx.uid !== studentUid(s.id)) fail("permission-denied", "บัญชีนี้ไม่ใช่บัญชีนักเรียน");
+  return { token: await issueStudentToken(s.id, s.data) };
 });
 
 async function deleteTempUser(uid: string): Promise<void> {

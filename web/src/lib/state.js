@@ -17,6 +17,7 @@ import { call, errorText } from "./api";
 import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./platform";
 import { setServerOffset } from "./time";
 import { toast } from "./toast";
+import { classLabel } from "./labels";
 import { unregisterPush } from "./push";
 
 export const state = reactive({
@@ -146,26 +147,66 @@ function startPresence(uid, sid) {
 }
 
 let claimRun = 0;
-const claimKey = (roles, hc) => JSON.stringify([[...(roles ?? [])].sort(), [...(hc ?? [])].sort()]);
+const sorted = (a) => [...(a ?? [])].sort();
+const teacherKey = (c) => JSON.stringify([sorted(c.roles), sorted(c.hc)]);
+const studentKey = (c) => JSON.stringify([c.classId ?? "", Number(c.grade ?? 0)]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function applyClaims(c) {
+  const before = state.claims;
+  state.claims = c;
+  state.roles = c.roles ?? [];
+  return before;
+}
 
 /**
  * ผู้ดูแลระบบเปลี่ยนบทบาท/ห้องที่ปรึกษาของครูที่กำลังใช้งานอยู่ → ขอ token ใหม่จนสิทธิ์ตรงกับข้อมูลครู
  * (เซิร์ฟเวอร์ตั้ง claims หลังบันทึกเอกสารครูเล็กน้อย จึงลองซ้ำ) ครูไม่ต้องออกจากระบบแล้วเข้าใหม่
+ * ทุกครั้งที่เรียกจะยกเลิกการลองซ้ำรอบก่อน
  */
-async function refreshTeacherClaims(user, t) {
+async function refreshTeacherClaims(uid, t) {
   if (t.active === false) return;
-  const want = claimKey(t.roles, t.homeroomClasses);
-  if (claimKey(state.claims.roles, state.claims.hc) === want) return;
+  const want = teacherKey({ roles: t.roles, hc: t.homeroomClasses });
   const run = ++claimRun;
-  for (let i = 0; i < 6; i++) {
-    if (run !== claimRun || auth.currentUser !== user) return;
-    const c = (await user.getIdTokenResult(true).catch(() => null))?.claims;
-    if (c && claimKey(c.roles, c.hc) === want) {
-      state.claims = c;
-      state.roles = c.roles ?? [];
+  if (teacherKey(state.claims) === want) return;
+  const live = () => run === claimRun && auth.currentUser?.uid === uid;
+  for (let i = 0; i < 6 && live(); i++) {
+    const c = (await auth.currentUser.getIdTokenResult(true).catch(() => null))?.claims;
+    if (!live()) return;
+    if (c && teacherKey(c) === want) {
+      applyClaims(c);
       return;
     }
-    await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+    await sleep(1000 * (i + 1));
+  }
+}
+
+/**
+ * ผู้ดูแลระบบย้ายห้องนักเรียนที่กำลังใช้งานอยู่ → ขอ token ใหม่จากเซิร์ฟเวอร์ (ตามข้อมูลล่าสุด)
+ * หน้ากิจกรรม/คำร้องจึงโหลดของห้องใหม่ทันทีโดยไม่ต้องออกจากระบบ
+ * (ใช้ token ใหม่แทนการรีเฟรช เพราะเซสชันที่เข้าระบบก่อนรุ่นนี้ฝังห้องเดิมไว้ในเซสชัน รีเฟรชแล้วห้องไม่เปลี่ยน)
+ */
+async function refreshStudentClaims(uid, s) {
+  if (!s.classId || (s.status ?? "active") !== "active") return;
+  const want = studentKey({ classId: s.classId, grade: s.gradeLevel });
+  const run = ++claimRun;
+  if (studentKey(state.claims) === want) return;
+  const live = () => run === claimRun && auth.currentUser?.uid === uid;
+  for (let i = 0; i < 3 && live(); i++) {
+    const r = await call("renewStudentToken", {}).catch(() => null);
+    if (!live()) return;
+    if (r?.token) {
+      const cred = await signInWithCustomToken(auth, r.token).catch(() => null);
+      const c = cred ? (await cred.user.getIdTokenResult().catch(() => null))?.claims : null;
+      if (!live()) return;
+      if (c && studentKey(c) === want) {
+        state.user = auth.currentUser;
+        const before = applyClaims(c);
+        if (before.classId && before.classId !== c.classId) toast(`ห้องเรียนของคุณเปลี่ยนเป็น ${classLabel(c.classId)} แล้ว`, "info", 6000);
+        return;
+      }
+    }
+    await sleep(2000 * (i + 1));
   }
 }
 
@@ -208,14 +249,24 @@ async function afterSignIn(user) {
     );
   }
   if (state.kind === "student") {
-    unsubs.push(onSnapshot(doc(db, `students/${claims.sid}`), (s) => (state.student = s.exists() ? { id: s.id, ...s.data() } : null), () => undefined));
+    unsubs.push(
+      onSnapshot(
+        doc(db, `students/${claims.sid}`),
+        (s) => {
+          state.student = s.exists() ? { id: s.id, ...s.data() } : null;
+          // ตรวจกับข้อมูลจริงจากเซิร์ฟเวอร์เท่านั้น (ข้อมูลในแคชของเครื่องอาจเป็นห้องเดิม)
+          if (state.student && !s.metadata.fromCache) refreshStudentClaims(user.uid, state.student);
+        },
+        () => undefined,
+      ),
+    );
   } else if (state.kind === "teacher" && claims.tid) {
     unsubs.push(
       onSnapshot(
         doc(db, `teachers/${claims.tid}`),
         (s) => {
           state.teacher = s.exists() ? { id: s.id, ...s.data() } : null;
-          if (state.teacher) refreshTeacherClaims(user, state.teacher);
+          if (state.teacher) refreshTeacherClaims(user.uid, state.teacher);
         },
         () => undefined,
       ),

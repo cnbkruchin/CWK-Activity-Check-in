@@ -151,6 +151,11 @@ async function cancel(r) {
 }
 
 watch(tab, (t) => t === "list" && loadMine());
+// ผู้ดูแลระบบย้ายห้องระหว่างใช้งาน → รายการกิจกรรมที่ยื่นคำร้องได้เป็นของห้องใหม่
+watch(
+  () => state.claims.classId,
+  () => loadActivities().catch((e) => toast(errorText(e), "bad")),
+);
 onMounted(async () => {
   try {
     await loadActivities();

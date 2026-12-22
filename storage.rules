@@ -9,6 +9,9 @@ service firebase.storage {
     function sid() { return request.auth.token.get('sid', ''); }
     function isStudent() { return hasAnyRole(['student']) && sid() != ''; }
     function isKiosk() { return signedIn() && request.auth.token.get('kiosk', '') != ''; }
+    // iPad ที่ใช้งานอยู่และ token มาจากการจับคู่ครั้งล่าสุด
+    function kioskOk(k) { return k.get('status', '') == 'active' && k.get('pairGen', 0) == request.auth.token.get('kg', 0); }
+    function liveKiosk() { return isKiosk() && kioskOk(firestore.get(/databases/(default)/documents/kiosks/$(request.auth.token.kiosk)).data); }
     function isStaff() { return hasAnyRole(['homeroom', 'activity_owner', 'affairs', 'executive', 'admin']); }
     function studentClass(studentId) {
       return firestore.get(/databases/(default)/documents/students/$(studentId)).data.classId;
@@ -21,7 +24,7 @@ service firebase.storage {
     match /faces/{studentId}/{file} {
       allow read: if (isStudent() && sid() == studentId)
         || hasAnyRole(['affairs', 'admin', 'activity_owner'])
-        || isKiosk()
+        || liveKiosk()
         || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
       allow write: if false;
     }

@@ -7,7 +7,7 @@ import { ctxOf, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { normalizeBirthDate, verifyBirthDate, verifySecret } from "../lib/birthdate";
 import { normalizeNationalId } from "../lib/nationalId";
 import { issueStudentToken, syncTeacherClaims, teacherClaims } from "../lib/claims";
-import { obj, RE, str } from "../lib/validate";
+import { arabicDigits, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
 
@@ -56,7 +56,8 @@ interface StudentProof {
  * นับครั้งผิดรวมกันทั้งสองวิธี (5 ครั้ง ล็อก 15 นาที) และไม่บอกว่าผิดที่รหัสหรือรหัสผ่าน
  */
 async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentProof): Promise<{ id: string; data: StudentDoc }> {
-  const studentId = str(studentIdRaw, "รหัสประจำตัวนักเรียน", { pattern: RE.studentId, max: 15 });
+  // รับเลขไทยจากแป้นพิมพ์ภาษาไทยบนมือถือ (๑๐๐๐๑ → 10001)
+  const studentId = str(typeof studentIdRaw === "string" ? arabicDigits(studentIdRaw).trim() : studentIdRaw, "รหัสประจำตัวนักเรียน", { pattern: RE.studentId, max: 15 });
   const byNationalId = proof.nationalId !== undefined && proof.nationalId !== null && proof.nationalId !== "";
   if (!byNationalId && (proof.birthDate === undefined || proof.birthDate === null || proof.birthDate === "")) {
     fail("invalid-argument", "กรุณากรอกวันเกิด หรือเลขบัตรประจำตัวประชาชน");

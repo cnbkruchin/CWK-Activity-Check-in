@@ -15,6 +15,10 @@ describe("เลขบัตรประจำตัวประชาชน", (
     expect(normalizeNationalId(" 1 1008 00123 45 7 ")).toBe("1100800123457");
     expect(normalizeNationalId("１１００８００１２３４５７")).toBe("1100800123457");
   });
+  it("รับเลขไทย ๐–๙", () => {
+    expect(normalizeNationalId("๑-๑๐๐๘-๐๐๑๒๓-๔๕-๗")).toBe("1100800123457");
+  });
+
   it("ตัวเลขจาก Excel และเติมเลข 0 นำหน้าที่หายไป", () => {
     expect(normalizeNationalId(1100800123457)).toBe("1100800123457");
     expect(normalizeNationalId(560100123452)).toBe("0560100123452");

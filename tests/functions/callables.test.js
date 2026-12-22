@@ -412,6 +412,59 @@ describe("iPad ส่วนกลาง (รูปแบบ D)", () => {
     await affairs.call("revokeKiosk", { kioskId: created.kioskId, reason: "ทดสอบยกเลิก" });
     await expectError(kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "246810" }), /ถูกยกเลิก/);
   });
+
+  it("ใช้เครื่องเดิมได้ แต่ทุกการจับคู่ต้องใช้รหัสที่ออกใหม่ และเซสชันเดิมหลุดทันที", async () => {
+    const pairWith = async (code) => {
+      const keys = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      const jwk = await webcrypto.subtle.exportKey("jwk", keys.publicKey);
+      return (await clientFor()).call("kioskPair", { code, publicKeyJwk: jwk, deviceLabel: "iPad เครื่องเดิม" });
+    };
+    const anon = await clientFor();
+    const c1 = await affairs.call("createKiosk", { name: "iPad-R1", exitPin: "1234" });
+    expect(c1.pairGen).toBe(0);
+    // ออกรหัสใหม่ → รหัสเดิมที่ยังไม่ได้ใช้ถูกยกเลิก (ใช้ได้เฉพาะรหัสล่าสุด)
+    const c2 = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    expect(c2.code).not.toBe(c1.code);
+    await expectError(pairWith(c1.code), /ถูกแทนที่ด้วยรหัสใหม่/);
+    const p1 = await pairWith(c2.code);
+    expect(p1.pairGen).toBe(1);
+    await expectError(pairWith(c2.code), /ถูกใช้ไปแล้ว/);
+    const dev1 = await clientFor(p1.token);
+    expect((await dev1.auth.currentUser.getIdTokenResult()).claims.kg).toBe(1);
+    await expectError(dev1.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+
+    // จับคู่เครื่องเดิมอีกครั้งด้วยรหัสใหม่ (เปลี่ยน PIN ออกด้วย) → เซสชันจากรอบก่อนใช้ไม่ได้ทันที
+    const c3 = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId, exitPin: "8642" });
+    expect((await adb.doc(`kiosks/${c1.kioskId}`).get()).get("status")).toBe("active"); // เครื่องเดิมทำงานต่อได้จนกว่าจะจับคู่ใหม่
+    const p2 = await pairWith(c3.code);
+    expect(p2.pairGen).toBe(2);
+    expect(p2.exitPin.hash).not.toBe(p1.exitPin.hash);
+    await expectError(dev1.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /ถูกจับคู่ใหม่แล้ว/);
+    const dev2 = await clientFor(p2.token);
+    await expectError(dev2.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+
+    // ยกเลิกเครื่อง: รหัสที่ค้างอยู่ใช้ไม่ได้ / สร้างชื่อซ้ำไม่ได้แต่ใช้เครื่องเดิมอีกครั้งได้
+    const pending = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    await affairs.call("revokeKiosk", { kioskId: c1.kioskId, reason: "ส่งซ่อม" });
+    await expectError(pairWith(pending.code), /ถูกแทนที่ด้วยรหัสใหม่|ถูกใช้ไปแล้ว/);
+    await expectError(affairs.call("createKiosk", { name: "iPad-R1", exitPin: "1234" }), /ใช้เครื่องเดิมอีกครั้ง/);
+    const again = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    expect(again.reactivated).toBe(true);
+    expect((await adb.doc(`kiosks/${c1.kioskId}`).get()).get("status")).toBe("unpaired");
+    const p3 = await pairWith(again.code);
+    expect(p3.pairGen).toBe(3);
+    const k = (await adb.doc(`kiosks/${c1.kioskId}`).get()).data();
+    expect(k).toMatchObject({ status: "active", pairGen: 3, deviceLabel: "iPad เครื่องเดิม" });
+    expect(k.pairing).toBeUndefined();
+    const dev3 = await clientFor(p3.token);
+    await expectError(dev3.call("kioskOpenActivity", { activityId: "act-out", pin: "000000" }), /PIN ไม่ถูกต้อง/);
+    expect((await adb.collection("kioskPairings").where("kioskId", "==", c1.kioskId).get()).size).toBe(0);
+    // รหัสหมดอายุ
+    const old = await affairs.call("newKioskPairingCode", { kioskId: c1.kioskId });
+    await adb.doc(`kioskPairings/${old.code}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await expectError(pairWith(old.code), /หมดอายุ/);
+    await expectError(anon.call("kioskPair", { code: old.code, publicKeyJwk: {} }), /กุญแจของเครื่องไม่ถูกต้อง/);
+  }, 120_000);
 });
 
 describe("ความยินยอมและข้อมูลใบหน้า (PDPA)", () => {
@@ -494,6 +547,38 @@ describe("บัญชีครูและครูที่ปรึกษา"
     await affairs.call("upsertTeacher", { id: somsriId, name: "นางสาวสมศรี ใจดี", email: "somsri@demo-cwk.test", roles: ["homeroom"], homeroomClasses: ["m1-2"], active: false });
     expect((await adb.doc("classes/m1-2").get()).get("advisors")).toEqual([{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }]);
   });
+
+  it("ห้องไม่หาย: เลขไทยนำเข้าได้ ห้องที่พิมพ์ผิดแก้ด้วยการนำเข้าซ้ำแล้วห้องว่างหายไป และเพิ่มห้องใหม่ด้วยการกำหนดครูที่ปรึกษา", async () => {
+    const row = (over) => ({ row: 2, studentId: "๗๐๐๐๑", gradeLevel: "ม.๕", room: "๙", number: "๑", prefix: "ด.ญ.", firstName: "เลขไทย", lastName: "ทดสอบ", birthDate: "๐๒/๑๑/๒๕๕๒", ...over });
+    const imp = await affairs.call("importStudents", { rows: [row()] });
+    expect(imp).toMatchObject({ created: 1, moved: 0, errors: [] });
+    expect((await adb.doc("students/70001").get()).data()).toMatchObject({ classId: "m5-9", gradeLevel: 5, room: 9, number: 1 });
+    expect((await adb.doc("classes/m5-9").get()).get("studentCount")).toBe(1);
+    // นักเรียนพิมพ์รหัสด้วยแป้นเลขไทยบนมือถือได้
+    const anon = await clientFor();
+    await anon.call("studentLogin", { studentId: "๗๐๐๐๑", birthDate: "02/11/2552" });
+
+    // เดิมห้อง "1/3" ถูกอ่านเป็นห้อง 13 → นักเรียนไปอยู่ห้องที่ไม่มีจริง
+    await affairs.call("importStudents", { rows: [row({ studentId: "70002", room: 13, number: 2, firstName: "ห้องผิด" })] });
+    expect((await adb.doc("classes/m5-13").get()).get("studentCount")).toBe(1);
+    // นำเข้าไฟล์ที่แก้แล้ว → ย้ายกลับห้องที่ถูก และห้องที่ผิดถูกลบออกจากรายการ
+    const fix = await affairs.call("importStudents", { rows: [row({ studentId: "70002", number: 2, firstName: "ห้องผิด" })] });
+    expect(fix).toMatchObject({ updated: 1, moved: 1, errors: [] });
+    expect((await adb.doc("classes/m5-13").get()).exists).toBe(false);
+    expect((await adb.doc("classes/m5-9").get()).get("studentCount")).toBe(2);
+
+    // เพิ่มห้องที่ยังไม่มีนักเรียน (ม.5/8) ด้วยการกำหนดครูที่ปรึกษา → ห้องแสดงในระบบ
+    await affairs.call("setClassAdvisors", { classId: "m5-8", teacherIds: ["t-owner"] });
+    expect((await adb.doc("classes/m5-8").get()).data()).toMatchObject({ label: "ม.5/8", advisors: [{ id: "t-owner", name: "ครูผู้รับผิดชอบ" }] });
+    expect((await aauth.getUser("uid-t-owner")).customClaims.hc).toEqual(["m1-1", "m1-2", "m5-8"]);
+    // เอาครูออกจากห้องที่ไม่มีนักเรียน → ห้องว่างหายไป · ห้องที่มีนักเรียนยังอยู่แม้ไม่มีครูที่ปรึกษา
+    await affairs.call("setClassAdvisors", { classId: "m5-8", teacherIds: [] });
+    expect((await adb.doc("classes/m5-8").get()).exists).toBe(false);
+    await affairs.call("setClassAdvisors", { classId: "m5-9", teacherIds: ["t-owner"] });
+    await affairs.call("setClassAdvisors", { classId: "m5-9", teacherIds: [] });
+    expect((await adb.doc("classes/m5-9").get()).data()).toMatchObject({ studentCount: 2, advisors: [] });
+    expect((await adb.doc("teachers/t-owner").get()).get("homeroomClasses")).toEqual(["m1-1", "m1-2"]);
+  }, 120_000);
 });
 
 describe("กลุ่มเป้าหมายและครูผู้รับผิดชอบหลายคน", () => {

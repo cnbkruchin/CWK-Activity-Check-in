@@ -77,6 +77,8 @@ beforeEach(async () => {
     await setDoc(doc(db, "auditLogs/a1"), { action: "x" });
     await setDoc(doc(db, "kiosks/ipad-01"), { name: "iPad-01", status: "active", stats: {} });
     await setDoc(doc(db, "kiosks/ipad-02"), { name: "iPad-02", status: "active", stats: {} });
+    // จับคู่ใหม่มาแล้ว 3 รอบ (token ที่ใช้ได้ต้องมี kg = 3)
+    await setDoc(doc(db, "kiosks/ipad-03"), { name: "iPad-03", status: "active", pairGen: 3, stats: {} });
     await setDoc(doc(db, "deviceRequests/10001"), { studentId: "10001", classId: "m1-1", status: "pending" });
   });
 });
@@ -264,6 +266,15 @@ describe("iPad ส่วนกลาง (kiosk)", () => {
     await assertFails(updateDoc(doc(db, "kiosks/ipad-01"), { status: "revoked" }));
     await assertFails(updateDoc(doc(db, "kiosks/ipad-01"), { stats: { hacked: true } }));
     await assertFails(updateDoc(doc(db, "kiosks/ipad-02"), { stats: { queue: 1 } }));
+  });
+  it("token จากการจับคู่ครั้งก่อนใช้ไม่ได้ทันทีหลังจับคู่ใหม่ (แต่ยังอ่านเอกสารเครื่องเพื่อรีเซ็ตตัวเองได้)", async () => {
+    const latest = as("kiosk_ipad-03", { roles: ["kiosk"], kiosk: "ipad-03", kg: 3 });
+    await assertSucceeds(getDoc(doc(latest, "activities/act1")));
+    await assertSucceeds(updateDoc(doc(latest, "kiosks/ipad-03"), { stats: { queue: 1 } }));
+    const stale = as("kiosk_ipad-03", { roles: ["kiosk"], kiosk: "ipad-03", kg: 2 });
+    await assertFails(getDoc(doc(stale, "activities/act1")));
+    await assertFails(updateDoc(doc(stale, "kiosks/ipad-03"), { stats: { queue: 2 } }));
+    await assertSucceeds(getDoc(doc(stale, "kiosks/ipad-03")));
   });
   it("อ่านข้อมูลนักเรียนและการเข้าร่วมไม่ได้โดยตรง", async () => {
     const db = as("kiosk_ipad-01", KIOSK);

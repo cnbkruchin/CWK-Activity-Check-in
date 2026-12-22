@@ -44,7 +44,19 @@
 
 ## 2. ตั้ง Repository variables (ค่า Firebase ของเว็บ)
 
-GitHub → **Settings → Secrets and variables → Actions → แท็บ Variables → New repository variable**
+### วิธีง่าย: คำสั่งเดียวบน Cloud Shell (แนะนำ)
+
+หลังรันคำสั่งติดตั้งบน Cloud Shell แล้ว (ตัวติดตั้งเก็บค่า Firebase ของเว็บไว้ให้) วางคำสั่งนี้ใน Cloud Shell ของโปรเจกต์เดิม:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Check-in/main/scripts/pages-setup.sh)
+```
+
+สคริปต์จะ (1) อ่านค่า Firebase ของเว็บ (2) ให้เข้าสู่ระบบ GitHub ครั้งเดียว — แสดงรหัส 8 ตัว ให้เปิด <https://github.com/login/device> ใส่รหัสแล้วกด **Authorize** ด้วยบัญชีเจ้าของ repo (3) ตั้ง Variables ทั้งหมดในตารางด้านล่าง (`VITE_FIREBASE_AUTH_DOMAIN` = `<project-id>.firebaseapp.com`) (4) เพิ่ม `cnbkruchin.github.io` ใน Firebase Authentication → Authorized domains และสั่ง build/deploy GitHub Pages ใหม่
+
+### ตั้งเองทีละตัว
+
+GitHub → **Settings → Secrets and variables → Actions → แท็บ Variables → New repository variable** (ต้องเป็นแท็บ **Variables** ส่วน **Repository variables** ไม่ใช่ Secrets หรือ Environment variables)
 
 | ชื่อ | ค่า | จำเป็น |
 | --- | --- | --- |

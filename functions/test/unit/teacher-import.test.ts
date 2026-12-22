@@ -18,6 +18,9 @@ describe("อ่านห้องที่ปรึกษา", () => {
     expect(parseClassId("ม 2/10")).toBe("m2-10");
     expect(parseClassId("3/4")).toBe("m3-4");
     expect(parseClassId("m6-2")).toBe("m6-2");
+    expect(parseClassId("ม.๑/๓")).toBe("m1-3");
+    expect(parseClassId("ม. 1 / 3")).toBe("m1-3");
+    expect(parseClassId("มัธยมศึกษาปีที่ 1/3")).toBe("m1-3");
     expect(parseClassId("ม.7/1")).toBeNull();
     expect(parseClassId("ม.1/0")).toBeNull();
   });

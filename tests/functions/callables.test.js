@@ -561,9 +561,25 @@ describe("บัญชีครูและครูที่ปรึกษา"
     // เดิมห้อง "1/3" ถูกอ่านเป็นห้อง 13 → นักเรียนไปอยู่ห้องที่ไม่มีจริง
     await affairs.call("importStudents", { rows: [row({ studentId: "70002", room: 13, number: 2, firstName: "ห้องผิด" })] });
     expect((await adb.doc("classes/m5-13").get()).get("studentCount")).toBe(1);
+    // นักเรียนเข้าระบบตอนอยู่ห้องผิด: token ไม่ฝังห้อง (ห้องมาจากบัญชี จึงเปลี่ยนตามได้)
+    const { token } = await (await clientFor()).call("studentLogin", { studentId: "70002", birthDate: "02/11/2552" });
+    expect(JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).claims).toBeUndefined();
+    const stuNew = await clientFor(token);
+    expect((await stuNew.auth.currentUser.getIdTokenResult()).claims).toMatchObject({ classId: "m5-13", grade: 5 });
+    // เซสชันแบบเดิม (ก่อนรุ่นนี้) ที่ฝังห้องไว้ใน token
+    const stuOld = await clientFor(await aauth.createCustomToken("stu_70002", { roles: ["student"], sid: "70002", classId: "m5-13", grade: 5 }));
     // นำเข้าไฟล์ที่แก้แล้ว → ย้ายกลับห้องที่ถูก และห้องที่ผิดถูกลบออกจากรายการ
     const fix = await affairs.call("importStudents", { rows: [row({ studentId: "70002", number: 2, firstName: "ห้องผิด" })] });
     expect(fix).toMatchObject({ updated: 1, moved: 1, errors: [] });
+    expect((await aauth.getUser("stu_70002")).customClaims).toMatchObject({ classId: "m5-9", grade: 5 });
+    // นักเรียนที่กำลังใช้งาน: รีเฟรช token ได้ห้องใหม่ทันที ไม่ต้องออกจากระบบ
+    expect((await stuNew.auth.currentUser.getIdTokenResult(true)).claims).toMatchObject({ classId: "m5-9", grade: 5 });
+    // เซสชันแบบเดิมรีเฟรชแล้วยังเป็นห้องเดิม → แอปขอ token ใหม่จากเซิร์ฟเวอร์
+    expect((await stuOld.auth.currentUser.getIdTokenResult(true)).claims.classId).toBe("m5-13");
+    const renewed = await clientFor((await stuOld.call("renewStudentToken", {})).token);
+    expect((await renewed.auth.currentUser.getIdTokenResult()).claims).toMatchObject({ sid: "70002", classId: "m5-9", grade: 5 });
+    await expectError(affairs.call("renewStudentToken", {}), /สิทธิ์/);
+    await expectError((await clientFor()).call("renewStudentToken", {}));
     expect((await adb.doc("classes/m5-13").get()).exists).toBe(false);
     expect((await adb.doc("classes/m5-9").get()).get("studentCount")).toBe(2);
 

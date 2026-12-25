@@ -36,7 +36,9 @@ export async function issueStudentToken(studentId: string, s: StudentDoc): Promi
     await auth.setCustomUserClaims(uid, claims);
   }
   if (s.uid !== uid) await db.doc(`students/${studentId}`).update({ uid });
-  return auth.createCustomToken(uid, claims);
+  // ไม่ใส่ claims ใน custom token: claims ที่ฝังใน token จะติดไปกับเซสชันและทับค่าที่ตั้งภายหลัง
+  // (นักเรียนที่ถูกย้ายห้องจะได้ห้องเดิมตลอดจนออกจากระบบ) · token แรกได้ claims จากบัญชีที่ตั้งไว้ด้านบนอยู่แล้ว
+  return auth.createCustomToken(uid);
 }
 
 /** อัปเดต claims ของนักเรียนเมื่อย้ายห้อง (ถ้ามีบัญชีแล้ว) */

@@ -46,7 +46,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import QRCode from "qrcode";
 import { doc, getDoc } from "firebase/firestore";
@@ -64,12 +64,22 @@ const cardErr = ref("");
 const busy = ref(false);
 const advisors = ref([]);
 
-onMounted(async () => {
-  if (s.value?.classId) {
-    getDoc(doc(db, `classes/${s.value.classId}`))
-      .then((d) => (advisors.value = d.get("advisors") ?? []))
+// ครูที่ปรึกษาตามห้องปัจจุบัน (โหลดใหม่เมื่อข้อมูลนักเรียนมาถึงหรือถูกย้ายห้อง)
+watch(
+  () => s.value?.classId,
+  (cid) => {
+    advisors.value = [];
+    if (!cid) return;
+    getDoc(doc(db, `classes/${cid}`))
+      .then((d) => {
+        if (s.value?.classId === cid) advisors.value = d.get("advisors") ?? [];
+      })
       .catch(() => undefined);
-  }
+  },
+  { immediate: true },
+);
+
+onMounted(async () => {
   try {
     const { cards } = await call("getStudentCards", {});
     await QRCode.toCanvas(qrCanvas.value, cards[0].token, { width: 260, margin: 2, errorCorrectionLevel: "M" });

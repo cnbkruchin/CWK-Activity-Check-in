@@ -4,7 +4,7 @@
  */
 import "./config";
 
-export { studentLogin, resolveLogin, linkPersonalEmail, unlinkPersonalEmail } from "./handlers/auth";
+export { studentLogin, renewStudentToken, resolveLogin, linkPersonalEmail, unlinkPersonalEmail } from "./handlers/auth";
 export { registerSession, endSession, requestDeviceTransfer, reviewDeviceTransfer, resetStudentDevice } from "./handlers/sessions";
 export { submitConsent, enrollFace, reviewFace, withdrawConsent } from "./handlers/face";
 export {

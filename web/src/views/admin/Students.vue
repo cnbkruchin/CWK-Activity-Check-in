@@ -13,6 +13,10 @@
         · ระบบจะแสดงว่านักเรียนแต่ละห้องจะไปอยู่ห้องไหน<strong>ก่อน</strong>กดนำเข้า
       </p>
       <p class="small muted">
+        <strong>วันเกิด</strong> ใช้คอลัมน์ประเภทวันที่ของ Excel หรือข้อความก็ได้ เช่น <code>15/03/2556</code>, <code>15/3/56</code>, <code>15/03/2013</code>, <code>2013-03-15</code>, <code>15 มี.ค. 2556</code>
+        (ไฟล์ .xlsx และ .csv) · ตรวจวันเกิดในตารางตัวอย่างก่อนกดนำเข้า — แถวที่อ่านไม่ได้จะไม่ถูกนำเข้า
+      </p>
+      <p class="small muted">
         <strong>เลขบัตรประจำตัวประชาชน</strong> (ไม่บังคับ) ใช้เป็นรหัสผ่านทางเลือกให้นักเรียนเข้าสู่ระบบด้วย “รหัสนักเรียน + เลขบัตรประชาชน”
         · ระบบตรวจหลักตรวจสอบ 13 หลัก และ<strong>ไม่เก็บเลขจริง</strong> (เก็บเฉพาะค่าแฮชที่ถอดกลับไม่ได้) · เว้นว่าง = คงค่าเดิม
         · นักเรียนที่ไม่มีเลขประจำตัวประชาชนใช้รหัส G ได้ · ตั้งรูปแบบเซลล์เป็น “ข้อความ” ใน Excel เพื่อไม่ให้เลข 0 นำหน้าหาย
@@ -36,6 +40,13 @@
           <strong>ชั้น/ห้องไม่ถูกต้อง {{ classErrors.length }} แถว</strong> (แถวเหล่านี้จะไม่ถูกนำเข้า แก้ไฟล์แล้วนำเข้าใหม่ได้)
           <ul><li v-for="r in classErrors.slice(0, 10)" :key="r.row">แถว {{ r.row }} ({{ r.studentId }}): {{ r.classError }}</li></ul>
         </div>
+        <div v-if="birthErrors.length" class="alert bad small">
+          <strong>วันเกิดอ่านไม่ได้ {{ birthErrors.length }} แถว</strong> (แถวเหล่านี้จะไม่ถูกนำเข้า แก้ไฟล์แล้วนำเข้าใหม่ได้)
+          <ul><li v-for="r in birthErrors.slice(0, 10)" :key="r.row">แถว {{ r.row }} ({{ r.studentId }}): {{ r.birthError }}</li></ul>
+        </div>
+        <p v-if="dateOrder === 'mdy'" class="small alert warn">
+          วันเกิดในไฟล์นี้เป็นแบบ <strong>เดือน/วัน/ปี</strong> (เช่น 3/15/2013 ตามการตั้งค่าภาษาอังกฤษของ Excel) ระบบอ่านเป็นวัน/เดือน/ปีให้แล้ว — ตรวจวันเกิดในตารางตัวอย่างก่อนกดนำเข้า
+        </p>
         <div v-if="checking" class="small muted">กำลังตรวจกับรายชื่อนักเรียนเดิม…</div>
         <div v-else-if="changes.moved.length || changes.renamed.length" class="alert warn small">
           <template v-if="changes.moved.length">
@@ -51,12 +62,14 @@
           <table>
             <thead><tr><th>แถว</th><th>รหัส</th><th>เลขบัตร ปชช.</th><th>ชื่อ</th><th>ชั้น/ห้อง</th><th>เลขที่</th><th>วันเกิด</th><th>อีเมล</th></tr></thead>
             <tbody>
-              <tr v-for="r in previewRows" :key="r.row" :class="{ 'row-bad': r.classError }">
+              <tr v-for="r in previewRows" :key="r.row" :class="{ 'row-bad': r.classError || r.birthError }">
                 <td>{{ r.row }}</td><td>{{ r.studentId }}</td>
                 <td class="nowrap"><span v-if="r.nidState === 'ok'">{{ r.nidMasked }}</span><span v-else-if="r.nidState === 'bad'" class="badge bad">ไม่ถูกต้อง</span><span v-else class="muted">—</span></td>
                 <td>{{ r.prefix }}{{ r.firstName }} {{ r.lastName }}</td>
                 <td class="nowrap"><span v-if="r.classError" class="badge bad" :title="r.classError">ไม่ถูกต้อง</span><template v-else>{{ classLabel(r.classId) }}</template></td>
-                <td>{{ r.number }}</td><td>{{ r.birthDate }}</td><td>{{ r.schoolEmail }}</td>
+                <td>{{ r.number }}</td>
+                <td class="nowrap" :title="`ในไฟล์: ${r.birthRaw}`"><span v-if="r.birthError" class="badge bad" :title="r.birthError">ไม่ถูกต้อง</span><template v-else>{{ thaiDate(r.birthDate) }}</template></td>
+                <td>{{ r.schoolEmail }}</td>
               </tr>
             </tbody>
           </table>
@@ -112,6 +125,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, studentsByIds, studentsOfClasses } from "../../lib/data";
 import { arabicDigits, parseClassCells } from "../../lib/classes";
+import { decodeCsv, detectDateOrder, parseBirthDate, thaiDate } from "../../lib/birthdate";
 import { classLabel, classSort, FACE_STATUS_LABEL } from "../../lib/labels";
 import { askReason, toast } from "../../lib/toast";
 import { isBlankNationalId, maskNationalId, normalizeNationalId } from "../../lib/nationalId";
@@ -142,8 +156,11 @@ const selected = ref([]);
 const showInactive = ref(false);
 const checking = ref(false);
 const changes = ref({ moved: [], renamed: [] });
-const validRows = computed(() => rows.value.filter((r) => !r.classError));
+const dateOrder = ref("dmy");
+const validRows = computed(() => rows.value.filter((r) => !r.classError && !r.birthError));
 const classErrors = computed(() => rows.value.filter((r) => r.classError));
+const birthErrors = computed(() => rows.value.filter((r) => r.birthError));
+const badRows = computed(() => rows.value.filter((r) => r.classError || r.birthError));
 const classSummary = computed(() => {
   const known = new Set(classes.value.map((c) => c.id));
   const m = new Map();
@@ -152,7 +169,7 @@ const classSummary = computed(() => {
 });
 const newClasses = computed(() => classSummary.value.filter((c) => c.isNew).map((c) => c.classId));
 /** แสดงแถวที่มีปัญหาก่อน แล้วตามด้วยตัวอย่างแถวปกติ */
-const previewRows = computed(() => [...classErrors.value.slice(0, 5), ...validRows.value.slice(0, 8)]);
+const previewRows = computed(() => [...badRows.value.slice(0, 5), ...validRows.value.slice(0, 8)]);
 const nidStats = computed(() => {
   const bad = rows.value.filter((r) => r.nidState === "bad");
   return { ok: rows.value.filter((r) => r.nidState === "ok").length, bad: bad.length, badRows: bad.map((r) => r.row) };
@@ -167,7 +184,11 @@ async function readFile(ev) {
   report.value = null;
   try {
     const XLSX = await import("xlsx");
-    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+    const bytes = await file.arrayBuffer();
+    // CSV: อ่านทุกช่องเป็นข้อความตามที่เห็นในไฟล์ (ไม่ให้ไลบรารีเดาวันที่แบบเดือน/วัน/ปี ของสหรัฐฯ
+    // ซึ่งทำให้ 05/03/2556 กลายเป็น 3 พ.ค. หรือห้อง 1/3 กลายเป็นวันที่ และไม่ตัดเลข 0 นำหน้า)
+    const isCsv = /\.csv$/i.test(file.name) || /csv|text\/plain/i.test(file.type);
+    const wb = isCsv ? XLSX.read(decodeCsv(bytes), { type: "string", raw: true }) : XLSX.read(bytes, { type: "array", cellDates: false });
     const ws = wb.Sheets[wb.SheetNames[0]];
     const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
     const headerIdx = aoa.findIndex((r) => r.some((c) => HEADERS.studentId.map(norm).includes(norm(c))));
@@ -183,11 +204,14 @@ async function readFile(ev) {
     if (missing.length) throw new Error(`ไม่พบคอลัมน์: ${missing.join(", ")}`);
     const at = (r, k) => (col[k] >= 0 ? r[col[k]] ?? "" : "");
     const text = (v) => arabicDigits(v).trim();
-    rows.value = aoa
-      .slice(headerIdx + 1)
+    const body = aoa.slice(headerIdx + 1);
+    dateOrder.value = detectDateOrder(body.map((r) => at(r, "birthDate")));
+    rows.value = body
       .map((r, i) => {
         const cls = parseClassCells({ grade: at(r, "gradeLevel"), room: at(r, "room"), combined: at(r, "classCombined") });
         const birth = at(r, "birthDate");
+        const birthRaw = String(birth ?? "").trim();
+        const birthIso = parseBirthDate(birth, dateOrder.value);
         return {
           row: headerIdx + i + 2,
           studentId: text(at(r, "studentId")),
@@ -199,7 +223,9 @@ async function readFile(ev) {
           classId: cls.classId ?? "",
           classError: cls.error ?? "",
           number: Number(text(at(r, "number"))),
-          birthDate: typeof birth === "string" ? text(birth) : birth,
+          birthDate: birthIso ?? "",
+          birthRaw,
+          birthError: birthIso ? "" : birthRaw ? `วันเกิด “${birthRaw}” อ่านไม่ได้ (ใช้ วว/ดด/ปปปป เช่น 15/03/2556)` : "ไม่มีวันเกิด",
           schoolEmail: String(at(r, "schoolEmail")).trim(),
           nationalId: at(r, "nationalId"),
         };
@@ -256,11 +282,11 @@ async function upload() {
   progress.value = 0;
   const list = validRows.value;
   const imported = classSummary.value.map((c) => c.classId);
-  const total = { created: 0, updated: 0, moved: 0, nationalIds: 0, classes: imported, errors: classErrors.value.map((r) => ({ row: r.row, message: r.classError })) };
+  const total = { created: 0, updated: 0, moved: 0, nationalIds: 0, classes: imported, errors: badRows.value.map((r) => ({ row: r.row, message: [r.classError, r.birthError].filter(Boolean).join(" · ") })) };
   try {
     for (let i = 0; i < list.length; i += 300) {
       // ส่งเฉพาะฟิลด์ที่ Cloud Function ใช้ (ไม่ส่งค่าที่ใช้แสดงผล)
-      const chunk = list.slice(i, i + 300).map(({ nidState, nidMasked, classId: _c, classError, ...r }) => r); // eslint-disable-line no-unused-vars
+      const chunk = list.slice(i, i + 300).map(({ nidState, nidMasked, classId: _c, classError, birthRaw, birthError, ...r }) => r); // eslint-disable-line no-unused-vars
       const r = await call("importStudents", { rows: chunk }, { timeout: 540_000 });
       total.created += r.created;
       total.updated += r.updated;

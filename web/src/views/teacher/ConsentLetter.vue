@@ -87,7 +87,8 @@ import { loadClasses, studentsOfClasses } from "../../lib/data";
 import { call, errorText } from "../../lib/api";
 import { classLabel } from "../../lib/labels";
 import { hasRole, state } from "../../lib/state";
-import { confirmBox, toast } from "../../lib/toast";
+import { confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const canEdit = computed(() => hasRole("affairs", "admin"));
 const letter = ref(null);
@@ -156,8 +157,8 @@ async function onEmblem(ev) {
   }
 }
 
-function resetText() {
-  if (confirmBox("เปลี่ยนเรื่อง ย่อหน้าเปิด และย่อหน้าปิด กลับเป็นข้อความมาตรฐาน?")) {
+async function resetText() {
+  if (await confirmBox("เรื่อง ย่อหน้าเปิด และย่อหน้าปิด จะกลับเป็นข้อความมาตรฐาน", { title: "ใช้ข้อความมาตรฐาน?", okText: "เปลี่ยน" })) {
     const { subject, opening, closing } = DEFAULT_LETTER;
     Object.assign(letter.value, { subject, opening, closing });
   }
@@ -176,7 +177,7 @@ async function print() {
 }
 
 const beforeUnload = (e) => dirty.value && e.preventDefault();
-onBeforeRouteLeave(() => !dirty.value || confirmBox("ยังไม่ได้บันทึกข้อความที่แก้ไข ต้องการทิ้งการแก้ไขหรือไม่?"));
+onBeforeRouteLeave(() => !dirty.value || confirmBox("ข้อความที่แก้ไขยังไม่ได้บันทึก", { title: "ออกโดยไม่บันทึก?", okText: "ทิ้งการแก้ไข", danger: true }));
 onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnload);
   try {

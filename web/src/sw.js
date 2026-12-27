@@ -36,6 +36,19 @@ registerRoute(
   }),
 );
 
+// หน้าครู/ผู้ดูแลระบบ ตัวสร้าง PDF/Excel แผนที่ กราฟ: เก็บเมื่อเปิดใช้ครั้งแรก (ชื่อไฟล์มี hash จึงไม่มีวันเก่า)
+registerRoute(
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith(at("assets/staff/")),
+  new CacheFirst({
+    cacheName: "staff-pages-v1",
+    // ต้องเป็นไฟล์ JS/CSS จริง: โฮสต์ตอบ index.html (200) แทนไฟล์ที่ถูกลบไปแล้วหลังติดตั้งเวอร์ชันใหม่
+    plugins: [
+      { cacheWillUpdate: async ({ response }) => (response.status === 200 && !/text\/html/.test(response.headers.get("content-type") ?? "") ? response : null) },
+      new ExpirationPlugin({ maxEntries: 120, maxAgeSeconds: 60 * DAY }),
+    ],
+  }),
+);
+
 // แผนที่ OpenStreetMap
 registerRoute(
   ({ url }) => url.hostname.endsWith("tile.openstreetmap.org"),

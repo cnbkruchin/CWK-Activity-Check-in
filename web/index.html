@@ -12,11 +12,20 @@
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%icons/favicon-32.png" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%icons/icon.svg" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
     <title>CWK Activity Check-in</title>
+    <style>
+      .splash { min-height: 100vh; min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; background: #f6f4f9; color: #6b6475; font: 17px "Sarabun", "Noto Sans Thai", system-ui, sans-serif; }
+      .splash i { width: 36px; height: 36px; box-sizing: border-box; border-radius: 50%; border: 4px solid #e4dfea; border-top-color: #5b2a86; animation: splash 0.9s linear infinite; }
+      @keyframes splash { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
     <noscript>กรุณาเปิดใช้งาน JavaScript เพื่อใช้ระบบเช็กอินกิจกรรม</noscript>
-    <div id="app"></div>
+    <div id="app">
+      <!-- แสดงทันทีระหว่างโหลดแอป -->
+      <div class="splash"><img src="%BASE_URL%icons/icon-192.png" alt="" width="96" height="96" /><i></i><span>กำลังเตรียมระบบ…</span></div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

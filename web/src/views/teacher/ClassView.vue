@@ -2,8 +2,8 @@
   <main class="container">
     <div class="row between">
       <h1>ห้อง {{ classLabel(classId) }}</h1>
-      <select v-if="myClasses.length > 1" v-model="selected" @change="$router.push(`/t/class/${selected}`)">
-        <option v-for="c in myClasses" :key="c" :value="c">{{ classLabel(c) }}</option>
+      <select v-if="classOptions.length > 1" v-model="selected" class="room-pick" aria-label="เลือกห้อง" @change="$router.push(`/t/class/${selected}`)">
+        <option v-for="c in classOptions" :key="c" :value="c">{{ classLabel(c) }}</option>
       </select>
     </div>
     <div class="tabs">
@@ -165,7 +165,8 @@
 
     <!-- อนุมัติใบหน้า -->
     <section v-if="tab === 'faces'">
-      <p v-if="!pendingFaces.length" class="muted">ไม่มีใบหน้ารออนุมัติ</p>
+      <p v-if="loadingStudents" class="center"><span class="spinner dark"></span></p>
+      <p v-else-if="!pendingFaces.length" class="muted">ไม่มีใบหน้ารออนุมัติ</p>
       <div class="grid-2">
         <article v-for="s in pendingFaces" :key="s.studentId" class="card row">
           <img :src="thumbs[s.studentId]" alt="ภาพย่อใบหน้า" class="thumb" />
@@ -183,7 +184,8 @@
 
     <!-- ย้ายเครื่อง -->
     <section v-if="tab === 'devices'">
-      <p v-if="!deviceReqs.length" class="muted">ไม่มีคำขอย้ายเครื่อง</p>
+      <p v-if="loadingRequests" class="center"><span class="spinner dark"></span></p>
+      <p v-else-if="!deviceReqs.length" class="muted">ไม่มีคำขอย้ายเครื่อง</p>
       <article v-for="r in deviceReqs" :key="r.id" class="card">
         <strong>{{ r.studentName }}</strong>
         <p class="small">ขอย้ายไปใช้ {{ r.toLabel }} · เหตุผล: {{ r.reason }} · {{ thaiDateTime(r.createdAt) }}</p>
@@ -231,7 +233,8 @@
       <ul class="notes">
         <li v-for="n in notes" :key="n.id"><strong>{{ nameOf(n.studentId) }}</strong>: {{ n.text }} <span class="small muted">— {{ n.byName }} {{ thaiDateTime(n.at) }}</span></li>
       </ul>
-      <p v-if="!notes.length" class="muted">ยังไม่มีหมายเหตุ</p>
+      <p v-if="loadingRequests" class="center"><span class="spinner dark"></span></p>
+      <p v-else-if="!notes.length" class="muted">ยังไม่มีหมายเหตุ</p>
     </section>
 
     <StudentDetail
@@ -254,11 +257,12 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, serverTimestamp, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
-import { db, storage } from "../../firebase";
-import { state } from "../../lib/state";
+import { db } from "../../firebase";
+import { storage } from "../../lib/storage";
+import { hasRole, myClasses, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { activeSemester } from "../../lib/semester";
-import { studentsOfClasses } from "../../lib/data";
+import { loadClasses, studentsOfClasses } from "../../lib/data";
 import {
   ACTIVITY_STATE_LABEL,
   ACTIVITY_STATE_MARK,
@@ -270,13 +274,16 @@ import {
   STATUS_LABEL,
 } from "../../lib/labels";
 import { fmtNum, thaiDateShort, thaiDateTime, toMs } from "../../lib/time";
-import { askReason, toast } from "../../lib/toast";
+import { askReason, askText } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 import StudentDetail from "../../components/StudentDetail.vue";
 
 const route = useRoute();
 const classId = computed(() => route.params.classId);
 const selected = ref(classId.value);
-const myClasses = computed(() => state.teacher?.homeroomClasses ?? []);
+// ครูที่ปรึกษาเลือกได้เฉพาะห้องของตน · กลุ่มผู้ดูแลระบบเลือกได้ทุกห้อง
+const allClasses = ref([]);
+const classOptions = computed(() => (hasRole("affairs", "admin") ? allClasses.value : myClasses()));
 const tabs = {
   overview: "ภาพรวม",
   matrix: "การเข้าร่วมรายกิจกรรม",
@@ -303,6 +310,8 @@ const busy = ref(false);
 const updatedAt = ref(null);
 const leaveForm = reactive({ studentId: "", activityId: "", leaveType: "sick", reason: "" });
 const loadingResults = ref(true);
+const loadingStudents = ref(true);
+const loadingRequests = ref(true);
 const detail = ref(null);
 const classDoc = ref(null);
 let autoRefreshed = "";
@@ -388,10 +397,10 @@ const updatedText = computed(() => (updatedAt.value ? thaiDateTime(updatedAt.val
 const nameOf = (sid) => students.value.find((s) => s.studentId === sid)?.fullName ?? sid;
 
 async function loadResults(cid) {
+  const r = semester.value ? await getDocs(query(collection(db, "results"), where("semesterId", "==", semester.value.id), where("classId", "==", cid))) : [];
+  if (cid !== classId.value) return;
   Object.keys(results).forEach((k) => delete results[k]);
   updatedAt.value = null;
-  if (!semester.value) return;
-  const r = await getDocs(query(collection(db, "results"), where("semesterId", "==", semester.value.id), where("classId", "==", cid)));
   r.forEach((d) => {
     results[d.get("studentId")] = d.data();
     const at = d.get("computedAt");
@@ -402,11 +411,18 @@ async function loadResults(cid) {
 async function load() {
   const cid = classId.value;
   loadingResults.value = true;
-  semester.value = await activeSemester();
-  classDoc.value = (await getDoc(doc(db, `classes/${cid}`)).catch(() => null))?.data() ?? null;
-  students.value = await studentsOfClasses([cid]);
+  const [sem, cls, list] = await Promise.all([activeSemester(), getDoc(doc(db, `classes/${cid}`)).catch(() => null), studentsOfClasses([cid])]);
+  if (cid !== classId.value) return; // เปลี่ยนห้องระหว่างโหลด
+  semester.value = sem;
+  classDoc.value = cls?.data() ?? null;
+  students.value = list;
+  loadingStudents.value = false;
+  for (const s of pendingFaces.value) {
+    getDownloadURL(sref(storage, `faces/${s.studentId}/thumb.jpg`)).then((url) => (thumbs[s.studentId] = url), () => undefined);
+  }
   if (semester.value) {
     const acts = await getDocs(query(collection(db, "activities"), where("semesterId", "==", semester.value.id), orderBy("start", "desc")));
+    if (cid !== classId.value) return;
     activities.value = acts.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.targets?.includes(cid) && a.status !== "cancelled");
     await loadResults(cid);
     // ผลเก่าเกิน 30 นาที (หรือยังไม่เคยคำนวณ) → คำนวณใหม่ให้อัตโนมัติครั้งเดียวต่อห้อง
@@ -417,24 +433,39 @@ async function load() {
       if (ok) await loadResults(cid);
     }
   }
-  loadingResults.value = false;
-  for (const s of pendingFaces.value) {
-    thumbs[s.studentId] = await getDownloadURL(sref(storage, `faces/${s.studentId}/thumb.jpg`)).catch(() => "");
-  }
-  const dr = await getDocs(query(collection(db, "deviceRequests"), where("classId", "==", cid), where("status", "==", "pending")));
-  deviceReqs.value = dr.docs.map((d) => ({ id: d.id, ...d.data() }));
-  const lv = await getDocs(query(collection(db, "leaves"), where("classId", "==", cid), orderBy("createdAt", "desc")));
-  leaves.value = lv.docs.map((d) => ({ id: d.id, ...d.data() }));
-  const nt = await getDocs(query(collection(db, "notes"), where("classId", "==", cid), orderBy("at", "desc")));
-  notes.value = nt.docs.map((d) => ({ id: d.id, ...d.data() }));
+  if (cid === classId.value) loadingResults.value = false;
 }
+
+/** งานรออนุมัติของห้อง โหลดแยกจากผลประเมิน ไม่ต้องรอการคำนวณผลใหม่ */
+async function loadRequests() {
+  const cid = classId.value;
+  loadingRequests.value = true;
+  const cls = where("classId", "==", cid);
+  const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  try {
+    const [dr, lv, nt] = await Promise.all([
+      getDocs(query(collection(db, "deviceRequests"), cls, where("status", "==", "pending"))),
+      getDocs(query(collection(db, "leaves"), cls, orderBy("createdAt", "desc"))),
+      getDocs(query(collection(db, "notes"), cls, orderBy("at", "desc"))),
+    ]);
+    if (cid !== classId.value) return;
+    [deviceReqs.value, leaves.value, notes.value] = [rows(dr), rows(lv), rows(nt)];
+  } finally {
+    if (cid === classId.value) loadingRequests.value = false;
+  }
+}
+const loadAll = () =>
+  Promise.all([load(), loadRequests()]).catch((e) => {
+    loadingResults.value = loadingStudents.value = false;
+    toast(errorText(e), "bad");
+  });
 
 async function act(fn, ok = "บันทึกแล้ว") {
   busy.value = true;
   try {
     await fn();
     toast(ok, "ok");
-    await load();
+    await loadAll();
   } catch (e) {
     toast(errorText(e), "bad", 6000);
   } finally {
@@ -443,16 +474,16 @@ async function act(fn, ok = "บันทึกแล้ว") {
 }
 
 const refresh = () => act(() => call("refreshClassResults", { classId: classId.value, semesterId: semester.value?.id }), "คำนวณผลใหม่แล้ว");
-function reviewFace(s, approve) {
-  const note = approve ? "" : askReason("เหตุผลที่ไม่อนุมัติ (นักเรียนจะเห็นข้อความนี้)");
+async function reviewFace(s, approve) {
+  const note = approve ? "" : await askReason("นักเรียนจะเห็นข้อความนี้", { title: "เหตุผลที่ไม่อนุมัติ" });
   if (!approve && !note) return;
   act(() => call("reviewFace", { studentId: s.studentId, approve, note }));
 }
 function reviewDevice(r, approve) {
   act(() => call("reviewDeviceTransfer", { studentId: r.studentId, approve }));
 }
-function reviewLeave(l, approve) {
-  const note = approve ? "" : askReason("เหตุผลที่ไม่อนุมัติ");
+async function reviewLeave(l, approve) {
+  const note = approve ? "" : await askReason("นักเรียนจะเห็นข้อความนี้", { title: "เหตุผลที่ไม่อนุมัติ" });
   if (!approve && !note) return;
   act(() => call("reviewLeave", { leaveId: l.id, approve, note }));
 }
@@ -462,14 +493,14 @@ function recordLeave() {
     leaveForm.reason = "";
   });
 }
-function resetDevice(s) {
-  const reason = askReason(`ล้างการผูกเครื่องของ ${s.fullName}`);
+async function resetDevice(s) {
+  const reason = await askReason(`${s.fullName} จะเข้าสู่ระบบบนเครื่องใหม่ได้`, { title: "ล้างการผูกเครื่อง" });
   if (!reason) return;
   act(() => call("resetStudentDevice", { studentId: s.studentId, reason }));
 }
-function addNote(s) {
-  const text = window.prompt(`หมายเหตุสำหรับ ${s.fullName}`);
-  if (!text?.trim()) return;
+async function addNote(s) {
+  const text = await askText(s.fullName, { title: "เพิ่มหมายเหตุ", label: "หมายเหตุ", multiline: true, okText: "บันทึก" });
+  if (!text) return;
   act(() =>
     addDoc(collection(db, "notes"), { studentId: s.studentId, classId: classId.value, text: text.trim().slice(0, 1000), by: state.claims.tid, byName: state.teacher?.name ?? "ครู", at: serverTimestamp() }),
   );
@@ -567,13 +598,21 @@ async function printCards() {
   }
 }
 
-watch(classId, load);
+watch(classId, (c) => {
+  selected.value = c;
+  loadingStudents.value = true;
+  loadAll();
+});
 // ผู้ดูแลระบบเพิ่ม/เปลี่ยนห้องที่ปรึกษาระหว่างใช้งาน → โหลดใหม่เมื่อสิทธิ์อัปเดตแล้ว
-watch(() => (state.claims.hc ?? []).join(","), load);
-onMounted(load);
+watch(() => (state.claims.hc ?? []).join(","), loadAll);
+onMounted(() => {
+  loadAll();
+  if (hasRole("affairs", "admin")) loadClasses().then((l) => (allClasses.value = l.map((c) => c.id))).catch(() => undefined);
+});
 </script>
 
 <style scoped>
+.room-pick { width: auto; min-width: 110px; }
 .thumb { width: 120px; height: 120px; object-fit: cover; border-radius: 12px; background: #eee; }
 .notes { padding-left: 18px; }
 .nowrap { white-space: nowrap; }

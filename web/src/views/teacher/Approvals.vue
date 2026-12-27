@@ -7,7 +7,8 @@
     </div>
 
     <template v-if="tab === 'appeals'">
-      <p v-if="!appeals.length" class="muted">ไม่มีคำร้องค้าง</p>
+      <div v-if="loading" class="card"><div class="skeleton"></div></div>
+      <p v-else-if="!appeals.length" class="muted">ไม่มีคำร้องค้าง</p>
       <article v-for="x in appeals" :key="x.id" class="card stack">
         <div class="row between">
           <strong>{{ x.studentName }} ({{ classLabel(x.classId) }})</strong>
@@ -25,7 +26,8 @@
     </template>
 
     <template v-else>
-      <p v-if="!leaves.length" class="muted">ไม่มีใบลาค้าง</p>
+      <div v-if="loading" class="card"><div class="skeleton"></div></div>
+      <p v-else-if="!leaves.length" class="muted">ไม่มีใบลาค้าง</p>
       <article v-for="l in leaves" :key="l.id" class="card stack">
         <strong>{{ l.studentName }} ({{ classLabel(l.classId) }}) · {{ l.activityName }}</strong>
         <p class="small">{{ LEAVE_TYPE_LABEL[l.leaveType] }} · {{ l.reason }} · ยื่น {{ thaiDateTime(l.createdAt) }}</p>
@@ -41,18 +43,23 @@
 
 <script setup>
 import { onMounted, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
-import { db, storage } from "../../firebase";
+import { db } from "../../firebase";
+import { storage } from "../../lib/storage";
 import { call, errorText } from "../../lib/api";
 import { APPEAL_TYPE_LABEL, classLabel, LEAVE_TYPE_LABEL } from "../../lib/labels";
 import { thaiDateTime } from "../../lib/time";
-import { askReason, toast } from "../../lib/toast";
+import { refreshWork } from "../../lib/work";
+import { askReason } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
-const tab = ref("appeals");
+const tab = ref(useRoute().query.tab === "leaves" ? "leaves" : "appeals");
 const appeals = ref([]);
 const leaves = ref([]);
 const notes = reactive({});
+const loading = ref(true);
 
 async function load() {
   const [a, l] = await Promise.all([
@@ -61,6 +68,7 @@ async function load() {
   ]);
   appeals.value = a.docs.map((d) => ({ id: d.id, ...d.data() }));
   leaves.value = l.docs.map((d) => ({ id: d.id, ...d.data() }));
+  refreshWork({ maxAge: 0 }); // ตัวเลขบนเมนู
 }
 
 async function decide(x, approve, grantAttendance) {
@@ -79,7 +87,7 @@ async function decide(x, approve, grantAttendance) {
 }
 
 async function leave(l, approve) {
-  const note = approve ? "" : askReason("เหตุผลที่ไม่อนุมัติ");
+  const note = approve ? "" : await askReason("นักเรียนจะเห็นข้อความนี้", { title: "เหตุผลที่ไม่อนุมัติ" });
   if (!approve && !note) return;
   try {
     await call("reviewLeave", { leaveId: l.id, approve, note });
@@ -98,5 +106,9 @@ async function openFile(path) {
   }
 }
 
-onMounted(() => load().catch((e) => toast(errorText(e), "bad")));
+onMounted(() =>
+  load()
+    .catch((e) => toast(errorText(e), "bad"))
+    .finally(() => (loading.value = false)),
+);
 </script>

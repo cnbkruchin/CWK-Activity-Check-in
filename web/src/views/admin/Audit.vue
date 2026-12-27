@@ -1,6 +1,6 @@
 <template>
   <main class="container">
-    <h1>Audit log</h1>
+    <h1>ประวัติการใช้งานระบบ</h1>
     <section class="card row">
       <label class="field">การกระทำ
         <select v-model="action">

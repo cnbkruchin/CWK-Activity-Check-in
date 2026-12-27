@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
-import { state, whenReady } from "./lib/state";
+import { myClasses, setGroup, state, whenReady } from "./lib/state";
+import { GROUPS, groupForPage } from "./lib/groups";
 import LoginView from "./views/LoginView.vue";
 
 const TEACHERS = ["homeroom", "activity_owner", "affairs", "executive", "admin"];
@@ -7,6 +8,7 @@ const MANAGE_ACTIVITY = ["activity_owner", "affairs", "admin"];
 const AFFAIRS = ["affairs", "admin"];
 const ADMIN = ["admin"];
 
+// meta.busy = หน้าที่ผู้ใช้อาจกรอกข้อมูลหรือเปิดกล้องค้างไว้ ห้ามโหลดแอปใหม่เองระหว่างนี้ (ดู lib/updates.js)
 const routes = [
   { path: "/", name: "home", redirect: () => homePath() },
   { path: "/login", name: "login", component: LoginView, meta: { public: true, title: "เข้าสู่ระบบ" } },
@@ -16,40 +18,43 @@ const routes = [
 
   // นักเรียน
   { path: "/s", component: () => import("./views/student/StudentHome.vue"), meta: { roles: ["student"], title: "หน้าหลัก" } },
-  { path: "/s/onboarding", component: () => import("./views/student/Onboarding.vue"), meta: { roles: ["student"], title: "ลงทะเบียนใบหน้า" } },
-  { path: "/s/checkin/:id", component: () => import("./views/student/CheckInFlow.vue"), meta: { roles: ["student"], title: "เช็กอิน", full: true } },
+  { path: "/s/onboarding", component: () => import("./views/student/Onboarding.vue"), meta: { roles: ["student"], title: "ลงทะเบียนใบหน้า", busy: true } },
+  { path: "/s/checkin/:id", component: () => import("./views/student/CheckInFlow.vue"), meta: { roles: ["student"], title: "เช็กอิน", full: true, busy: true } },
   { path: "/s/history", component: () => import("./views/student/History.vue"), meta: { roles: ["student"], title: "ประวัติและคะแนน" } },
-  { path: "/s/requests", component: () => import("./views/student/Requests.vue"), meta: { roles: ["student"], title: "ใบลา/คำร้อง" } },
+  { path: "/s/requests", component: () => import("./views/student/Requests.vue"), meta: { roles: ["student"], title: "ใบลาและคำร้อง", busy: true } },
   { path: "/s/profile", component: () => import("./views/student/Profile.vue"), meta: { roles: ["student"], title: "บัญชีของฉัน" } },
 
-  // ครู
-  { path: "/t", component: () => import("./views/teacher/TeacherHome.vue"), meta: { roles: TEACHERS, title: "หน้าหลัก" } },
+  // ครูที่ปรึกษา
+  { path: "/t", component: () => import("./views/teacher/TeacherHome.vue"), meta: { roles: ["homeroom", "activity_owner"], title: "หน้าหลัก" } },
+  { path: "/t/admin", component: () => import("./views/admin/AdminHome.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "ภาพรวมโรงเรียน" } },
+
   { path: "/t/activities", component: () => import("./views/teacher/ActivitiesList.vue"), meta: { roles: [...MANAGE_ACTIVITY, "executive"], title: "กิจกรรม" } },
-  { path: "/t/activities/new", component: () => import("./views/teacher/ActivityForm.vue"), meta: { roles: AFFAIRS, title: "สร้างกิจกรรม" } },
-  { path: "/t/activities/:id/edit", component: () => import("./views/teacher/ActivityForm.vue"), meta: { roles: AFFAIRS, title: "แก้ไขกิจกรรม" } },
+  { path: "/t/activities/new", component: () => import("./views/teacher/ActivityForm.vue"), meta: { roles: AFFAIRS, title: "สร้างกิจกรรม", busy: true } },
+  { path: "/t/activities/:id/edit", component: () => import("./views/teacher/ActivityForm.vue"), meta: { roles: AFFAIRS, title: "แก้ไขกิจกรรม", busy: true } },
   { path: "/t/activities/:id", component: () => import("./views/teacher/ActivityLive.vue"), meta: { roles: [...MANAGE_ACTIVITY, "executive"], title: "ติดตามกิจกรรม" } },
-  { path: "/t/activities/:id/qr", component: () => import("./views/teacher/QrDisplay.vue"), meta: { roles: MANAGE_ACTIVITY, title: "จอ QR", full: true } },
-  { path: "/t/activities/:id/scan", component: () => import("./views/teacher/CardScan.vue"), meta: { roles: MANAGE_ACTIVITY, title: "สแกนบัตรนักเรียน" } },
+  { path: "/t/activities/:id/qr", component: () => import("./views/teacher/QrDisplay.vue"), meta: { roles: MANAGE_ACTIVITY, title: "จอ QR", full: true, busy: true } },
+  { path: "/t/activities/:id/scan", component: () => import("./views/teacher/CardScan.vue"), meta: { roles: MANAGE_ACTIVITY, title: "สแกนบัตรนักเรียน", busy: true } },
   { path: "/t/class/:classId", component: () => import("./views/teacher/ClassView.vue"), meta: { roles: ["homeroom", ...AFFAIRS], title: "ห้องที่ปรึกษา" } },
-  { path: "/t/approvals", component: () => import("./views/teacher/Approvals.vue"), meta: { roles: AFFAIRS, title: "คำร้อง/ใบลา" } },
+  { path: "/t/classes", component: () => import("./views/teacher/Classes.vue"), meta: { roles: AFFAIRS, title: "ห้องเรียน" } },
+  { path: "/t/approvals", component: () => import("./views/teacher/Approvals.vue"), meta: { roles: AFFAIRS, title: "คำร้องและใบลา" } },
   { path: "/t/results", component: () => import("./views/teacher/Results.vue"), meta: { roles: AFFAIRS, title: "ผลการประเมิน" } },
-  { path: "/t/semesters", component: () => import("./views/teacher/Semesters.vue"), meta: { roles: AFFAIRS, title: "ภาคเรียนและเกณฑ์" } },
-  { path: "/t/groups", component: () => import("./views/teacher/StudentGroups.vue"), meta: { roles: AFFAIRS, title: "กลุ่มนักเรียน" } },
-  { path: "/t/dashboard", component: () => import("./views/teacher/Dashboard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "Dashboard" } },
+  { path: "/t/semesters", component: () => import("./views/teacher/Semesters.vue"), meta: { roles: AFFAIRS, title: "ภาคเรียนและเกณฑ์", busy: true } },
+  { path: "/t/groups", component: () => import("./views/teacher/StudentGroups.vue"), meta: { roles: AFFAIRS, title: "กลุ่มนักเรียน", busy: true } },
+  { path: "/t/dashboard", component: () => import("./views/teacher/Dashboard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "แดชบอร์ด" } },
   { path: "/t/executive", component: () => import("./views/teacher/ExecutiveReport.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "รายงานผู้บริหาร" } },
-  { path: "/led", component: () => import("./views/LedBoard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "จอแสดงผล LED", full: true } },
+  { path: "/led", component: () => import("./views/LedBoard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "จอแสดงผล LED", full: true, busy: true } },
   { path: "/t/reports", component: () => import("./views/teacher/Reports.vue"), meta: { roles: TEACHERS, title: "รายงาน" } },
-  { path: "/t/certificates", component: () => import("./views/teacher/Certificates.vue"), meta: { roles: AFFAIRS, title: "ออกแบบเกียรติบัตร" } },
-  { path: "/t/consent-letter", component: () => import("./views/teacher/ConsentLetter.vue"), meta: { roles: ["homeroom", ...AFFAIRS], title: "หนังสือขออนุญาตผู้ปกครอง" } },
+  { path: "/t/certificates", component: () => import("./views/teacher/Certificates.vue"), meta: { roles: AFFAIRS, title: "ออกแบบเกียรติบัตร", busy: true } },
+  { path: "/t/consent-letter", component: () => import("./views/teacher/ConsentLetter.vue"), meta: { roles: ["homeroom", ...AFFAIRS], title: "หนังสือขออนุญาตผู้ปกครอง", busy: true } },
   { path: "/t/devices", component: () => import("./views/MyDevices.vue"), meta: { roles: TEACHERS, title: "อุปกรณ์ของฉัน" } },
 
   // ผู้ดูแลระบบ
-  { path: "/t/admin/teachers", component: () => import("./views/admin/Teachers.vue"), meta: { roles: ADMIN, title: "บัญชีครู" } },
-  { path: "/t/admin/students", component: () => import("./views/admin/Students.vue"), meta: { roles: ADMIN, title: "นักเรียน" } },
+  { path: "/t/admin/teachers", component: () => import("./views/admin/Teachers.vue"), meta: { roles: ADMIN, title: "ครูและผู้ดูแลระบบ", busy: true } },
+  { path: "/t/admin/students", component: () => import("./views/admin/Students.vue"), meta: { roles: ADMIN, title: "นักเรียน", busy: true } },
   { path: "/t/admin/kiosks", component: () => import("./views/admin/Kiosks.vue"), meta: { roles: ADMIN, title: "iPad ส่วนกลาง" } },
-  { path: "/t/admin/settings", component: () => import("./views/admin/Settings.vue"), meta: { roles: ADMIN, title: "ตั้งค่าระบบ" } },
-  { path: "/t/admin/sessions", component: () => import("./views/admin/Sessions.vue"), meta: { roles: ADMIN, title: "เซสชันผู้ใช้" } },
-  { path: "/t/admin/audit", component: () => import("./views/admin/Audit.vue"), meta: { roles: ADMIN, title: "Audit log" } },
+  { path: "/t/admin/settings", component: () => import("./views/admin/Settings.vue"), meta: { roles: ADMIN, title: "ตั้งค่าระบบ", busy: true } },
+  { path: "/t/admin/sessions", component: () => import("./views/admin/Sessions.vue"), meta: { roles: ADMIN, title: "เครื่องที่เข้าสู่ระบบ" } },
+  { path: "/t/admin/audit", component: () => import("./views/admin/Audit.vue"), meta: { roles: ADMIN, title: "ประวัติการใช้งานระบบ" } },
   { path: "/t/admin/export", component: () => import("./views/admin/BehaviorExport.vue"), meta: { roles: ADMIN, title: "ส่งออกคะแนนพฤติกรรม" } },
 
   { path: "/:pathMatch(.*)*", redirect: "/" },
@@ -59,14 +64,19 @@ export function homePath() {
   if (!state.user || state.kind === "unlinked") return "/login";
   if (state.kind === "kiosk") return "/kiosk";
   if (state.session.status === "blocked") return "/blocked";
-  if (state.kind === "student") return "/s";
-  return "/t";
+  return GROUPS[state.group]?.home ?? "/login";
+}
+
+/** กลุ่มที่ต้องใช้เปิดหน้านี้ (null = ไม่มีสิทธิ์) */
+export function pageGroup(to) {
+  if (!to.meta.roles) return state.group;
+  return groupForPage({ roles: to.meta.roles, classId: to.params.classId }, { roles: state.roles, group: state.group, classes: myClasses() });
 }
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
 });
 
 router.beforeEach(async (to) => {
@@ -74,15 +84,22 @@ router.beforeEach(async (to) => {
   if (to.meta.kiosk) return true;
   if (state.kind === "kiosk") return "/kiosk";
   if (to.meta.public) {
-    if (to.name === "login" && state.user && state.kind && state.kind !== "unlinked" && state.session.status === "ok") {
+    if (to.name === "login" && state.user && state.kind && state.kind !== "unlinked" && state.group && state.session.status === "ok") {
       return typeof to.query.next === "string" && to.query.next.startsWith("/") ? to.query.next : homePath();
     }
     return true;
   }
   if (!state.user || state.kind === "unlinked") return { path: "/login", query: { next: to.fullPath } };
   if (state.session.status === "blocked") return "/blocked";
-  if (to.meta.roles && !to.meta.roles.some((r) => state.roles.includes(r))) return homePath();
+  if (!pageGroup(to)) return homePath();
   return true;
+});
+
+// เปิดหน้าของอีกกลุ่ม (เช่น กดสลับกลุ่ม หรือกดลิงก์จากการแจ้งเตือน) → เปลี่ยนเมนูและขอบเขตข้อมูลให้ตรงกับหน้านั้น
+router.beforeResolve((to) => {
+  if (!to.meta.roles) return;
+  const g = pageGroup(to);
+  if (g && g !== state.group) setGroup(g);
 });
 
 router.afterEach((to) => {

@@ -123,7 +123,8 @@ import { A4 } from "../../lib/paper";
 import { activeSemester } from "../../lib/semester";
 import { call, errorText } from "../../lib/api";
 import { state } from "../../lib/state";
-import { confirmBox, toast } from "../../lib/toast";
+import { confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const NAMES = { logo: "โลโก้โรงเรียน", school: "ชื่อโรงเรียน", lead: "คำขึ้นต้น", name: "ชื่อนักเรียน", class: "ชั้นเรียน", body: "ข้อความผลงาน", date: "วันที่มอบ", sign1: "ผู้ลงนามคนที่ 1", sign2: "ผู้ลงนามคนที่ 2" };
 
@@ -163,7 +164,7 @@ const ratioDiffers = computed(() => {
 const blockName = (b) => NAMES[b.id] ?? (b.text.split("\n")[0].slice(0, 40) || "ข้อความ");
 const thumbs = {};
 const thumb = (key) => (thumbs[`${key}${tpl.value.orientation}`] ??= `data:image/svg+xml;charset=utf-8,${encodeURIComponent(builtinForm(key, tpl.value.orientation))}`);
-const leaveOk = () => !touched.value || confirmBox("ยังไม่ได้บันทึกการแก้ไขแบบเกียรติบัตร ต้องการทิ้งการแก้ไขหรือไม่?");
+const leaveOk = async () => !touched.value || confirmBox("การแก้ไขแบบเกียรติบัตรยังไม่ได้บันทึก", { title: "ออกโดยไม่บันทึก?", okText: "ทิ้งการแก้ไข", danger: true });
 
 function open(t, { templateId = "", img = null, isNewImage = false } = {}) {
   id.value = templateId;
@@ -197,7 +198,7 @@ async function show(templateId) {
 }
 
 const pick = async (v) => {
-  if (leaveOk()) await show(v);
+  if (await leaveOk()) await show(v);
   else await reload(id.value, false);
 };
 /** ตั้งค่า select กลับเป็นแบบเดิมเมื่อผู้ใช้ยกเลิก */
@@ -215,15 +216,15 @@ const uniqueName = (base) => {
   while (templates.value.some((t) => t.name === name)) name = `${base} (${n++})`;
   return name;
 };
-function createNew() {
-  if (leaveOk()) open({ ...defaultTemplate(), name: uniqueName("แบบใหม่") });
+async function createNew() {
+  if (await leaveOk()) open({ ...defaultTemplate(), name: uniqueName("แบบใหม่") });
 }
-function duplicate() {
-  if (leaveOk()) open({ ...tpl.value, name: uniqueName(`${tpl.value.name} สำเนา`) }, { img: image.value, isNewImage: !!image.value });
+async function duplicate() {
+  if (await leaveOk()) open({ ...tpl.value, name: uniqueName(`${tpl.value.name} สำเนา`) }, { img: image.value, isNewImage: !!image.value });
 }
 
 async function remove() {
-  if (!confirmBox(`ลบแบบ “${tpl.value.name}” หรือไม่? เกียรติบัตรที่ดาวน์โหลดไปแล้วไม่ได้รับผลกระทบ`)) return;
+  if (!(await confirmBox(`แบบ “${tpl.value.name}” จะถูกลบ\nเกียรติบัตรที่ดาวน์โหลดไปแล้วไม่ได้รับผลกระทบ`, { title: "ลบแบบเกียรติบัตร?", okText: "ลบ", danger: true }))) return;
   busy.value = true;
   try {
     await call("deleteCertificateTemplate", { id: id.value });

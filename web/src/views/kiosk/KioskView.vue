@@ -11,7 +11,7 @@
     <!-- จับคู่เครื่อง -->
     <section v-else-if="phase === 'pair'" class="panel stack">
       <h1>จับคู่ iPad ส่วนกลาง</h1>
-      <p>ให้ผู้ดูแลระบบเปิดเมนู <strong>iPad</strong> แล้วกด <strong>สร้างเครื่อง</strong> (เครื่องใหม่) หรือ <strong>ออกรหัสจับคู่ใหม่ / ใช้เครื่องเดิมอีกครั้ง</strong> (เครื่องเดิม) จากนั้นสแกน QR หรือพิมพ์รหัส 8 ตัว</p>
+      <p>ให้ผู้ดูแลระบบเปิดเมนู <strong>iPad ส่วนกลาง</strong> แล้วกด <strong>สร้างเครื่อง</strong> (เครื่องใหม่) หรือ <strong>ออกรหัสจับคู่ใหม่ / ใช้เครื่องเดิมอีกครั้ง</strong> (เครื่องเดิม) จากนั้นสแกน QR หรือพิมพ์รหัส 8 ตัว</p>
       <p class="small muted">ทุกครั้งที่จับคู่ต้องใช้รหัสที่ออกใหม่ล่าสุด รหัสใช้ได้ครั้งเดียวภายใน 15 นาที และรหัสเก่าจะใช้ไม่ได้ทันทีเมื่อมีการออกรหัสใหม่</p>
       <QrScanner facing="user" hint="สแกน QR จับคู่จากหน้าจอผู้ดูแลระบบ" @decode="onPairQr" />
       <form class="row" @submit.prevent="pair(code)">
@@ -125,8 +125,10 @@ import { useRoute } from "vue-router";
 import { signInWithCustomToken, signOut as fbSignOut } from "firebase/auth";
 import { collection, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
-import { auth, db, storage } from "../../firebase";
+import { auth, db } from "../../firebase";
+import { storage } from "../../lib/storage";
 import QrScanner from "../../components/QrScanner.vue";
+import { alertBox, askText, confirmBox } from "../../lib/dialog";
 import { call, errorText } from "../../lib/api";
 import { signOut, state, whenReady } from "../../lib/state";
 import { deviceLabel, uuid } from "../../lib/platform";
@@ -234,20 +236,22 @@ async function resetDevice(message) {
   phase.value = "pair";
 }
 
+const askPin = (title) => askText("", { title, label: "PIN ของเครื่อง", type: "password", inputmode: "numeric" });
+
 /** ใช้เครื่องเดิมจับคู่ใหม่ (ต้องใส่ PIN ของเครื่อง และต้องส่งรายการที่ค้างให้ครบก่อน) */
 async function repair() {
-  const p = window.prompt("ใส่ PIN ของเครื่องเพื่อจับคู่ใหม่");
+  const p = await askPin("จับคู่เครื่องใหม่");
   if (p === null) return;
   if (!(await K.verifyExitPin(p, cfg.value?.exitPin))) {
-    window.alert("PIN ไม่ถูกต้อง");
+    await alertBox("PIN ไม่ถูกต้อง");
     return;
   }
   const pending = (await K.queueAll()).length;
   if (pending) {
-    window.alert(`ยังมีรายการเช็กอินรอส่ง ${pending} รายการ กรุณาเชื่อมต่ออินเทอร์เน็ตให้ส่งครบก่อนจับคู่ใหม่`);
+    await alertBox(`ยังมีรายการเช็กอินรอส่ง ${pending} รายการ กรุณาเชื่อมต่ออินเทอร์เน็ตให้ส่งครบก่อนจับคู่ใหม่`);
     return;
   }
-  if (!window.confirm("ล้างการจับคู่ของเครื่องนี้ แล้วจับคู่ใหม่ด้วยรหัสที่ผู้ดูแลระบบออกให้ใหม่?")) return;
+  if (!(await confirmBox("ต้องใช้รหัสจับคู่ใหม่จากผู้ดูแลระบบ", { title: "ล้างการจับคู่ของเครื่องนี้?", okText: "ล้างการจับคู่", danger: true }))) return;
   await resetDevice("ล้างการจับคู่แล้ว ให้ผู้ดูแลระบบกด “ออกรหัสจับคู่ใหม่” แล้วสแกน QR หรือพิมพ์รหัส");
 }
 
@@ -325,10 +329,10 @@ async function leaveRun(message) {
 }
 
 async function exitKiosk() {
-  const p = window.prompt("ใส่ PIN ของเครื่องเพื่อออกจากโหมด kiosk");
+  const p = await askPin("ออกจากโหมด iPad ส่วนกลาง");
   if (p === null) return;
   if (!(await K.verifyExitPin(p, cfg.value?.exitPin))) {
-    window.alert("PIN ไม่ถูกต้อง");
+    await alertBox("PIN ไม่ถูกต้อง");
     return;
   }
   await leaveRun("ออกจากกิจกรรมแล้ว");

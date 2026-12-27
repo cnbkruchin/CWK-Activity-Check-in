@@ -11,20 +11,20 @@ import {
   signOut as fbSignOut,
 } from "firebase/auth";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
-import { onDisconnect, onValue, ref, serverTimestamp as rtdbNow, update } from "firebase/database";
-import { auth, db, rtdb } from "../firebase";
+import { auth, db } from "../firebase";
 import { call, errorText } from "./api";
 import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./platform";
 import { setServerOffset } from "./time";
 import { toast } from "./toast";
 import { classLabel } from "./labels";
-import { unregisterPush } from "./push";
+import { defaultGroup, GROUPS, groupsOf, rolesInGroup } from "./groups";
 
 export const state = reactive({
   ready: false,
   user: null,
   claims: {},
   roles: [],
+  group: null, // กลุ่มที่กำลังใช้งาน: student | advisor | admin (ดู lib/groups.js)
   kind: null, // student | teacher | kiosk | unlinked
   student: null,
   teacher: null,
@@ -37,6 +37,8 @@ export const state = reactive({
 
 const DEVICE_KEY = "cwk.deviceId";
 const SESSION_KEY = "cwk.sessionId";
+const KNOWN_KEY = "cwk.session.ok"; // uid|sessionId ที่เซิร์ฟเวอร์ยืนยันแล้ว
+const GROUP_KEY = "cwk.group";
 
 /** รหัสเครื่อง (สร้างครั้งแรกแล้วเก็บไว้ถาวรในเครื่อง) */
 export function deviceId() {
@@ -79,7 +81,27 @@ function markReady() {
   readyResolvers = [];
 }
 
-export const hasRole = (...roles) => roles.some((r) => state.roles.includes(r));
+/**
+ * มีบทบาทนี้ในกลุ่มที่กำลังใช้งานอยู่หรือไม่ ครูที่เป็นทั้งครูที่ปรึกษาและผู้ดูแลระบบ
+ * จะเห็นข้อมูลตามกลุ่มที่เลือก (สิทธิ์จริงยังตรวจที่ Security Rules และ Cloud Functions)
+ */
+export const hasRole = (...roles) => {
+  const active = rolesInGroup(state.group, state.roles);
+  return roles.some((r) => active.includes(r));
+};
+/** ห้องที่ปรึกษาของครูที่เข้าสู่ระบบ */
+export const myClasses = () => state.teacher?.homeroomClasses ?? state.claims.hc ?? [];
+
+export function setGroup(group) {
+  state.group = group;
+  if (group) store.set(GROUP_KEY, group);
+}
+let askedGroup = null;
+/** กลุ่มที่ผู้ใช้เลือกในหน้าเข้าสู่ระบบ */
+export function chooseGroup(group) {
+  askedGroup = group;
+  store.set(GROUP_KEY, group);
+}
 /** เป็นครูผู้รับผิดชอบกิจกรรมนี้หรือไม่ (รองรับผู้รับผิดชอบหลายคน) */
 export const ownsActivity = (a) => !!a && !!state.claims.tid && (a.owner === state.claims.tid || (a.owners ?? []).includes(state.claims.tid));
 /** ชื่อครูผู้รับผิดชอบทั้งหมดของกิจกรรม */
@@ -105,30 +127,46 @@ watch(
   { immediate: true },
 );
 
-/** ลงทะเบียน session และ presence (onDisconnect) ของเครื่องนี้ */
-export async function registerDeviceSession() {
+/** เซิร์ฟเวอร์ปฏิเสธจริง (ครบจำนวนเครื่อง บัญชีถูกปิด ฯลฯ) ต่างจากต่อเน็ตไม่ได้หรือเซิร์ฟเวอร์ขัดข้องชั่วคราว */
+const isRefusal = (e) =>
+  ["functions/permission-denied", "functions/failed-precondition", "functions/resource-exhausted", "functions/not-found"].includes(e?.code) ||
+  ["auth/user-disabled", "auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e?.code);
+
+/**
+ * ลงทะเบียน session และ presence (onDisconnect) ของเครื่องนี้
+ * quiet: เครื่องนี้เคยผ่านแล้ว ให้ใช้งานต่อได้ระหว่างรอยืนยัน และไม่ปิดกั้นเพียงเพราะเน็ตหลุด
+ */
+export async function registerDeviceSession({ quiet = false } = {}) {
   if (!state.user || state.kind === "kiosk") return;
-  state.session = { status: "checking", error: null, details: null };
+  const uid = state.user.uid;
+  if (!quiet) state.session = { status: "checking", error: null, details: null };
   const sid = sessionId();
   try {
     const sent = Date.now();
     await call("registerSession", { deviceId: deviceId(), sessionId: sid, label: deviceLabel(), platform: platformName });
+    if (state.user?.uid !== uid) return;
     call("serverTime").then((r) => setServerOffset(r.now, sent)).catch(() => undefined);
+    store.set(KNOWN_KEY, `${uid}|${sid}`);
     state.session = { status: "ok", error: null, details: null };
-    startPresence(state.user.uid, sid);
+    startPresence(uid, sid).catch(() => undefined);
   } catch (e) {
+    if (state.user?.uid !== uid) return;
+    if (quiet && !isRefusal(e)) throw e;
+    store.remove(KNOWN_KEY);
     state.session = { status: "blocked", error: errorText(e), details: e.details ?? null };
   }
 }
 
-function startPresence(uid, sid) {
+async function startPresence(uid, sid) {
+  const [{ onDisconnect, onValue, ref, serverTimestamp, update }, { rtdb }] = await Promise.all([import("firebase/database"), import("./rtdb")]);
+  if (state.user?.uid !== uid) return; // ออกจากระบบไปแล้วระหว่างโหลด
   const sref = ref(rtdb, `presence/${uid}/${sid}`);
   unsubs.push(
     onValue(ref(rtdb, ".info/connected"), (snap) => {
       if (snap.val() !== true) return;
       onDisconnect(sref)
-        .update({ online: false, lastActive: rtdbNow() })
-        .then(() => update(sref, { online: true, lastActive: rtdbNow() }))
+        .update({ online: false, lastActive: serverTimestamp() })
+        .then(() => update(sref, { online: true, lastActive: serverTimestamp() }))
         .catch(() => undefined);
     }),
   );
@@ -156,6 +194,8 @@ function applyClaims(c) {
   const before = state.claims;
   state.claims = c;
   state.roles = c.roles ?? [];
+  // บทบาทเปลี่ยนจนไม่มีสิทธิ์ในกลุ่มเดิม → ย้ายไปกลุ่มที่ยังใช้ได้
+  if (!groupsOf(state.roles).includes(state.group)) state.group = defaultGroup(state.roles, store.get(GROUP_KEY));
   return before;
 }
 
@@ -210,10 +250,59 @@ async function refreshStudentClaims(uid, s) {
   }
 }
 
+/** claims จาก token ที่เก็บในเครื่อง (ใช้ตอนเปิดแอปโดยไม่มีอินเทอร์เน็ตและ token หมดอายุแล้ว) */
+function storedClaims(user) {
+  try {
+    const part = user.toJSON().stsTokenManager.accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (c) => c.charCodeAt(0))));
+  } catch {
+    return {};
+  }
+}
+
+const isKnown = (user) => store.get(KNOWN_KEY) === `${user.uid}|${sessionId()}`;
+
+/**
+ * เปิดแอปซ้ำบนเครื่องที่ยืนยันแล้ว: แสดงหน้าแรกทันทีจาก token ในเครื่อง แล้วยืนยันกับเซิร์ฟเวอร์ตามหลัง
+ * เน็ตหลุดไม่ทำให้ออกจากระบบ จะลองใหม่เมื่อเน็ตกลับมา (การเช็กอินตรวจเซสชันที่เซิร์ฟเวอร์ทุกครั้งอยู่แล้ว)
+ */
+async function confirmLater(user, attempt = 0) {
+  const live = () => auth.currentUser?.uid === user.uid;
+  try {
+    if (state.claims.tid) await call("resolveLogin");
+    const c = (await user.getIdTokenResult(true)).claims;
+    if (!live()) return;
+    if (!c.roles) throw Object.assign(new Error("บัญชีนี้ไม่มีสิทธิ์ใช้งานแล้ว กรุณาติดต่อผู้ดูแลระบบ"), { code: "functions/permission-denied" });
+    applyClaims(c);
+    await registerDeviceSession({ quiet: true });
+  } catch (e) {
+    if (!live()) return;
+    if (isRefusal(e)) {
+      state.loginError = errorText(e);
+      await signOut({ remote: true });
+      return;
+    }
+    await Promise.race([
+      new Promise((r) => window.addEventListener("online", r, { once: true })),
+      sleep(Math.min(60_000, 5000 * 2 ** attempt)),
+    ]);
+    if (live()) confirmLater(user, attempt + 1);
+  }
+}
+
 async function afterSignIn(user) {
-  let tr = await user.getIdTokenResult(true);
-  let claims = tr.claims;
-  if (!claims.roles && !claims.kiosk) {
+  const known = isKnown(user);
+  let claims;
+  try {
+    claims = (await user.getIdTokenResult(!known)).claims;
+  } catch (e) {
+    if (!known || isRefusal(e)) throw e;
+    claims = storedClaims(user);
+  }
+  const instant = known && !!claims.roles;
+  if (instant) {
+    // ยืนยันกับเซิร์ฟเวอร์ตามหลัง (ดู confirmLater)
+  } else if (!claims.roles && !claims.kiosk) {
     // บัญชี Google/อีเมล: ให้เซิร์ฟเวอร์จับคู่กับครูหรือนักเรียน
     const r = await call("resolveLogin");
     if (r.type === "student") {
@@ -225,8 +314,7 @@ async function afterSignIn(user) {
       state.unlinkedEmail = r.email;
       return true;
     }
-    tr = await user.getIdTokenResult(true);
-    claims = tr.claims;
+    claims = (await user.getIdTokenResult(true)).claims;
   } else if (claims.tid) {
     // ซิงก์บทบาทล่าสุดของครู (กรณีผู้ดูแลระบบเพิ่ม/ถอนบทบาท)
     await call("resolveLogin").catch(() => undefined);
@@ -235,6 +323,11 @@ async function afterSignIn(user) {
   state.claims = claims;
   state.roles = claims.roles ?? [];
   state.kind = claims.kiosk ? "kiosk" : claims.sid ? "student" : "teacher";
+  state.group = defaultGroup(state.roles, store.get(GROUP_KEY));
+  if (askedGroup && state.group && askedGroup !== state.group) {
+    toast(`บัญชีนี้ไม่ได้อยู่ในกลุ่ม${GROUPS[askedGroup].label} เปิดหน้าของ${GROUPS[state.group].label}ให้แทน`, "info", 6000);
+  }
+  askedGroup = null;
 
   if (state.kind !== "kiosk") {
     unsubs.push(
@@ -266,13 +359,19 @@ async function afterSignIn(user) {
         doc(db, `teachers/${claims.tid}`),
         (s) => {
           state.teacher = s.exists() ? { id: s.id, ...s.data() } : null;
-          if (state.teacher) refreshTeacherClaims(user.uid, state.teacher);
+          if (state.teacher && !s.metadata.fromCache) refreshTeacherClaims(user.uid, state.teacher);
         },
         () => undefined,
       ),
     );
   }
-  if (state.kind !== "kiosk") await registerDeviceSession();
+  if (state.kind === "kiosk") return true;
+  if (instant) {
+    state.session = { status: "ok", error: null, details: null };
+    confirmLater(user);
+  } else {
+    await registerDeviceSession();
+  }
   return true;
 }
 
@@ -286,7 +385,7 @@ export function initAuth() {
     state.teacher = null;
     state.unlinkedEmail = null;
     if (!user) {
-      Object.assign(state, { claims: {}, roles: [], kind: null, settings: null });
+      Object.assign(state, { claims: {}, roles: [], group: null, kind: null, settings: null });
       state.session = { status: "none", error: null, details: null };
       markReady();
       return;
@@ -355,11 +454,13 @@ export async function linkGmail(studentId, proof) {
 }
 
 export async function signOut({ remote = false } = {}) {
-  await unregisterPush().catch(() => undefined);
+  // โหลดส่วนการแจ้งเตือนเฉพาะเครื่องที่เคยเปิดไว้
+  if (store.get("cwk.fcmToken")) await import("./push").then((m) => m.unregisterPush()).catch(() => undefined);
   if (!remote && state.user && state.kind !== "kiosk") {
     await call("endSession", { sessionId: sessionId() }).catch(() => undefined);
   }
   store.remove(SESSION_KEY);
+  store.remove(KNOWN_KEY);
   cleanup();
   await fbSignOut(auth);
 }

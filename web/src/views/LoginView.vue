@@ -1,7 +1,7 @@
 <template>
   <main class="container narrow login">
     <div class="center hero">
-      <img :src="state.publicSettings.logoUrl || `${BASE}icons/icon-192.png`" alt="โลโก้โรงเรียน" width="88" height="88" />
+      <img :src="state.publicSettings.logoUrl || `${BASE}icons/icon-192.png`" alt="โลโก้โรงเรียน" width="68" height="68" />
       <h1>{{ state.publicSettings.schoolName }}</h1>
       <p class="muted">ระบบบันทึกการเข้าร่วมกิจกรรม งานกิจการนักเรียน</p>
     </div>
@@ -34,12 +34,15 @@
     </form>
 
     <template v-else>
-      <div class="tabs" role="tablist">
-        <button :class="{ active: tab === 'student' }" type="button" role="tab" @click="tab = 'student'">นักเรียน</button>
-        <button :class="{ active: tab === 'teacher' }" type="button" role="tab" @click="tab = 'teacher'">ครู/บุคลากร</button>
+      <div class="groups" role="radiogroup" aria-label="เข้าสู่ระบบในฐานะ">
+        <button v-for="(g, id) in GROUPS" :key="id" type="button" role="radio" :aria-checked="tab === id" :class="{ active: tab === id }" @click="pick(id)">
+          <span class="ic"><AppIcon :name="g.icon" size="26" /></span>
+          <strong>{{ g.label }}</strong>
+        </button>
       </div>
 
       <section v-if="tab === 'student'" class="card stack">
+        <header class="for"><h2>เข้าสู่ระบบสำหรับนักเรียน</h2><p class="small muted">{{ GROUPS.student.desc }}</p></header>
         <button class="btn primary block xl" type="button" :disabled="busy" @click="google">
           <span aria-hidden="true">G</span> เข้าสู่ระบบด้วย Google
         </button>
@@ -64,6 +67,7 @@
       </section>
 
       <section v-else class="card stack">
+        <header class="for"><h2>เข้าสู่ระบบสำหรับ{{ GROUPS[tab].label }}</h2><p class="small muted">{{ GROUPS[tab].desc }}</p></header>
         <button class="btn primary block xl" type="button" :disabled="busy" @click="google">
           <span aria-hidden="true">G</span> เข้าสู่ระบบด้วย Google
         </button>
@@ -79,6 +83,7 @@
           <button class="btn block" :disabled="busy">เข้าสู่ระบบ</button>
           <button class="btn ghost sm" type="button" :disabled="busy" @click="forgot">ลืมรหัสผ่าน</button>
         </form>
+        <p class="small muted">{{ tab === "admin" ? "สำหรับผู้ดูแลระบบ ฝ่ายกิจการนักเรียน และผู้บริหาร" : "สำหรับครูที่ปรึกษา และครูผู้รับผิดชอบกิจกรรม" }} · ผู้ที่ทำทั้งสองหน้าที่ใช้บัญชีเดียวกัน แล้วสลับกลุ่มได้ในเมนู</p>
       </section>
 
       <p v-if="err || state.loginError" class="alert bad">{{ err || state.loginError }}</p>
@@ -93,17 +98,29 @@
 
 <script setup>
 import { computed, ref } from "vue";
+import { useRoute } from "vue-router";
+import AppIcon from "../components/AppIcon.vue";
 import BirthDateInput from "../components/BirthDateInput.vue";
 import InstallHint from "../components/InstallHint.vue";
-import { linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword, signOut, state } from "../lib/state";
+import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword, signOut, state } from "../lib/state";
 import { errorText } from "../lib/api";
 import { toast } from "../lib/toast";
 import { normalizeNationalId } from "../lib/nationalId";
 import { arabicDigits } from "../lib/classes";
 import { store } from "../lib/platform";
+import { GROUPS } from "../lib/groups";
 
 const BASE = import.meta.env.BASE_URL;
-const tab = ref("student");
+// เลือกกลุ่มไว้ล่วงหน้าได้ด้วยลิงก์ /login?as=student | advisor | admin · เครื่องเดิมจำกลุ่มที่ใช้ครั้งล่าสุด
+const LOGIN_GROUP_KEY = "cwk.login.group";
+const asked = [useRoute().query.as, store.get(LOGIN_GROUP_KEY)].find((g) => typeof g === "string" && Object.hasOwn(GROUPS, g));
+const tab = ref(asked ?? "student");
+function pick(id) {
+  tab.value = id;
+  err.value = "";
+  info.value = "";
+  state.loginError = null;
+}
 const sid = ref("");
 const birth = ref("");
 const nid = ref("");
@@ -143,9 +160,13 @@ async function run(fn) {
   }
 }
 
-const google = () => run(loginGoogle);
-const studentLoginSubmit = () => run(() => loginStudent(sid.value, proof()));
-const teacherSubmit = () => run(() => loginTeacherEmail(email.value, password.value));
+function remember() {
+  store.set(LOGIN_GROUP_KEY, tab.value);
+  chooseGroup(tab.value);
+}
+const google = () => run(() => (remember(), loginGoogle()));
+const studentLoginSubmit = () => run(() => (remember(), loginStudent(sid.value, proof())));
+const teacherSubmit = () => run(() => (remember(), loginTeacherEmail(email.value, password.value)));
 const doLink = () => run(async () => toast(await linkGmail(sid.value, proof()), "ok"));
 const cancelLink = () => run(() => signOut());
 const forgot = () =>
@@ -157,9 +178,19 @@ const forgot = () =>
 </script>
 
 <style scoped>
-.login { padding-top: 28px; }
+.login { padding-top: 18px; }
+.hero p { margin: 0; }
+.groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.groups button { display: grid; justify-items: center; align-content: start; gap: 6px; padding: 14px 4px 12px; border: 2px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--muted); font: inherit; font-size: 0.95rem; line-height: 1.25; cursor: pointer; touch-action: manipulation; }
+.groups button:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
+.groups button:focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 2px; }
+.groups button.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 7%, #fff); color: var(--primary); }
+.groups .ic { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: #f1edf6; }
+.groups button.active .ic { background: var(--primary); color: #fff; }
+.for { margin-bottom: 4px; }
+.for h2, .for p { margin: 0; }
 .hero img { border-radius: 20px; background: #fff; box-shadow: var(--shadow); object-fit: contain; }
-.hero h1 { margin-top: 12px; }
+.hero h1 { margin: 8px 0 2px; }
 hr { border: 0; border-top: 1px solid var(--line); width: 100%; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: #ece7f2; }
 .seg button { border: 0; background: transparent; padding: 9px 8px; border-radius: 9px; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; }

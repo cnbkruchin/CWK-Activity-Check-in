@@ -98,6 +98,7 @@ import { classLabel, classSort } from "../../lib/labels";
 import { saveXlsx } from "../../lib/reports";
 import { cloneSpec, describeSpec, emptySpec, gradeOfClass, isEmptySpec, loadGroups, useTargetPreview } from "../../lib/targets";
 import { thaiDateTime } from "../../lib/time";
+import { confirmBox } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
 const groups = ref([]);
@@ -141,7 +142,7 @@ async function save() {
 }
 
 async function remove(g) {
-  if (!confirm(`ลบกลุ่ม “${g.name}” ?`)) return;
+  if (!(await confirmBox(`กลุ่ม “${g.name}” จะถูกลบ`, { title: "ลบกลุ่มนักเรียน?", okText: "ลบ", danger: true }))) return;
   busy.value = true;
   try {
     await call("deleteStudentGroup", { id: g.id });

@@ -15,6 +15,8 @@
   --bad-bg: #fde8e8;
   --info: #2b6cb0;
   --info-bg: #e6f0fb;
+  --side-w: 264px;
+  --header-h: 0px;
   --radius: 14px;
   --shadow: 0 1px 3px rgba(40, 20, 60, 0.08), 0 4px 14px rgba(40, 20, 60, 0.06);
   font-family: "Sarabun", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -89,6 +91,7 @@ legend { font-weight: 700; padding: 0 6px; }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); }
 .badge.info { background: var(--info-bg); color: var(--info); }
+.badge.dark { background: #211d2b; color: #fff; }
 .chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #eee; font-size: 0.85rem; }
 
 .alert { border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid transparent; }
@@ -108,8 +111,18 @@ tr:hover td { background: #fcfbfe; }
 .tabs button.active { background: var(--primary); color: #fff; }
 
 .kpi { background: var(--card); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.grid-3.kpis { margin-bottom: 14px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .kpi .v { font-size: 1.9rem; font-weight: 800; line-height: 1.1; }
 .kpi .l { color: var(--muted); font-size: 0.9rem; }
+
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.page-head h1, .page-head p { margin: 0; }
+.cols { display: grid; gap: 0 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; }
+
+.skeleton { height: 56px; border-radius: 10px; background: linear-gradient(90deg, #eeeaf3 25%, #f7f5fa 45%, #eeeaf3 65%); background-size: 300% 100%; animation: skeleton 1.3s linear infinite; }
+.skeleton.tall { height: 280px; }
+@keyframes skeleton { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton, .spinner { animation-duration: 6s; } }
 
 .progress { height: 12px; background: #ece7f2; border-radius: 999px; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--primary); border-radius: 999px; transition: width 0.4s; }
@@ -133,7 +146,7 @@ tr:hover td { background: #fcfbfe; }
 .modal { background: #fff; border-radius: 18px; padding: 18px; width: min(96vw, 560px); max-height: 92dvh; overflow: auto; }
 
 @media print {
-  .no-print, header.app-header, nav.bottom-nav, .toasts { display: none !important; }
+  .no-print, .toasts { display: none !important; }
   .container { padding: 0; max-width: none; }
   .card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
 }

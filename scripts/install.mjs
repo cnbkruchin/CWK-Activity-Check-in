@@ -27,6 +27,7 @@ export const FREE_APIS = [
   "serviceusage.googleapis.com",
   "cloudresourcemanager.googleapis.com",
   "iam.googleapis.com",
+  "iamcredentials.googleapis.com", // ลงลายมือชื่อ token เข้าสู่ระบบของนักเรียนและ iPad ส่วนกลาง
   "firebase.googleapis.com",
   "cloudbilling.googleapis.com",
   "firestore.googleapis.com",
@@ -55,7 +56,32 @@ export const BILLED_APIS = [
   "billingbudgets.googleapis.com",
 ];
 
+/** สิทธิ์ที่ Cloud Functions ต้องมีบน service account ของตัวเองเพื่อออก custom token (iam.serviceAccounts.signBlob) */
+export const TOKEN_SIGNER_ROLE = "roles/iam.serviceAccountTokenCreator";
+
 // ---------------------------------------------------------------- ส่วนที่ทดสอบได้ (ไม่แตะเครือข่าย)
+
+/** เพิ่มสมาชิกในสิทธิ์ของ IAM policy โดยคงสิทธิ์เดิมทั้งหมดไว้ · คืน null เมื่อมีสิทธิ์นี้อยู่แล้ว */
+export function withIamMember(policy, role, member) {
+  const bindings = policy?.bindings ?? [];
+  const found = bindings.find((b) => b.role === role && !b.condition);
+  if (found?.members?.includes(member)) return null;
+  return {
+    ...policy,
+    bindings: found
+      ? bindings.map((b) => (b === found ? { ...b, members: [...(b.members ?? []), member] } : b))
+      : [...bindings, { role, members: [member] }],
+  };
+}
+
+/** คำสั่งให้สิทธิ์ลงลายมือชื่อ token ด้วยตนเอง (ใช้เมื่อตัวติดตั้งทำให้ไม่สำเร็จ) */
+export function tokenSignerCommand(project) {
+  return (
+    `gcloud services enable iamcredentials.googleapis.com --project ${project} && ` +
+    `SA="$(gcloud projects describe ${project} --format='value(projectNumber)')-compute@developer.gserviceaccount.com" && ` +
+    `gcloud iam service-accounts add-iam-policy-binding "$SA" --member="serviceAccount:$SA" --role=${TOKEN_SIGNER_ROLE} --condition=None --project ${project}`
+  );
+}
 
 export function parseArgs(argv) {
   const o = { yes: false, appCheck: true, budget: true, deploy: true, enforceAppCheck: true };
@@ -454,6 +480,16 @@ export async function runInstall(o, io) {
     }
     if (!ok) throw new Error("deploy ไม่สำเร็จ 3 ครั้ง อ่านข้อความผิดพลาดด้านบน แก้ไขแล้วรันคำสั่งติดตั้งอีกครั้ง (ขั้นที่เสร็จแล้วจะถูกข้าม)");
     done.push("deploy Cloud Functions, Rules, Indexes และหน้าเว็บ");
+
+    // ไม่มีสิทธิ์นี้ นักเรียนเข้าสู่ระบบด้วยรหัสประจำตัวและจับคู่ iPad ไม่ได้ (ขึ้น "เกิดข้อผิดพลาดภายในระบบ")
+    try {
+      const r = await io.allowTokenSigning(project, app.appId);
+      io.ok(r.changed ? `ให้สิทธิ์ออก token เข้าสู่ระบบแก่ ${r.email} แล้ว (มีผลภายใน 2–5 นาที)` : "มีสิทธิ์ออก token เข้าสู่ระบบอยู่แล้ว");
+      if (r.changed) done.push("ให้สิทธิ์ออก token สำหรับการเข้าสู่ระบบของนักเรียนและ iPad");
+    } catch (e) {
+      io.warn(`ให้สิทธิ์ออก token เข้าสู่ระบบไม่สำเร็จ (${e.message}) นักเรียนจะเข้าสู่ระบบด้วยรหัสประจำตัวไม่ได้จนกว่าจะให้สิทธิ์`);
+      todo.push(`(จำเป็น) ให้สิทธิ์ออก token เข้าสู่ระบบของนักเรียน: เปิด Cloud Shell ด้วยบัญชี Owner แล้วรัน: ${tokenSignerCommand(project)}`);
+    }
   }
 
   if (!vapidKey) todo.push(`(ไม่บังคับ) เปิดการแจ้งเตือน Web Push: คัดลอก key จาก https://console.firebase.google.com/project/${project}/settings/cloudmessaging แล้วรัน: npm run install:firebase -- --project ${project} --vapid <key>`);
@@ -471,6 +507,8 @@ const SERVICES = {
   storage: ["https://firebasestorage.googleapis.com", "v1alpha"],
   recaptcha: ["https://recaptchaenterprise.googleapis.com", "v1"],
   appcheck: ["https://firebaseappcheck.googleapis.com", "v1"],
+  iam: ["https://iam.googleapis.com", "v1"],
+  functions: ["https://cloudfunctions.googleapis.com", "v2"],
 };
 
 function realIo(o) {
@@ -648,6 +686,19 @@ function realIo(o) {
         body: { siteKey },
       });
       return siteKey;
+    },
+    allowTokenSigning: async (p, appId) => {
+      // service account ที่ฟังก์ชันเข้าสู่ระบบใช้จริง (ปกติคือ default compute service account)
+      const fn = await gapi("functions", "GET", `/projects/${p}/locations/${REGION}/functions/studentLogin`).catch(() => null);
+      const number = projectNumberFromAppId(appId);
+      const email = fn?.serviceConfig?.serviceAccountEmail ?? (number ? `${number}-compute@developer.gserviceaccount.com` : null);
+      if (!email) throw new Error("หา service account ของ Cloud Functions ไม่พบ");
+      // ให้สิทธิ์เฉพาะบน service account ตัวเอง ไม่ให้ทั้งโปรเจกต์
+      const path = `/projects/${p}/serviceAccounts/${email}`;
+      const policy = await gapi("iam", "POST", `${path}:getIamPolicy`, { query: { "options.requestedPolicyVersion": "3" } });
+      const next = withIamMember(policy, TOKEN_SIGNER_ROLE, `serviceAccount:${email}`);
+      if (next) await gapi("iam", "POST", `${path}:setIamPolicy`, { body: { policy: next } });
+      return { email, changed: !!next };
     },
     ensureBudget: async (p, account, amount) => {
       const list = (await gapi("budgets", "GET", `/${account}/budgets`)).budgets ?? [];

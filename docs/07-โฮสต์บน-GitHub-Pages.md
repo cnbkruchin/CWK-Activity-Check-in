@@ -156,4 +156,5 @@ Firebase Authentication ต้องมีหน้า `/__/auth/handler` ซึ
 | “ยังไม่ได้ตั้งค่า Firebase” | Repository variables ไม่ครบหรือสะกดผิด แล้ว run workflow ใหม่ |
 | Google Sign-In ขึ้น `auth/unauthorized-domain` | เพิ่ม `cnbkruchin.github.io` ใน Authorized domains |
 | ทุกคำขอขึ้น 401 / App Check | เพิ่ม `cnbkruchin.github.io` ในโดเมนของ reCAPTCHA key |
+| นักเรียนเข้าสู่ระบบด้วยรหัสประจำตัวแล้วขึ้น “เกิดข้อผิดพลาดภายในระบบ” | ทำขั้น “ให้สิทธิ์ออก token เข้าสู่ระบบ” ใน[คู่มือติดตั้งหัวข้อ 7](01-คู่มือติดตั้ง.md#7-deploy) |
 | QR บนจอพาไปที่อยู่ผิด | ตรวจ `APP_URL` ใน `functions/.env.<project-id>` แล้ว `npm run deploy:backend` |

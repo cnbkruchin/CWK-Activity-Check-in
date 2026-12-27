@@ -9,7 +9,7 @@ import { formalName } from "../src/lib/labels.js";
 import { buildConsentLetter, DEFAULT_LETTER, parseConsentText } from "../src/lib/consentLetter.js";
 
 const fontkit = createRequire(import.meta.url)("fontkit");
-const font = (f) => fontkit.create(readFileSync(new URL(`../public/fonts/THSarabunNew-${f}.ttf`, import.meta.url)));
+const font = (f) => fontkit.create(readFileSync(new URL(`../../functions/assets/fonts/THSarabunNew-${f}.ttf`, import.meta.url)));
 const [regular, bold] = [font("Regular"), font("Bold")];
 const cache = new Map();
 export const measure = (t, size, b) => {

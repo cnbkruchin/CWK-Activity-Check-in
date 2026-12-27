@@ -197,6 +197,15 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false;
     }
+    // แบบเกียรติบัตรและภาพฟอร์ม: บุคลากรใช้พิมพ์ได้ แก้ไขผ่าน Cloud Functions (ฝ่ายกิจการฯ/ผู้ดูแลระบบ)
+    match /certificateTemplates/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+    match /certificateImages/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
     match /exportBatches/{batchId} {
       allow read: if isAdmin();
       allow write: if false;

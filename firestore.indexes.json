@@ -261,6 +261,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "certificateImages",
+      "fieldPath": "data",
+      "indexes": []
+    },
+    {
       "collectionGroup": "exportBatches",
       "fieldPath": "rows",
       "indexes": []

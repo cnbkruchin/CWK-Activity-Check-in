@@ -6,7 +6,7 @@
   </div>
 
   <template v-else>
-    <header v-if="showShell" class="app-header">
+    <header v-if="showShell" ref="header" class="app-header">
       <div class="inner">
         <RouterLink :to="homePath()" class="brand">
           <img :src="state.publicSettings.logoUrl || `${BASE}icons/icon-192.png`" alt="โลโก้" width="36" height="36" />
@@ -53,7 +53,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { hasRole, signOut, state } from "./lib/state";
 import { homePath } from "./router";
@@ -89,6 +89,8 @@ const teacherNav = computed(() => {
   }
   if (hasRole("executive", "affairs", "admin")) items.push({ to: "/t/dashboard", label: "Dashboard" }, { to: "/t/executive", label: "รายงานผู้บริหาร" });
   items.push({ to: "/t/reports", label: "รายงาน" });
+  if (hasRole("affairs", "admin")) items.push({ to: "/t/certificates", label: "เกียรติบัตร" });
+  if (hasRole("affairs", "admin") || (hasRole("homeroom") && hc.length)) items.push({ to: "/t/consent-letter", label: "หนังสือขออนุญาต" });
   if (hasRole("admin")) {
     items.push(
       { to: "/t/admin/teachers", label: "ครู" },
@@ -102,6 +104,14 @@ const teacherNav = computed(() => {
   }
   items.push({ to: "/t/devices", label: "อุปกรณ์ของฉัน" });
   return items;
+});
+
+// ความสูงแถบหัว ใช้วางส่วนที่ตรึงบนจอ (เช่น ภาพตัวอย่างเอกสาร) ให้อยู่ใต้แถบหัวพอดี
+const header = ref(null);
+const headerSize = new ResizeObserver(([e]) => document.documentElement.style.setProperty("--header-h", `${Math.round(e.target.offsetHeight)}px`));
+watch(header, (el) => {
+  headerSize.disconnect();
+  if (el) headerSize.observe(el);
 });
 
 // เปลี่ยนหน้าอัตโนมัติเมื่อสถานะการเข้าสู่ระบบเปลี่ยน
@@ -155,6 +165,7 @@ async function copyLink() {
 .app-header .who .name { font-size: 0.9rem; opacity: 0.95; max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-header .btn.ghost { color: #fff; }
 .top-nav { display: flex; gap: 4px; overflow-x: auto; padding: 0 12px 8px; max-width: 1100px; margin: 0 auto; }
+@media (min-width: 960px) { .top-nav { flex-wrap: wrap; gap: 2px 4px; } }
 .top-nav a { color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 999px; white-space: nowrap; font-weight: 600; font-size: 0.95rem; opacity: 0.9; }
 .top-nav a.router-link-exact-active { background: rgba(255, 255, 255, 0.2); opacity: 1; }
 .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(4, 1fr); padding-bottom: env(safe-area-inset-bottom); z-index: 50; }

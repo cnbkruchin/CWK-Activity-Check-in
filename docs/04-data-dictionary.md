@@ -57,6 +57,19 @@
 ### `settings/public` — ค่าที่อ่านได้ก่อนเข้าสู่ระบบ (CF)
 `schoolName`, `schoolShortName`, `schoolAddress`, `logoUrl`, `themeColor`, `updatedAt`
 
+### `settings/consentLetter` — ข้อความในหนังสือขออนุญาตผู้ปกครอง (CF: `saveConsentLetter`)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| department, phone, docNo, subject | string | ส่วนราชการ โทร. ที่ เรื่อง |
+| date | string `YYYY-MM-DD` หรือว่าง | วันที่ในหนังสือ (ว่าง = วันที่พิมพ์) |
+| opening, closing | string ≤ 2000 / 1000 | ย่อหน้าเปิด / ปิด (รายการตรงกลางใช้ `settings/app.consent.text`) |
+| signerName, signerPosition | string | ผู้ลงนาม |
+| thaiDigits | boolean | ใช้เลขไทย |
+| garuda | data URL ของ PNG/JPEG ≤ 300,000 ตัวอักษร หรือว่าง | ตราครุฑที่อัปโหลด |
+| updatedBy, updatedAt | | |
+
+ยังไม่เคยบันทึก = ใช้ค่าตั้งต้น `DEFAULT_LETTER` ใน `web/src/lib/consentLetter.js`
+
 ### `students/{studentId}` (CF: `importStudents`, `setStudentStatus` ฯลฯ)
 
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -186,6 +199,20 @@
 | createdBy, createdAt, updatedBy, updatedAt | | |
 
 ลบกลุ่มไม่ได้ถ้ายังมีกิจกรรมที่ยังไม่ปิดใช้กลุ่มนั้น · ครูทุกบทบาทอ่านได้ (เพื่อเลือกเป็นกลุ่มเป้าหมาย) นักเรียนอ่านไม่ได้
+
+### `certificateTemplates/{id}` (CF: `saveCertificateTemplate`, `deleteCertificateTemplate`) — แบบเกียรติบัตร
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| name | string ≤ 80 (ห้ามซ้ำ) | ชื่อแบบ (มีได้ไม่เกิน 30 แบบ) |
+| isDefault | boolean | แบบหลัก มีแบบเดียวเสมอ |
+| orientation | `landscape` / `portrait` | แนวกระดาษ A4 |
+| background | `{kind: builtin/image, key, fit: stretch/contain}` | ฟอร์มสำเร็จรูป (`gold`, `royal`, `wave`, `simple`, `none`) หรือภาพของโรงเรียน |
+| thaiDigits | boolean | ใช้เลขไทย |
+| blocks[] | `{id, kind: text/logo, text, x, y, w, size, bold, fit, color, align, visible}` 1–20 รายการ | ข้อความ/โลโก้ ตำแหน่งเป็นพอยท์จากมุมซ้ายบนของ A4 · `fit` = ย่อให้พอดีบรรทัดเดียว |
+| createdBy, createdAt, updatedBy, updatedAt | | |
+
+### `certificateImages/{id}` — ภาพฟอร์มของแบบเดียวกัน
+`data` (data URL ของ JPEG/PNG ไม่เกิน 1,000,000 ตัวอักษร ยกเว้นการทำดัชนี), `updatedAt` · แยกเก็บเพื่อให้โหลดรายการแบบได้เร็ว · ลบอัตโนมัติเมื่อลบแบบหรือเปลี่ยนไปใช้ฟอร์มสำเร็จรูป
 
 ### `faceProfiles/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ความหมาย |

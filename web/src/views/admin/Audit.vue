@@ -48,6 +48,7 @@ const ACTIONS = {
   process_semester: "ประมวลผล", finalize_semester: "ประมวลผลปลายภาค", create_semester: "สร้างภาคเรียน", update_semester: "แก้ไขภาคเรียน",
   import_students: "นำเข้านักเรียน", set_student_status: "เปลี่ยนสถานะนักเรียน", create_teacher: "เพิ่มครู", update_teacher: "แก้ไขครู",
   save_settings: "ตั้งค่าระบบ", force_sign_out: "บังคับออกจากระบบ", create_kiosk: "เพิ่ม iPad", revoke_kiosk: "ยกเลิก iPad",
+  create_certificate: "สร้างแบบเกียรติบัตร", update_certificate: "แก้ไขแบบเกียรติบัตร", delete_certificate: "ลบแบบเกียรติบัตร", save_consent_letter: "แก้ไขหนังสือขออนุญาตผู้ปกครอง",
   export_behavior_scores: "ส่งออกคะแนนพฤติกรรม", link_personal_email: "ผูก Gmail", bootstrap_admin: "สร้างผู้ดูแลระบบคนแรก",
 };
 

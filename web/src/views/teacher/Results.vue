@@ -21,8 +21,13 @@
       <button class="btn danger" type="button" :disabled="busy" @click="process(true)">ประมวลผลปลายภาค (ปิดภาค)</button>
       <button class="btn" type="button" @click="exportPdf">PDF (1 ห้อง/หน้า)</button>
       <button class="btn" type="button" @click="exportXlsx">Excel (1 ห้อง/ชีต)</button>
-      <button class="btn" type="button" @click="certificates">เกียรติบัตรผู้ผ่าน</button>
+      <button class="btn" type="button" @click="showCerts = !showCerts">เกียรติบัตรผู้ผ่าน</button>
       <span v-if="busy" class="spinner dark"></span>
+    </section>
+
+    <section v-if="showCerts" class="card stack">
+      <div class="row between"><h2>เกียรติบัตรผู้ผ่าน</h2><button class="btn sm" type="button" @click="showCerts = false">ปิด</button></div>
+      <CertificateIssue :semester="semester" :passers="passers" />
     </section>
 
     <div class="grid-3">
@@ -57,10 +62,11 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
+import CertificateIssue from "../../components/CertificateIssue.vue";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses } from "../../lib/data";
-import { classLabel, classSort, STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
+import { classLabel, classSort, passersOf, STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
 import { fmtNum } from "../../lib/time";
 import { askReason, confirmBox, toast } from "../../lib/toast";
 
@@ -72,11 +78,13 @@ const status = ref("");
 const results = ref([]);
 const classes = ref([]);
 const busy = ref(false);
+const showCerts = ref(false);
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
 const classOptions = computed(() => classes.value.map((c) => c.id).filter((c) => !grade.value || c.startsWith(`m${grade.value}-`)));
 const filtered = computed(() =>
   results.value.filter((r) => (!grade.value || r.gradeLevel === Number(grade.value)) && (!classId.value || r.classId === classId.value)),
 );
+const passers = computed(() => passersOf(filtered.value));
 const shown = computed(() => filtered.value.filter((r) => !status.value || r.status === status.value));
 const counts = computed(() => filtered.value.reduce((m, r) => ((m[r.status] = (m[r.status] ?? 0) + 1), m), {}));
 
@@ -121,11 +129,6 @@ async function exportPdf() {
 async function exportXlsx() {
   const { resultsXlsx } = await import("../../lib/reports");
   await resultsXlsx(semester.value, filtered.value, classIdsForExport()).catch((e) => toast(errorText(e), "bad"));
-}
-async function certificates() {
-  const { certificatesPdf } = await import("../../lib/reports");
-  const passers = filtered.value.filter((r) => r.status === "pass" || r.status === "pass_remedial");
-  await certificatesPdf(semester.value, passers).catch((e) => toast(errorText(e), "bad"));
 }
 
 watch(semesterId, load);

@@ -39,6 +39,8 @@ const routes = [
   { path: "/t/executive", component: () => import("./views/teacher/ExecutiveReport.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "รายงานผู้บริหาร" } },
   { path: "/led", component: () => import("./views/LedBoard.vue"), meta: { roles: ["executive", ...AFFAIRS], title: "จอแสดงผล LED", full: true } },
   { path: "/t/reports", component: () => import("./views/teacher/Reports.vue"), meta: { roles: TEACHERS, title: "รายงาน" } },
+  { path: "/t/certificates", component: () => import("./views/teacher/Certificates.vue"), meta: { roles: AFFAIRS, title: "ออกแบบเกียรติบัตร" } },
+  { path: "/t/consent-letter", component: () => import("./views/teacher/ConsentLetter.vue"), meta: { roles: ["homeroom", ...AFFAIRS], title: "หนังสือขออนุญาตผู้ปกครอง" } },
   { path: "/t/devices", component: () => import("./views/MyDevices.vue"), meta: { roles: TEACHERS, title: "อุปกรณ์ของฉัน" } },
 
   // ผู้ดูแลระบบ

@@ -46,6 +46,12 @@ export const serverNow = () => Date.now() + offset;
 
 export const fmtNum = (n) => String(Math.round((Number(n) + Number.EPSILON) * 100) / 100);
 
+/** 27 ธันวาคม 2569 (withEra: 27 ธันวาคม พ.ศ. 2569) ใช้ในเอกสารทางการ */
+export function thaiDateFormal(v, { withEra = false } = {}) {
+  const [y, m, d] = dateKey(v).split("-").map(Number);
+  return `${d} ${BE_MONTHS[m - 1]} ${withEra ? "พ.ศ. " : ""}${y + 543}`;
+}
+
 export const BE_MONTHS = [
   "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
   "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",

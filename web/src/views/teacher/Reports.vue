@@ -73,8 +73,8 @@
     </section>
 
     <section v-if="tab === 'cert'" class="card stack">
-      <p class="small muted">เกียรติบัตรสำหรับนักเรียนที่ผ่านเกณฑ์ (1 คนต่อหน้า แนวนอน)</p>
-      <button class="btn primary" type="button" :disabled="busy" @click="certs">สร้างเกียรติบัตร PDF</button>
+      <p class="small muted">เกียรติบัตรสำหรับนักเรียนที่ผ่านเกณฑ์ (1 คนต่อหน้า) ตรวจตัวอย่างก่อนดาวน์โหลด</p>
+      <CertificateIssue v-if="passers" :semester="semester" :passers="passers" />
     </section>
 
     <p v-if="busy" class="center"><span class="spinner dark"></span> กำลังสร้างรายงาน…</p>
@@ -85,16 +85,19 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
+import { useRoute } from "vue-router";
 import { db, storage } from "../../firebase";
+import CertificateIssue from "../../components/CertificateIssue.vue";
 import { hasRole, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, targetStudents } from "../../lib/data";
-import { classLabel } from "../../lib/labels";
+import { classLabel, passersOf } from "../../lib/labels";
 import { dateKey, thaiDate, thaiDateShort, toMs } from "../../lib/time";
 import { toast } from "../../lib/toast";
 
 const tabs = { daily: "ประจำวัน", activity: "รายกิจกรรม", results: "ผ่าน/ไม่ผ่าน", transcript: "Transcript", summary: "สรุปภาค/SAR", cert: "เกียรติบัตร" };
+const route = useRoute();
 const tab = ref("activity");
 const isSchoolWide = computed(() => hasRole("affairs", "admin", "executive"));
 const canRunDaily = computed(() => hasRole("affairs", "admin", "executive"));
@@ -108,6 +111,7 @@ const studentId = ref("");
 const days = ref([]);
 const dailyDate = ref(dateKey());
 const busy = ref(false);
+const passers = ref(null);
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
 const myClassIds = computed(() => (isSchoolWide.value ? classes.value.map((c) => c.id) : state.teacher?.homeroomClasses ?? []));
 
@@ -192,14 +196,12 @@ const resultsReport = (format) =>
     else await R.resultsXlsx(semester.value, results, ids);
   });
 
-const certs = () =>
+const loadPassers = () =>
   run(async () => {
+    passers.value = null;
+    const key = `${semesterId.value}|${classId.value}`;
     const { results } = await loadResults();
-    const R = await import("../../lib/reports");
-    await R.certificatesPdf(
-      semester.value,
-      results.filter((r) => r.status === "pass" || r.status === "pass_remedial").sort((a, b) => a.classId.localeCompare(b.classId, "en", { numeric: true }) || a.number - b.number),
-    );
+    if (key === `${semesterId.value}|${classId.value}`) passers.value = passersOf(results);
   });
 
 const transcript = () =>
@@ -240,8 +242,10 @@ const summaryReport = (format, annual) =>
 
 watch(semesterId, loadActivities);
 watch(tab, (t) => t === "daily" && loadDays());
+watch([tab, semesterId, classId], () => tab.value === "cert" && semesterId.value && loadPassers());
 onMounted(async () => {
   [semesters.value, classes.value] = await Promise.all([allSemesters(), loadClasses()]);
   semesterId.value = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
+  if (route.query.tab in tabs) tab.value = route.query.tab;
 });
 </script>

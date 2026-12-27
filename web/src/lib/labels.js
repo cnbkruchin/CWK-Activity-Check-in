@@ -113,4 +113,14 @@ export const classLabel = (classId) => {
   return m ? `ม.${m[1]}/${m[2]}` : classId ?? "";
 };
 
+/** ชั้นแบบเต็มสำหรับเอกสารทางการ: m1-3 → มัธยมศึกษาปีที่ 1/3 */
+export const classLabelFull = (classId) => classLabel(classId).replace(/^ม\./, "มัธยมศึกษาปีที่ ");
+
 export const classSort = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
+
+/** ผลการประเมินของนักเรียนที่ผ่านเกณฑ์ เรียงตามห้องและเลขที่ (ใช้ออกเกียรติบัตร) */
+export const passersOf = (results) => results.filter((r) => r.status === "pass" || r.status === "pass_remedial").sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
+
+const FORMAL_PREFIX = { "ด.ช.": "เด็กชาย", "ด.ญ.": "เด็กหญิง", "น.ส.": "นางสาว" };
+/** ชื่อเต็มแบบทางการสำหรับเกียรติบัตรและหนังสือราชการ: "ด.ญ.สุดา" → "เด็กหญิงสุดา" */
+export const formalName = (name) => String(name ?? "").trim().replace(/^(ด\.\s?ช\.|ด\.\s?ญ\.|น\.\s?ส\.)\s*/, (m) => FORMAL_PREFIX[m.replace(/\s/g, "")]);

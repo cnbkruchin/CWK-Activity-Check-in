@@ -680,3 +680,60 @@ describe("กลุ่มเป้าหมายและครูผู้ร�
     expect((await adb.doc(`studentGroups/${g.id}`).get()).exists).toBe(false);
   }, 120_000);
 });
+
+describe("เกียรติบัตรและหนังสือขออนุญาตผู้ปกครอง", () => {
+  const template = (o = {}) => ({
+    name: "แบบมาตรฐาน",
+    orientation: "landscape",
+    background: { kind: "builtin", key: "gold", fit: "stretch" },
+    thaiDigits: true,
+    blocks: [{ id: "name", kind: "text", text: "{ชื่อ}", x: 100, y: 200, w: 600, size: 46, bold: true, fit: true, color: "#5b2a86", align: "center", visible: true }],
+    ...o,
+  });
+  const image = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64")}`;
+  const useImage = { background: { kind: "image", key: "", fit: "stretch" } };
+  const defaults = async () => (await adb.collection("certificateTemplates").where("isDefault", "==", true).get()).docs.map((d) => d.id);
+
+  it("บันทึกแบบ เปลี่ยนภาพฟอร์ม และมีแบบหลักแบบเดียวเสมอ", async () => {
+    await expectError(owner.call("saveCertificateTemplate", { template: template() }), /ไม่มีสิทธิ์/);
+    const a = await affairs.call("saveCertificateTemplate", { template: template() });
+    expect(a.isDefault).toBe(true); // แบบแรกเป็นแบบหลักเอง
+    await expectError(affairs.call("saveCertificateTemplate", { template: template() }), /มีแบบชื่อ/);
+    await expectError(affairs.call("saveCertificateTemplate", { template: template({ name: "ภาพ", ...useImage }) }), /กรุณาเลือกไฟล์ภาพฟอร์ม/);
+
+    const b = await affairs.call("saveCertificateTemplate", { template: template({ name: "ภาพ", ...useImage }), image, isDefault: true });
+    expect(await defaults()).toEqual([b.id]);
+    expect((await adb.doc(`certificateImages/${b.id}`).get()).get("data")).toBe(image);
+    // แก้ข้อความโดยไม่ส่งภาพซ้ำ ภาพเดิมยังอยู่
+    await affairs.call("saveCertificateTemplate", { id: b.id, template: template({ name: "ภาพ 2", ...useImage }) });
+    expect((await adb.doc(`certificateImages/${b.id}`).get()).exists).toBe(true);
+    expect((await adb.doc(`certificateTemplates/${b.id}`).get()).data()).toMatchObject({ name: "ภาพ 2", isDefault: true, createdBy: "t-affairs" });
+    // เปลี่ยนกลับเป็นฟอร์มสำเร็จรูป ภาพเดิมถูกลบ
+    await affairs.call("saveCertificateTemplate", { id: b.id, template: template({ name: "ภาพ 2" }) });
+    expect((await adb.doc(`certificateImages/${b.id}`).get()).exists).toBe(false);
+
+    await expectError(owner.call("deleteCertificateTemplate", { id: b.id }), /ไม่มีสิทธิ์/);
+    await affairs.call("deleteCertificateTemplate", { id: b.id });
+    expect(await defaults()).toEqual([a.id]);
+    await expectError(affairs.call("saveCertificateTemplate", { id: b.id, template: template({ name: "หาย" }) }), /ไม่พบแบบเกียรติบัตร/);
+    const logs = await adb.collection("auditLogs").where("action", "in", ["create_certificate", "update_certificate", "delete_certificate"]).get();
+    expect(logs.size).toBe(5);
+    expect(JSON.stringify(logs.docs.map((d) => d.data()))).not.toContain("base64");
+  }, 120_000);
+
+  it("บันทึกข้อความในหนังสือขออนุญาตผู้ปกครอง", async () => {
+    const letter = { department: "งานกิจการนักเรียน", phone: "", docNo: "", date: "", subject: "ขออนุญาต", opening: "ด้วย", closing: "จึงเรียนมา", signerName: "", signerPosition: "ผู้อำนวยการ", thaiDigits: true };
+    await expectError(owner.call("saveConsentLetter", { letter }), /ไม่มีสิทธิ์/);
+    await expectError(affairs.call("saveConsentLetter", { letter: { ...letter, opening: "" } }), /ย่อหน้าเปิด/);
+    await affairs.call("saveConsentLetter", { letter });
+    expect((await adb.doc("settings/consentLetter").get()).data()).toMatchObject({ ...letter, garuda: "" });
+    // ตราครุฑ: บันทึกครั้งเดียว แก้ข้อความภายหลังแล้วภาพยังอยู่ และไม่ลง Audit log
+    await expectError(affairs.call("saveConsentLetter", { letter, garuda: "data:image/svg+xml;base64,PHN2Zz4=" }), /ตราครุฑต้องเป็นไฟล์/);
+    await affairs.call("saveConsentLetter", { letter, garuda: image });
+    await affairs.call("saveConsentLetter", { letter: { ...letter, subject: "เรื่องใหม่" } });
+    expect((await adb.doc("settings/consentLetter").get()).data()).toMatchObject({ subject: "เรื่องใหม่", garuda: image });
+    const logs = await adb.collection("auditLogs").where("action", "==", "save_consent_letter").get();
+    expect(logs.size).toBe(3);
+    expect(JSON.stringify(logs.docs.map((d) => d.data()))).not.toContain("base64");
+  }, 60_000);
+});

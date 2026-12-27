@@ -2,6 +2,9 @@
 import { state } from "./state";
 import { classLabel, classSort, MODE_SHORT, STATUS_LABEL } from "./labels";
 import { fmtNum, thaiDate, thaiDateShort, thaiTime, toMs } from "./time";
+import { loadPaperFont, toPdfContent } from "./paper";
+import { loadConsentLetter } from "./paperAssets";
+import { buildConsentLetter } from "./consentLetter";
 
 let pdfMakeP = null;
 
@@ -368,45 +371,12 @@ export async function semesterSummaryXlsx(summaries, title) {
   await saveXlsx(sheets, `${title}.xlsx`);
 }
 
-// ---------------- เกียรติบัตรผู้ผ่าน ----------------
+// ---------------- เอกสารที่จัดหน้าเอง: เกียรติบัตรและหนังสือขออนุญาตผู้ปกครอง ----------------
 
-export async function certificatesPdf(semester, passers) {
-  const img = logo();
-  const content = passers.map((x, i) => ({
-    stack: [
-      ...(img ? [{ image: img, width: 70, alignment: "center", margin: [0, 10, 0, 6] }] : []),
-      { text: state.publicSettings.schoolName, fontSize: 26, bold: true, alignment: "center" },
-      { text: "เกียรติบัตรฉบับนี้ให้ไว้เพื่อแสดงว่า", fontSize: 20, alignment: "center", margin: [0, 16, 0, 6] },
-      { text: x.studentName, fontSize: 36, bold: true, alignment: "center", color: "#3b1a5a" },
-      { text: `นักเรียนชั้น ${classLabel(x.classId)}`, fontSize: 20, alignment: "center" },
-      {
-        text: `ได้เข้าร่วมกิจกรรมพัฒนาผู้เรียนและบำเพ็ญประโยชน์ ครบ ${fmtNum(x.earnedHours)} ชั่วโมง ผ่านเกณฑ์ชั่วโมงสาธารณประโยชน์\n${semester?.label ?? ""}`,
-        fontSize: 20,
-        alignment: "center",
-        margin: [40, 10, 40, 0],
-      },
-      { text: `ให้ไว้ ณ วันที่ ${thaiDate(Date.now())}`, fontSize: 18, alignment: "center", margin: [0, 16, 0, 30] },
-      {
-        columns: [
-          { text: "........................................\nหัวหน้างานกิจการนักเรียน", alignment: "center", fontSize: 16 },
-          { text: "........................................\nผู้อำนวยการโรงเรียน", alignment: "center", fontSize: 16 },
-        ],
-      },
-    ],
-    margin: [0, 50, 0, 0],
-    ...(i < passers.length - 1 ? { pageBreak: "after" } : {}),
-  }));
-  if (!content.length) content.push({ text: "ไม่มีนักเรียนผู้ผ่านในรายการที่เลือก" });
-  await savePdf(
-    {
-      content,
-      pageOrientation: "landscape",
-      pageMargins: [50, 40, 50, 40],
-      footer: undefined,
-      background: (_page, size) => ({ canvas: [{ type: "rect", x: 18, y: 18, w: size.width - 36, h: size.height - 36, lineWidth: 4, lineColor: "#b8860b" }] }),
-    },
-    `เกียรติบัตร-${semester?.id ?? ""}.pdf`,
-  );
+/** บันทึกหน้ากระดาษจาก lib/paper.js เป็น PDF (ตำแหน่งตรงกับภาพตัวอย่างบนจอ) */
+export async function papersPdf(pages, filename) {
+  if (!pages.length) throw new Error("ไม่มีหน้าที่จะพิมพ์");
+  await savePdf({ content: toPdfContent(pages), pageSize: { width: pages[0].w, height: pages[0].h }, pageMargins: [0, 0, 0, 0], footer: undefined }, filename);
 }
 
 // ---------------- บัตร QR นักเรียน ----------------
@@ -430,22 +400,13 @@ export async function cardsPdf(cards, title) {
   );
 }
 
-// ---------------- แบบฟอร์มความยินยอมผู้ปกครอง ----------------
+// ---------------- หนังสือขออนุญาตผู้ปกครอง (นักเรียนพิมพ์ของตนเอง) ----------------
 
 export async function guardianConsentPdf(student) {
-  const c = state.settings?.consent ?? {};
-  const content = [
-    header(c.title ?? "หนังสือขอความยินยอม", `ฉบับที่ ${c.version ?? "-"}`),
-    { text: c.text ?? "", margin: [0, 6, 0, 12] },
-    { text: "ส่วนของผู้ปกครอง", style: "h2" },
-    {
-      text:
-        `ข้าพเจ้า ............................................................ ผู้ปกครองของ ${student?.fullName ?? "........................................"} ` +
-        `ชั้น ${student ? classLabel(student.classId) : "........"} เลขที่ ${student?.number ?? "...."} รหัสประจำตัว ${student?.studentId ?? "............"}`,
-    },
-    { text: "\n☐ ยินยอม ให้โรงเรียนเก็บและใช้ข้อมูลใบหน้าของนักเรียนตามวัตถุประสงค์ข้างต้น\n☐ ไม่ยินยอม (นักเรียนใช้บัตร QR ในการเช็กอินแทน โดยไม่เสียสิทธิ์ใด ๆ)" },
-    { text: "\n\nลงชื่อ ................................................ ผู้ปกครอง\n(................................................)\nวันที่ ........ / ........ / ............\nโทรศัพท์ ................................", alignment: "right" },
-    { text: "\n\nลงชื่อ ................................................ นักเรียน", alignment: "right" },
-  ];
-  await savePdf({ content }, "แบบยินยอมผู้ปกครอง.pdf");
+  const [{ letter, garuda }, measure] = await Promise.all([loadConsentLetter(), loadPaperFont()]);
+  const pages = buildConsentLetter(
+    { letter, consent: state.settings?.consent ?? {}, student, schoolName: state.publicSettings.schoolName, date: letter.date || Date.now() },
+    { measure, garuda },
+  );
+  await papersPdf(pages, "หนังสือขออนุญาตผู้ปกครอง.pdf");
 }

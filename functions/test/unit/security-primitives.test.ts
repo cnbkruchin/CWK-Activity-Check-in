@@ -83,6 +83,18 @@ describe("วันเกิด", () => {
     expect(normalizeBirthDate(40252)).toBe("2010-03-15");
     expect(normalizeBirthDate("31/02/2553")).toBeNull();
   });
+  it("วันเกิดจาก CSV/Excel หลายรูปแบบ (วัน/เดือน/ปี แบบไทยเสมอ)", () => {
+    const serial = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d) / 86_400_000 + 25569;
+    for (const v of [
+      "05/03/2556", "5/3/2556", "05/03/2013", "5/3/13", "05/03/56", "2013/3/5",
+      "5-Mar-13", "5 มีนาคม 2556", "5มี.ค.2556", "March 5, 2013",
+      "05/03/2556 0:00", "2013-03-05T00:00:00.000Z", String(serial(2013, 3, 5)),
+    ]) {
+      expect(normalizeBirthDate(v), v).toBe("2013-03-05");
+    }
+    expect(normalizeBirthDate(serial(2556, 3, 5))).toBe("2013-03-05"); // Excel ที่ไม่ได้ตั้งปฏิทินไทย
+    for (const v of ["15/13/2556", "01/01/2600", "5 ABC 2556", "", 12]) expect(normalizeBirthDate(v), String(v)).toBeNull();
+  });
   it("แฮช + salt และตรวจสอบ", () => {
     const h = hashBirthDate("2010-03-15");
     expect(h).toMatch(/^s1\$/);

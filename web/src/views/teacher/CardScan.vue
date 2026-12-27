@@ -31,7 +31,7 @@
 import { ref } from "vue";
 import { useRoute } from "vue-router";
 import { getDownloadURL, ref as sref } from "firebase/storage";
-import { storage } from "../../firebase";
+import { storage } from "../../lib/storage";
 import QrScanner from "../../components/QrScanner.vue";
 import { call, errorText } from "../../lib/api";
 import { thaiTime } from "../../lib/time";

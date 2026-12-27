@@ -58,12 +58,14 @@
 import { onMounted, ref, watch } from "vue";
 import { addDoc, collection, deleteDoc, doc, getDocs, limit, orderBy, query, serverTimestamp, where } from "firebase/firestore";
 import { ref as sref, uploadBytes } from "firebase/storage";
-import { db, storage } from "../../firebase";
+import { db } from "../../firebase";
+import { storage } from "../../lib/storage";
 import { state } from "../../lib/state";
 import { APPEAL_TYPE_LABEL, LEAVE_TYPE_LABEL, REQUEST_STATUS_LABEL } from "../../lib/labels";
 import { thaiDateShort, thaiDateTime, toMs } from "../../lib/time";
 import { errorText } from "../../lib/api";
-import { confirmBox, toast } from "../../lib/toast";
+import { confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const tab = ref("leave");
 const activities = ref([]);
@@ -145,7 +147,7 @@ async function submit() {
 }
 
 async function cancel(r) {
-  if (!confirmBox("ยกเลิกรายการนี้?")) return;
+  if (!(await confirmBox("ใบลาหรือคำร้องนี้จะถูกลบ", { title: "ยกเลิกรายการนี้?", okText: "ลบรายการ", cancelText: "ย้อนกลับ", danger: true }))) return;
   await deleteDoc(doc(db, r.kind === "leave" ? "leaves" : "appeals", r.id));
   await loadMine();
 }

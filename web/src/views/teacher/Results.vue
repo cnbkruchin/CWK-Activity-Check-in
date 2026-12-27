@@ -30,12 +30,13 @@
       <CertificateIssue :semester="semester" :passers="passers" />
     </section>
 
-    <div class="grid-3">
-      <div v-for="(v, k) in STATUS_LABEL" :key="k" class="kpi"><div class="v">{{ counts[k] ?? 0 }}</div><div class="l">{{ v }}</div></div>
+    <div class="grid-3 kpis">
+      <div v-for="(v, k) in STATUS_LABEL" :key="k" class="kpi"><div class="v">{{ loading ? "–" : (counts[k] ?? 0) }}</div><div class="l">{{ v }}</div></div>
     </div>
 
     <section class="card">
-      <div class="table-wrap">
+      <div v-if="loading" class="skeleton tall"></div>
+      <div v-else class="table-wrap">
         <table>
           <thead><tr><th>ห้อง</th><th>เลขที่</th><th>ชื่อ</th><th>ชม.</th><th>%</th><th>สถานะ</th><th>เหตุผล</th><th>คะแนน</th><th></th></tr></thead>
           <tbody>
@@ -68,7 +69,8 @@ import { allSemesters } from "../../lib/semester";
 import { loadClasses } from "../../lib/data";
 import { classLabel, classSort, passersOf, STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
 import { fmtNum } from "../../lib/time";
-import { askReason, confirmBox, toast } from "../../lib/toast";
+import { askForm, confirmBox, reasonField } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const semesters = ref([]);
 const semesterId = ref("");
@@ -88,14 +90,17 @@ const passers = computed(() => passersOf(filtered.value));
 const shown = computed(() => filtered.value.filter((r) => !status.value || r.status === status.value));
 const counts = computed(() => filtered.value.reduce((m, r) => ((m[r.status] = (m[r.status] ?? 0) + 1), m), {}));
 
+const loading = ref(true);
 async function load() {
-  if (!semesterId.value) return;
-  const snap = await getDocs(query(collection(db, "results"), where("semesterId", "==", semesterId.value)));
+  const sem = semesterId.value;
+  if (!sem) return;
+  const snap = await getDocs(query(collection(db, "results"), where("semesterId", "==", sem)));
+  if (sem !== semesterId.value) return; // เปลี่ยนภาคเรียนระหว่างโหลด
   results.value = snap.docs.map((d) => d.data()).sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
 }
 
 async function process(finalize) {
-  if (finalize && !confirmBox("ประมวลผลปลายภาค: ภาคเรียนจะถูกปิด และนักเรียนที่ยังไม่ผ่านจะเป็น “ไม่ผ่าน” ทั้งหมด ยืนยัน?")) return;
+  if (finalize && !(await confirmBox("ภาคเรียนจะถูกปิด และนักเรียนที่ยังไม่ผ่านจะเป็น “ไม่ผ่าน” ทั้งหมด", { title: "ประมวลผลปลายภาค?", okText: "ปิดภาคเรียน", danger: true }))) return;
   busy.value = true;
   try {
     const r = await call("processSemester", { semesterId: semesterId.value, finalize }, { timeout: 540_000 });
@@ -108,13 +113,18 @@ async function process(finalize) {
 }
 
 async function adjust(r) {
-  const v = window.prompt(`ปรับคะแนน ${r.studentName} (เช่น 5 หรือ -5)`);
+  const v = await askForm(
+    r.studentName,
+    [
+      { key: "points", label: "คะแนนที่ปรับ", inputmode: "text", placeholder: "เช่น 5 หรือ -5", validate: (x) => (/^-?\d+$/.test(x) && Number(x) !== 0 ? "" : "กรุณากรอกจำนวนเต็ม เช่น 5 หรือ -5") },
+      reasonField(),
+    ],
+    { title: "ปรับคะแนน" },
+  );
   if (!v) return;
-  const reason = askReason("เหตุผลการปรับคะแนน");
-  if (!reason) return;
   try {
-    await call("adjustPoints", { studentId: r.studentId, semesterId: semesterId.value, points: Number(v), reason });
-    toast("ปรับคะแนนแล้ว (บันทึก Audit log)", "ok");
+    await call("adjustPoints", { studentId: r.studentId, semesterId: semesterId.value, points: Number(v.points), reason: v.reason });
+    toast("ปรับคะแนนแล้ว (บันทึกในประวัติการใช้งานระบบ)", "ok");
     await load();
   } catch (e) {
     toast(errorText(e), "bad");
@@ -131,9 +141,14 @@ async function exportXlsx() {
   await resultsXlsx(semester.value, filtered.value, classIdsForExport()).catch((e) => toast(errorText(e), "bad"));
 }
 
-watch(semesterId, load);
+watch(semesterId, async () => {
+  loading.value = true;
+  await load().catch((e) => toast(errorText(e), "bad"));
+  loading.value = false;
+});
 onMounted(async () => {
   [semesters.value, classes.value] = await Promise.all([allSemesters(), loadClasses()]);
   semesterId.value = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
+  if (!semesterId.value) loading.value = false;
 });
 </script>

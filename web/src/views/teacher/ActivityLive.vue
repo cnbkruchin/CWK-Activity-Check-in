@@ -18,11 +18,11 @@
       </div>
 
       <div class="grid-3 kpis">
-        <div class="kpi"><div class="v">{{ students.length }}</div><div class="l">กลุ่มเป้าหมาย</div></div>
-        <div class="kpi"><div class="v">{{ stats.in }}</div><div class="l">เช็กอินแล้ว ({{ pct(stats.in, students.length) }})</div></div>
+        <div class="kpi"><div class="v">{{ students.length || a.targetCount || 0 }}</div><div class="l">กลุ่มเป้าหมาย</div></div>
+        <div class="kpi"><div class="v">{{ stats.in }}</div><div class="l">เช็กอินแล้ว ({{ pct(stats.in, students.length || a.targetCount) }})</div></div>
         <div class="kpi"><div class="v">{{ stats.onTime }} / {{ stats.late }}</div><div class="l">ตรงเวลา / สาย</div></div>
         <div class="kpi"><div class="v">{{ stats.out }}</div><div class="l">เช็กเอาต์แล้ว</div></div>
-        <div class="kpi"><div class="v">{{ students.length - stats.in }}</div><div class="l">ยังไม่มา</div></div>
+        <div class="kpi"><div class="v">{{ Math.max(0, (students.length || a.targetCount || 0) - stats.in) }}</div><div class="l">ยังไม่มา</div></div>
         <div class="kpi"><div class="v">{{ stats.kiosk }}</div><div class="l">ผ่าน iPad</div></div>
       </div>
 
@@ -157,14 +157,16 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { useRoute } from "vue-router";
 import { collection, doc, documentId, getDoc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref, uploadBytes } from "firebase/storage";
-import { db, storage } from "../../firebase";
+import { db } from "../../firebase";
+import { storage } from "../../lib/storage";
 import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { targetStudents } from "../../lib/data";
 import { ACTIVITY_STATUS_LABEL, classLabel, classSort, FLAG_LABEL, MODE_SHORT } from "../../lib/labels";
 import { fmtNum, serverNow, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { windowTimes } from "../../lib/windows";
-import { askReason, confirmBox, toast } from "../../lib/toast";
+import { alertBox, askForm, askReason, confirmBox, reasonField } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const route = useRoute();
 const id = route.params.id;
@@ -231,8 +233,7 @@ const nameOf = (sid) => students.value.find((s) => s.studentId === sid)?.fullNam
 const online = (k) => k.stats?.lastSeen && serverNow() - toMs(k.stats.lastSeen) < 90_000;
 
 async function setStatus(action) {
-  const msg = action === "close" ? "ปิดกิจกรรม? ผู้ที่ไม่เช็กเอาต์จะไม่ได้ชั่วโมง และระบบจะประมวลผลผลการประเมินของกลุ่มเป้าหมาย" : "ยืนยัน?";
-  if (!confirmBox(msg)) return;
+  if (action === "close" && !(await confirmBox("ผู้ที่ไม่เช็กเอาต์จะไม่ได้ชั่วโมง และระบบจะประมวลผลการประเมินของกลุ่มเป้าหมาย", { title: "ปิดกิจกรรม?", okText: "ปิดกิจกรรม", danger: true }))) return;
   try {
     await call("setActivityStatus", { id, action }, { timeout: 300_000 });
     toast("ปิดกิจกรรมและประมวลผลแล้ว", "ok");
@@ -242,13 +243,19 @@ async function setStatus(action) {
 }
 
 async function extend() {
-  const v = window.prompt("ขยายเวลา (นาที) รูปแบบ: เช็กอิน,เช็กเอาต์ เช่น 15,0");
+  const minutes = (x) => (/^\d{1,3}$/.test(x || "0") ? "" : "กรุณากรอกจำนวนนาที");
+  const v = await askForm(
+    "",
+    [
+      { key: "inMin", label: "ขยายเวลาเช็กอิน (นาที)", inputmode: "numeric", value: "15", validate: minutes },
+      { key: "outMin", label: "ขยายเวลาเช็กเอาต์ (นาที)", inputmode: "numeric", value: "0", validate: minutes },
+      reasonField(),
+    ],
+    { title: "ขยายเวลา", okText: "ขยายเวลา" },
+  );
   if (!v) return;
-  const [inMin, outMin] = v.split(",").map((x) => Number(x.trim() || 0));
-  const reason = askReason("เหตุผลการขยายเวลา");
-  if (!reason) return;
   try {
-    const r = await call("extendActivity", { id, inMin, outMin, reason });
+    const r = await call("extendActivity", { id, inMin: Number(v.inMin || 0), outMin: Number(v.outMin || 0), reason: v.reason });
     toast(r.message, "ok", 6000);
   } catch (e) {
     toast(errorText(e), "bad");
@@ -258,7 +265,7 @@ async function extend() {
 async function showPin() {
   try {
     const s = await getDoc(doc(db, `activities/${id}/private/secrets`));
-    window.alert(`PIN เปิดกิจกรรมบน iPad: ${s.get("kioskPin")}\n(อย่าเปิดเผยให้นักเรียน)`);
+    await alertBox(`${s.get("kioskPin")}\nอย่าเปิดเผยให้นักเรียน`, { title: "PIN เปิดกิจกรรมบน iPad" });
   } catch (e) {
     toast(errorText(e), "bad");
   }
@@ -280,11 +287,11 @@ async function editRow(s, ev) {
   const action = ev.target.value;
   ev.target.value = "";
   if (!action) return;
-  const reason = askReason(`${s.fullName}: ยืนยันการแก้ไข`);
+  const reason = await askReason(s.fullName, { title: "แก้ไขการเข้าร่วม" });
   if (!reason) return;
   try {
     await call("editAttendance", { activityId: id, studentId: s.studentId, action, reason });
-    toast("บันทึกแล้ว (เข้า Audit log)", "ok");
+    toast("บันทึกแล้ว (เก็บในประวัติการใช้งานระบบ)", "ok");
   } catch (e) {
     toast(errorText(e), "bad");
   }

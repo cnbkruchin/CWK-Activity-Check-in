@@ -54,7 +54,8 @@ import { db } from "../../firebase";
 import { deviceId, signOut, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { classLabel, FACE_STATUS_LABEL } from "../../lib/labels";
-import { confirmBox, toast } from "../../lib/toast";
+import { confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 import { enablePush } from "../../lib/push";
 
 const router = useRouter();
@@ -90,7 +91,7 @@ onMounted(async () => {
 });
 
 async function withdraw() {
-  if (!confirmBox("ยืนยันถอนความยินยอม? ระบบจะลบข้อมูลใบหน้าทันที และคุณจะเช็กอินด้วยบัตร QR แทน")) return;
+  if (!(await confirmBox("ระบบจะลบข้อมูลใบหน้าทันที และคุณจะเช็กอินด้วยบัตร QR แทน", { title: "ถอนความยินยอม?", okText: "ถอนความยินยอม", danger: true }))) return;
   busy.value = true;
   try {
     const r = await call("withdrawConsent", {});
@@ -102,7 +103,7 @@ async function withdraw() {
 }
 
 async function unlink() {
-  if (!confirmBox("ยกเลิกการผูก Gmail ส่วนตัว?")) return;
+  if (!(await confirmBox("ครั้งต่อไปจะเข้าสู่ระบบด้วย Gmail นี้ไม่ได้", { title: "ยกเลิกการผูก Gmail ส่วนตัว?", okText: "ยกเลิกการผูก", cancelText: "ย้อนกลับ" }))) return;
   try {
     const r = await call("unlinkPersonalEmail", {});
     toast(r.message ?? "ยกเลิกแล้ว", "ok");

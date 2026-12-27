@@ -1,7 +1,8 @@
 <template>
   <main class="container narrow">
     <h1>{{ id ? "แก้ไขกิจกรรม" : "สร้างกิจกรรม" }}</h1>
-    <form class="stack" @submit.prevent="save">
+    <div v-if="!ready" class="card"><div class="skeleton tall"></div></div>
+    <form v-show="ready" class="stack" @submit.prevent="save">
       <section class="card stack">
         <label class="field">ชื่อกิจกรรม<input v-model="f.name" required maxlength="150" /></label>
         <div class="grid-2">
@@ -285,6 +286,7 @@ async function save() {
   }
 }
 
+const ready = ref(false); // แก้ไขกิจกรรม: แสดงฟอร์มเมื่อค่าเดิมมาครบแล้ว กันการบันทึกทับด้วยค่าเริ่มต้น
 onMounted(async () => {
   [semesters.value, classes.value, teachers.value, groups.value] = await Promise.all([allSemesters(), loadClasses(), loadTeachers(), loadGroups().catch(() => [])]);
   owners.value = teachers.value.filter((t) => t.active && t.roles?.some((r) => ["activity_owner", "affairs", "admin"].includes(r)));
@@ -292,7 +294,11 @@ onMounted(async () => {
   f.semesterId = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
   if (id) {
     const snap = await getDoc(doc(db, `activities/${id}`));
-    if (!snap.exists()) return;
+    if (!snap.exists()) {
+      toast("ไม่พบกิจกรรมนี้", "warn");
+      router.replace("/t/activities");
+      return;
+    }
     const a = snap.data();
     const s = splitBangkok(a.start);
     Object.assign(f, {
@@ -325,6 +331,7 @@ onMounted(async () => {
     assigned.value = a.assignedKiosks ?? [];
     targetCount.value = a.targetCount ?? 0;
   }
+  ready.value = true;
 });
 </script>
 

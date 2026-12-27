@@ -29,7 +29,7 @@
             <td>{{ b.createdByName }}</td>
             <td><button class="btn sm" type="button" @click="download(b)">ดาวน์โหลดอีกครั้ง</button></td>
           </tr>
-          <tr v-if="!batches.length"><td colspan="5" class="muted">ยังไม่มีการส่งออก</td></tr>
+          <tr v-if="!batches.length"><td colspan="5" class="muted">{{ loading ? "กำลังโหลด…" : "ยังไม่มีการส่งออก" }}</td></tr>
         </tbody>
       </table>
     </section>
@@ -83,6 +83,7 @@ async function download(b) {
   await toXlsx(b.columns, b.sheetName, b.rows, b.id).catch((e) => toast(errorText(e), "bad"));
 }
 
+const loading = ref(true);
 async function loadBatches() {
   const snap = await getDocs(query(collection(db, "exportBatches"), orderBy("createdAt", "desc"), limit(20)));
   batches.value = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -91,6 +92,6 @@ async function loadBatches() {
 onMounted(async () => {
   semesters.value = await allSemesters();
   semesterId.value = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
-  await loadBatches();
+  await loadBatches().finally(() => (loading.value = false));
 });
 </script>

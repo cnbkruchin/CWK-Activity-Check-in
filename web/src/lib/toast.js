@@ -12,19 +12,3 @@ export function toast(message, type = "info", ms = 4000) {
     if (i >= 0) toasts.splice(i, 1);
   }, ms);
 }
-
-/** กล่องยืนยัน/ถามเหตุผล (ใช้ dialog ของเบราว์เซอร์เพื่อให้ทำงานได้ทุกอุปกรณ์) */
-export function askReason(message, { min = 3 } = {}) {
-  const v = window.prompt(`${message}\n(ต้องระบุเหตุผล)`);
-  if (v === null) return null;
-  const t = v.trim();
-  if (t.length < min) {
-    toast(`กรุณาระบุเหตุผลอย่างน้อย ${min} ตัวอักษร`, "warn");
-    return null;
-  }
-  return t;
-}
-
-export function confirmBox(message) {
-  return window.confirm(message);
-}

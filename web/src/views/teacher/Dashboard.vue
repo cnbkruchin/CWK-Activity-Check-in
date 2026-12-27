@@ -1,7 +1,7 @@
 <template>
   <main class="container dash">
     <div class="dash-head">
-      <h1>Dashboard ผู้บริหาร</h1>
+      <h1>แดชบอร์ด</h1>
       <div class="dash-links">
         <RouterLink class="btn" to="/t/executive">รายงานผู้บริหาร (A4)</RouterLink>
         <RouterLink class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
@@ -26,7 +26,7 @@
     <p v-if="!summary" class="muted">{{ loading ? "กำลังโหลด…" : "ยังไม่มีข้อมูลสรุปของภาคเรียนนี้ (ระบบสรุปทุกคืน หรือกด “ประมวลผลใหม่” ที่หน้าผลการประเมิน)" }}</p>
     <template v-else>
       <p class="small muted">ข้อมูล ณ {{ thaiDateTime(summary.updatedAt) }}</p>
-      <div class="grid-3 tiles">
+      <div class="grid-3 kpis tiles">
         <div class="kpi"><div class="l">อัตราเข้าร่วม</div><div class="v">{{ kpi.participation }}%</div><div class="l">{{ kpi.attended }}/{{ kpi.expected }} คน-ครั้ง</div></div>
         <div class="kpi"><div class="l">อัตราตรงเวลา</div><div class="v">{{ kpi.onTime }}%</div><div class="l">ของผู้เข้าร่วม</div></div>
         <div class="kpi"><div class="l">✅ ผ่าน</div><div class="v">{{ kpi.pass }}</div><div class="l">จาก {{ kpi.students }} คน</div></div>

@@ -25,7 +25,7 @@
 
     <section class="card">
       <h2>ภาคเรียนทั้งหมด</h2>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>ภาคเรียน</th><th>ช่วงเวลา</th><th>เกณฑ์</th><th>สถานะ</th><th></th></tr></thead>
         <tbody>
           <tr v-for="s in list" :key="s.id">
@@ -36,7 +36,7 @@
             <td><button class="btn sm" type="button" @click="edit(s)">แก้ไข</button></td>
           </tr>
         </tbody>
-      </table>
+      </table></div>
     </section>
   </main>
 </template>

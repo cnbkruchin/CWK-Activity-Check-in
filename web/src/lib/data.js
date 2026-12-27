@@ -1,6 +1,7 @@
-import { collection, documentId, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, documentId, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { classSort } from "./labels";
+import { dateKey } from "./time";
 
 /** ห้องเรียนทั้งหมด เรียง ม.1/1 → ม.6/x */
 export async function loadClasses() {
@@ -45,4 +46,18 @@ export function groupBy(list, key) {
   const m = {};
   for (const x of list) (m[x[key]] ??= []).push(x);
   return m;
+}
+
+/** สรุปภาคเรียนที่ระบบเตรียมไว้ (ปรับทุกคืน และเมื่อปิดกิจกรรม) อ่านเอกสารเดียวแทนการอ่านผลรายคน */
+export async function semesterSummary(semesterId) {
+  const snap = await getDoc(doc(db, `summaries/sem_${semesterId}`)).catch(() => null);
+  return snap?.exists() ? snap.data() : null;
+}
+
+/** กิจกรรมที่เผยแพร่ของวันนี้ เรียงตามเวลา */
+export async function activitiesToday() {
+  const start = new Date(`${dateKey()}T00:00:00+07:00`);
+  const end = new Date(start.getTime() + 86_400_000);
+  const snap = await getDocs(query(collection(db, "activities"), where("status", "==", "published"), where("start", ">=", start), where("start", "<", end)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.start.toMillis() - b.start.toMillis());
 }

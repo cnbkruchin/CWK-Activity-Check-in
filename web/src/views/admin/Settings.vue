@@ -1,7 +1,7 @@
 <template>
   <main class="container narrow">
     <h1>ตั้งค่าระบบ</h1>
-    <p class="small muted">ทุกค่าแก้ได้ที่นี่โดยไม่ต้องแก้โค้ด · การเปลี่ยนแปลงทุกครั้งบันทึกใน Audit log</p>
+    <p class="small muted">ทุกค่าแก้ได้ที่นี่โดยไม่ต้องแก้โค้ด · การเปลี่ยนแปลงทุกครั้งบันทึกในประวัติการใช้งานระบบ</p>
     <form v-if="s" class="stack" @submit.prevent="save">
       <section class="card stack">
         <h2>โรงเรียน</h2>

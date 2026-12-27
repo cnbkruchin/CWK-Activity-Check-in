@@ -5,7 +5,7 @@
       <button class="btn" type="button" :disabled="busy" @click="transcript">📄 Activity Transcript (PDF)</button>
     </div>
 
-    <div class="grid-3">
+    <div class="grid-3 kpis">
       <div class="kpi"><div class="v">{{ fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสะสม (ทุกภาค)</div></div>
       <div class="kpi"><div class="v">{{ totalPoints }}</div><div class="l">คะแนนเชิงบวกรวม</div></div>
       <div class="kpi"><div class="v">{{ rows.filter((r) => r.checkInAt).length }}</div><div class="l">กิจกรรมที่เข้าร่วม</div></div>

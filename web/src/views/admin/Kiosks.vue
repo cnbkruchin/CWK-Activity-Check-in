@@ -1,6 +1,6 @@
 <template>
   <main class="container">
-    <h1>iPad ส่วนกลาง (kiosk)</h1>
+    <h1>iPad ส่วนกลาง</h1>
     <p class="small muted">
       ใช้งานได้สูงสุด {{ maxKiosks }} เครื่อง (แก้ได้ที่หน้าตั้งค่า) · iPad ไม่นับรวมในลิมิตจำนวนเครื่องของผู้ใช้ ·
       ใช้เครื่องเดิมซ้ำได้เสมอ แต่<strong>ทุกครั้งที่จับคู่ต้องออกรหัสใหม่</strong> (รหัสใช้ได้ครั้งเดียว 15 นาที รหัสเก่าถูกยกเลิกทันทีเมื่อออกรหัสใหม่)
@@ -83,7 +83,8 @@ import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
 import { state } from "../../lib/state";
 import { thaiDateTime, thaiTime } from "../../lib/time";
-import { askReason, toast } from "../../lib/toast";
+import { askReason, askText, confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 
 const STATUS = { active: "ใช้งาน", unpaired: "รอจับคู่", revoked: "ยกเลิกแล้ว" };
 const kiosks = ref([]);
@@ -139,13 +140,15 @@ async function create() {
 async function issue(k, { askPin = true } = {}) {
   let exitPin = "";
   if (askPin) {
-    const v = window.prompt("ตั้ง PIN ออกจากโหมด kiosk ใหม่ (4–8 หลัก) หรือเว้นว่างเพื่อใช้ PIN เดิม", "");
+    const v = await askText("ตั้ง PIN สำหรับออกจากโหมด iPad ส่วนกลาง หรือเว้นว่างเพื่อใช้ PIN เดิม", {
+      title: `ออกรหัสจับคู่ให้ ${k.name}`,
+      label: "PIN ใหม่ (4–8 หลัก)",
+      inputmode: "numeric",
+      validate: (x) => (x && !/^\d{4,8}$/.test(x) ? "PIN ต้องเป็นตัวเลข 4–8 หลัก" : ""),
+      okText: "ออกรหัส",
+    });
     if (v === null) return;
-    exitPin = v.trim();
-    if (exitPin && !/^\d{4,8}$/.test(exitPin)) {
-      toast("PIN ต้องเป็นตัวเลข 4–8 หลัก", "bad");
-      return;
-    }
+    exitPin = v;
   }
   busy.value = true;
   try {
@@ -158,19 +161,19 @@ async function issue(k, { askPin = true } = {}) {
   busy.value = false;
 }
 
-function newCode(k) {
+async function newCode(k) {
   const text =
     k.status === "revoked"
-      ? `นำเครื่อง ${k.name} กลับมาใช้อีกครั้ง?\n· ระบบออกรหัสจับคู่ใหม่ (ใช้ได้ครั้งเดียว 15 นาที)\n· นับรวมในจำนวนเครื่องสูงสุด ${maxKiosks.value} เครื่อง`
-      : `ออกรหัสจับคู่ใหม่ให้ ${k.name}?\n· รหัสเดิมที่ยังไม่ได้ใช้จะถูกยกเลิกทันที\n· iPad ที่ใช้งานอยู่ทำงานต่อได้จนกว่าจะจับคู่ด้วยรหัสใหม่ แล้วจะหลุดทันที`;
-  if (!window.confirm(text)) return;
+      ? `· ระบบออกรหัสจับคู่ใหม่ (ใช้ได้ครั้งเดียว 15 นาที)\n· นับรวมในจำนวนเครื่องสูงสุด ${maxKiosks.value} เครื่อง`
+      : `· รหัสเดิมที่ยังไม่ได้ใช้จะถูกยกเลิกทันที\n· iPad ที่ใช้งานอยู่ทำงานต่อได้จนกว่าจะจับคู่ด้วยรหัสใหม่ แล้วจะหลุดทันที`;
+  if (!(await confirmBox(text, { title: k.status === "revoked" ? `นำ ${k.name} กลับมาใช้อีกครั้ง?` : `ออกรหัสจับคู่ใหม่ให้ ${k.name}?`, okText: "ดำเนินการต่อ" }))) return;
   issue(k);
 }
 
 const reissue = () => pairKiosk.value && issue(pairKiosk.value, { askPin: false });
 
 async function revoke(k) {
-  const reason = askReason(`ยกเลิกเครื่อง ${k.name} (เครื่องจะออกจากระบบทันที รหัสจับคู่ที่ค้างจะใช้ไม่ได้ · นำกลับมาใช้ภายหลังได้ด้วยปุ่ม “ใช้เครื่องเดิมอีกครั้ง”)`);
+  const reason = await askReason("เครื่องจะออกจากระบบทันที และรหัสจับคู่ที่ค้างจะใช้ไม่ได้\nนำกลับมาใช้ภายหลังได้ด้วยปุ่ม “ใช้เครื่องเดิมอีกครั้ง”", { title: `ยกเลิกเครื่อง ${k.name}?`, okText: "ยกเลิกเครื่องนี้", cancelText: "ย้อนกลับ", danger: true });
   if (!reason) return;
   try {
     await call("revokeKiosk", { kioskId: k.id, reason });

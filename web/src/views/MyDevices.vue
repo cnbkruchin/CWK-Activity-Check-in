@@ -23,7 +23,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { onValue, ref as dbRef } from "firebase/database";
-import { rtdb } from "../firebase";
+import { rtdb } from "../lib/rtdb";
 import { sessionId, state } from "../lib/state";
 import { call, errorText } from "../lib/api";
 import { thaiDateTime } from "../lib/time";

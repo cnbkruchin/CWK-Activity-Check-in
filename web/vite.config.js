@@ -5,6 +5,10 @@ import { VitePWA } from "vite-plugin-pwa";
 // base path: "/" สำหรับ Firebase Hosting หรือโดเมนของตนเอง, "/<ชื่อ repo>/" สำหรับ GitHub Pages แบบ project site
 const base = process.env.VITE_BASE_PATH || "/";
 
+/** ไฟล์ที่นักเรียนและ iPad ส่วนกลางไม่ได้ใช้ทุกวัน */
+const STAFF = /\/views\/(teacher|admin)\/|\/views\/LedBoard|node_modules\/(pdfmake|xlsx|leaflet|chart\.js)\//;
+const isStaffOnly = (c) => STAFF.test((c.facadeModuleId ?? c.moduleIds?.at(-1) ?? "").replace(/\\/g, "/"));
+
 export default defineConfig({
   base,
   plugins: [
@@ -18,7 +22,8 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ["**/*.{js,css,html,svg,png,woff2,webmanifest}"],
         // โมเดลใบหน้าและฟอนต์ PDF แคชแบบ runtime (CacheFirst) หลังเปิดใช้ครั้งแรก
-        globIgnores: ["models/**", "fonts/**"],
+        // assets/staff/** (หน้าครู/ผู้ดูแลระบบ ตัวสร้าง PDF/Excel แผนที่ กราฟ) แคชเมื่อเปิดใช้ นักเรียนจึงไม่ต้องดาวน์โหลด
+        globIgnores: ["models/**", "fonts/**", "assets/staff/**"],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {
@@ -47,6 +52,18 @@ export default defineConfig({
     target: "es2020",
     chunkSizeWarningLimit: 3000,
     sourcemap: false,
+    rolldownOptions: {
+      output: {
+        // แยกไลบรารีหลักออกจากโค้ดแอป: อัปเดตแอปครั้งถัดไปผู้ใช้ดาวน์โหลดเฉพาะส่วนที่เปลี่ยน
+        codeSplitting: {
+          groups: [
+            { name: "vue", test: /node_modules[\\/](vue|@vue|vue-router)[\\/]/, priority: 2 },
+            { name: "firebase", test: /node_modules[\\/](@firebase[\\/](app|auth|firestore|functions|util|logger|component|webchannel-wrapper)|firebase[\\/](app|auth|firestore|functions)|re2js|idb)[\\/]/, priority: 1 },
+          ],
+        },
+        chunkFileNames: (c) => (isStaffOnly(c) ? "assets/staff/[name]-[hash].js" : "assets/[name]-[hash].js"),
+      },
+    },
   },
   server: { host: "127.0.0.1", port: 5173 },
   preview: { host: "127.0.0.1", port: 4173 },

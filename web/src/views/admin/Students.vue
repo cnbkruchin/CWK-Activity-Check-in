@@ -127,7 +127,8 @@ import { loadClasses, studentsByIds, studentsOfClasses } from "../../lib/data";
 import { arabicDigits, parseClassCells } from "../../lib/classes";
 import { decodeCsv, detectDateOrder, parseBirthDate, thaiDate } from "../../lib/birthdate";
 import { classLabel, classSort, FACE_STATUS_LABEL } from "../../lib/labels";
-import { askReason, toast } from "../../lib/toast";
+import { askReason, confirmBox } from "../../lib/dialog";
+import { toast } from "../../lib/toast";
 import { isBlankNationalId, maskNationalId, normalizeNationalId } from "../../lib/nationalId";
 
 const STATUS = { active: "ใช้งาน", graduated: "จบการศึกษา", transferred: "ย้ายออก", suspended: "ระงับ" };
@@ -277,7 +278,7 @@ async function upload() {
     renamed.length ? `· รหัสซ้ำกับนักเรียนเดิมแต่ชื่อต่างกัน ${renamed.length} คน (ข้อมูลเดิมจะถูกเขียนทับ)` : "",
     newClasses.value.length ? `· สร้างห้องใหม่: ${newClasses.value.map(classLabel).join(", ")}` : "",
   ].filter(Boolean);
-  if (warn.length && !window.confirm(`ยืนยันนำเข้า ${validRows.value.length} คน?\n${warn.join("\n")}`)) return;
+  if (warn.length && !(await confirmBox(warn.join("\n"), { title: `ยืนยันนำเข้า ${validRows.value.length} คน?`, okText: "นำเข้า" }))) return;
   busy.value = true;
   progress.value = 0;
   const list = validRows.value;
@@ -337,7 +338,8 @@ function toggleAll(on) {
 }
 
 async function setStatus(status) {
-  const reason = askReason(`เปลี่ยนสถานะ ${selected.value.length} คน เป็น “${STATUS[status]}”${status === "graduated" || status === "transferred" ? " (ระบบจะลบข้อมูลใบหน้าทันที)" : ""}`);
+  const erases = status === "graduated" || status === "transferred";
+  const reason = await askReason(`เปลี่ยนสถานะ ${selected.value.length} คน เป็น “${STATUS[status]}”${erases ? "\nระบบจะลบข้อมูลใบหน้าทันที" : ""}`, { title: "เปลี่ยนสถานะนักเรียน", danger: erases });
   if (!reason) return;
   try {
     const r = await call("setStudentStatus", { studentIds: selected.value, status, reason }, { timeout: 300_000 });

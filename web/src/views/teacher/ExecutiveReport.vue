@@ -342,12 +342,14 @@ watch(semesterId, load);
 
 <style scoped>
 .exec { --ink: #1f1a24; --ink2: #5d5668; --rule: #e6e1ec; --blue: #257de0; --accent: var(--primary); padding-bottom: 24px; }
-.toolbar { background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 0 2px; margin-bottom: 16px; position: sticky; top: 0; z-index: 5; }
+.toolbar { background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 0 2px; margin-bottom: 16px; position: sticky; top: var(--header-h); z-index: 5; }
+.toolbar .container { padding-block: 0; }
+.toolbar p.container { margin-block: 6px; }
 .toolbar .row { gap: 10px; flex-wrap: wrap; align-items: end; }
 .field.inline { display: inline-flex; flex-direction: column; min-width: 200px; }
 
 .sheet {
-  width: 210mm; max-width: calc(100vw - 16px); min-height: 297mm; margin: 0 auto 14px; background: #fff; color: var(--ink);
+  width: 210mm; max-width: 100%; min-height: 297mm; margin: 0 auto 14px; background: #fff; color: var(--ink);
   padding: 14mm 14mm 12mm; box-shadow: 0 2px 14px rgba(40, 20, 60, 0.12); font-size: 10.5pt; line-height: 1.45;
 }
 .doc-head { display: flex; gap: 14px; align-items: center; border-bottom: 3px solid var(--accent); padding-bottom: 10px; margin-bottom: 12px; }
@@ -417,7 +419,8 @@ h3 { font-size: 11pt; margin: 8px 0 4px; }
 .foot { margin-top: 18px; font-size: 8.5pt; color: var(--ink2); text-align: right; }
 
 @media screen and (max-width: 820px) {
-  .sheet { padding: 16px 12px; min-height: 0; }
+  .toolbar { position: static; }
+  .sheet { padding: 16px 12px; min-height: 0; overflow-x: auto; }
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .two, .signs { grid-template-columns: 1fr; }
 }

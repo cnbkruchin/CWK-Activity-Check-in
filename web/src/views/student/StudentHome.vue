@@ -1,7 +1,5 @@
 <template>
   <main class="container">
-    <InstallHint />
-
     <div v-if="needConsent" class="alert warn stack">
       <strong>{{ consentOutdated ? "ข้อความความยินยอมมีการปรับปรุง" : "ยังไม่ได้ตั้งค่าการยืนยันตัวตนด้วยใบหน้า" }}</strong>
       <span class="small">อ่านข้อมูลการเก็บใบหน้า แล้วเลือกยินยอมหรือไม่ยินยอม (ไม่ยินยอมยังเช็กอินด้วยบัตร QR ได้โดยไม่เสียสิทธิ์)</span>
@@ -12,6 +10,14 @@
       <span>ใบหน้าไม่ผ่านการอนุมัติ: {{ student.faceNote }}</span>
       <RouterLink class="btn" to="/s/onboarding">ลงทะเบียนใบหน้าใหม่</RouterLink>
     </div>
+
+    <section v-for="a in actionable" :key="`now-${a.id}`" class="card now">
+      <span class="badge ok">{{ canIn(a) ? "เปิดเช็กอินแล้ว" : "เปิดเช็กเอาต์แล้ว" }}</span>
+      <h2>{{ a.name }}</h2>
+      <p class="small muted">{{ thaiTime(a.start) }}–{{ thaiTime(a.end) }} · {{ a.location?.name || "จุดกิจกรรม" }} · {{ fmtNum(a.hours) }} ชม.</p>
+      <RouterLink v-if="canIn(a)" class="btn primary xl block" :to="`/s/checkin/${a.id}?kind=in`">เช็กอิน</RouterLink>
+      <RouterLink v-else class="btn ok xl block" :to="`/s/checkin/${a.id}?kind=out`">เช็กเอาต์</RouterLink>
+    </section>
 
     <section v-if="result" class="card">
       <div class="row between">
@@ -29,9 +35,9 @@
     </section>
 
     <h2>กิจกรรมวันนี้และที่กำลังจะมาถึง</h2>
-    <p v-if="loading" class="center"><span class="spinner dark"></span></p>
-    <p v-else-if="!upcoming.length" class="muted">ยังไม่มีกิจกรรมที่กำลังจะมาถึง</p>
-    <article v-for="a in upcoming" :key="a.id" class="card act">
+    <div v-if="loading" class="card"><div class="skeleton"></div></div>
+    <p v-else-if="!later.length" class="muted">{{ actionable.length ? "ไม่มีกิจกรรมอื่นที่กำลังจะมาถึง" : "ยังไม่มีกิจกรรมที่กำลังจะมาถึง" }}</p>
+    <article v-for="a in later" :key="a.id" class="card act">
       <div class="row between">
         <h3>{{ a.name }}</h3>
         <span v-if="a.isRemedial" class="badge warn">กิจกรรมซ่อม</span>
@@ -45,9 +51,7 @@
         <template v-if="att[a.id].checkOutAt"> · ✔ เช็กเอาต์ {{ thaiTime(att[a.id].checkOutAt) }} ({{ fmtNum(att[a.id].hoursEarned) }} ชม.)</template>
       </p>
       <div class="row">
-        <RouterLink v-if="canIn(a)" class="btn primary xl block" :to="`/s/checkin/${a.id}?kind=in`">เช็กอิน</RouterLink>
-        <RouterLink v-else-if="canOut(a)" class="btn ok xl block" :to="`/s/checkin/${a.id}?kind=out`">เช็กเอาต์</RouterLink>
-        <span v-else class="small muted">{{ hint(a) }}</span>
+        <span class="small muted">{{ hint(a) }}</span>
       </div>
       <p v-if="a.modes?.includes('D') && !a.modes.includes('A') && !a.modes.includes('B')" class="small muted">กิจกรรมนี้เช็กอินที่ iPad ส่วนกลางหน้างาน</p>
     </article>
@@ -70,13 +74,14 @@
       </div>
       <RouterLink class="btn ghost" to="/s/requests">มีปัญหา? ยื่นคำร้อง/ใบลา</RouterLink>
     </div>
+    <InstallHint />
   </main>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import { state } from "../../lib/state";
 import { activeSemester } from "../../lib/semester";
@@ -144,6 +149,8 @@ const upcoming = computed(() =>
     .filter((a) => a.status === "published" && now.value <= times(a).checkOutClose)
     .sort((x, y) => toMs(x.start) - toMs(y.start)),
 );
+const actionable = computed(() => upcoming.value.filter((a) => canIn(a) || canOut(a)));
+const later = computed(() => upcoming.value.filter((a) => !actionable.value.includes(a)));
 const past = computed(() => activities.value.filter((a) => !upcoming.value.includes(a) && a.status !== "cancelled"));
 
 function pastState(a) {
@@ -154,30 +161,28 @@ function pastState(a) {
   return r.onTime ? "เข้าร่วม (ตรงเวลา)" : "เข้าร่วม (สาย)";
 }
 
+async function loadResult(sid) {
+  semester.value = await activeSemester();
+  if (!semester.value) return;
+  const r = await getDoc(doc(db, `results/${semester.value.id}_${sid}`));
+  result.value = r.exists() ? r.data() : null;
+}
+
+/** อ่านทุกส่วนพร้อมกัน · การเข้าร่วมอ่านครั้งเดียวทุกกิจกรรมแทนการอ่านทีละกิจกรรม */
 async function load() {
   const sid = state.claims.sid;
   const classId = state.claims.classId;
-  semester.value = await activeSemester();
-  if (semester.value) {
-    const r = await getDoc(doc(db, `results/${semester.value.id}_${sid}`)).catch(() => null);
-    result.value = r?.exists() ? r.data() : null;
-  }
-  const qs = [
-    query(collection(db, "activities"), where("targets", "array-contains", classId), where("status", "in", ["published", "closed"]), orderBy("start", "desc"), limit(40)),
-    query(collection(db, "activities"), where("targetStudents", "array-contains", sid), where("status", "in", ["published", "closed"]), orderBy("start", "desc"), limit(20)),
-  ];
+  const shown = where("status", "in", ["published", "closed"]);
+  const [byClass, byStudent, mine] = await Promise.all([
+    getDocs(query(collection(db, "activities"), where("targets", "array-contains", classId), shown, orderBy("start", "desc"), limit(40))).catch(() => null),
+    getDocs(query(collection(db, "activities"), where("targetStudents", "array-contains", sid), shown, orderBy("start", "desc"), limit(20))).catch(() => null),
+    getDocs(query(collectionGroup(db, "attendance"), where("studentId", "==", sid))).catch(() => null),
+    loadResult(sid).catch(() => undefined),
+  ]);
+  mine?.forEach((d) => (att[d.ref.parent.parent.id] = d.data()));
   const map = new Map();
-  for (const q of qs) {
-    const snap = await getDocs(q).catch(() => null);
-    snap?.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
-  }
+  for (const snap of [byClass, byStudent]) snap?.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
   activities.value = [...map.values()];
-  await Promise.all(
-    activities.value.map(async (a) => {
-      const s = await getDoc(doc(db, `activities/${a.id}/attendance/${sid}`)).catch(() => null);
-      if (s?.exists()) att[a.id] = s.data();
-    }),
-  );
   loading.value = false;
 }
 
@@ -187,6 +192,8 @@ watch(() => state.claims.classId, load);
 </script>
 
 <style scoped>
+.now { display: grid; gap: 8px; justify-items: start; border: 2px solid var(--primary); }
+.now h2, .now p { margin: 0; }
 .act h3 { margin-bottom: 4px; }
 .reasons { margin: 8px 0 0; padding-left: 18px; color: var(--bad); }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <main class="container">
     <div class="row between">
-      <h1>กิจกรรม</h1>
+      <h1>{{ seesAll ? "กิจกรรม" : "กิจกรรมที่รับผิดชอบ" }}</h1>
       <RouterLink v-if="isAffairs" class="btn primary" to="/t/activities/new">+ สร้างกิจกรรม</RouterLink>
     </div>
     <div class="card row">
@@ -16,7 +16,7 @@
           <option v-for="(v, k) in ACTIVITY_STATUS_LABEL" :key="k" :value="k">{{ v }}</option>
         </select>
       </label>
-      <label v-if="isAffairs || isExec" class="check"><input v-model="mineOnly" type="checkbox" /> เฉพาะที่ฉันรับผิดชอบ</label>
+      <label v-if="seesAll" class="check"><input v-model="mineOnly" type="checkbox" /> เฉพาะที่ฉันรับผิดชอบ</label>
     </div>
 
     <p v-if="loading" class="center"><span class="spinner dark"></span></p>
@@ -45,20 +45,21 @@ import { computed, onMounted, ref, watch } from "vue";
 import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
+import { activitiesOwnedBy } from "../../lib/data";
 import { allSemesters } from "../../lib/semester";
 import { ACTIVITY_STATUS_LABEL, classLabel } from "../../lib/labels";
 import { fmtNum, thaiTime, thaiWeekday } from "../../lib/time";
 
-const isAffairs = computed(() => hasRole("affairs", "admin"));
-const isExec = computed(() => hasRole("executive"));
+const isAffairs = computed(() => hasRole("affairs"));
+const seesAll = computed(() => hasRole("affairs", "executive"));
 const semesters = ref([]);
 const semesterId = ref("");
 const status = ref("");
-const mineOnly = ref(!isAffairs.value && !isExec.value);
+const mineOnly = ref(!seesAll.value);
 const list = ref([]);
 const loading = ref(true);
 
-const canManage = (a) => isAffairs.value || ownsActivity(a);
+const canManage = (a) => isAffairs.value || (hasRole("activity_owner") && ownsActivity(a));
 const targetsText = (a) => {
   if (a.targetLabel) return a.targetLabel;
   const t = a.targets ?? [];
@@ -73,19 +74,12 @@ const filtered = computed(() =>
 async function load() {
   if (!semesterId.value) return;
   loading.value = true;
-  const qs = isAffairs.value || isExec.value
-    ? [query(collection(db, "activities"), where("semesterId", "==", semesterId.value), orderBy("start", "desc"))]
-    : [
-        // ผู้รับผิดชอบคนแรก (ข้อมูลเดิม) + ผู้รับผิดชอบร่วม
-        query(collection(db, "activities"), where("owner", "==", state.claims.tid), orderBy("start", "desc")),
-        query(collection(db, "activities"), where("owners", "array-contains", state.claims.tid), orderBy("start", "desc")),
-      ];
-  const snaps = await Promise.all(qs.map((q) => getDocs(q).catch(() => null)));
-  const byId = new Map();
-  for (const snap of snaps) snap?.docs.forEach((d) => byId.set(d.id, { id: d.id, ...d.data() }));
-  list.value = [...byId.values()]
-    .filter((a) => a.semesterId === semesterId.value)
-    .sort((x, y) => (y.start?.toMillis?.() ?? 0) - (x.start?.toMillis?.() ?? 0));
+  const sem = semesterId.value;
+  const all = seesAll.value
+    ? (await getDocs(query(collection(db, "activities"), where("semesterId", "==", sem), orderBy("start", "desc"))).catch(() => null))?.docs.map((d) => ({ id: d.id, ...d.data() })) ?? []
+    : (await activitiesOwnedBy(state.claims.tid)).filter((a) => a.semesterId === sem);
+  if (sem !== semesterId.value) return; // เปลี่ยนภาคเรียนระหว่างโหลด
+  list.value = all;
   loading.value = false;
 }
 

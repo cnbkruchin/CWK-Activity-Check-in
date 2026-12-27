@@ -281,9 +281,9 @@ import StudentDetail from "../../components/StudentDetail.vue";
 const route = useRoute();
 const classId = computed(() => route.params.classId);
 const selected = ref(classId.value);
-// ครูที่ปรึกษาเลือกได้เฉพาะห้องของตน · กลุ่มผู้ดูแลระบบเลือกได้ทุกห้อง
+// ครูที่ปรึกษาเลือกได้เฉพาะห้องของตน · ฝ่ายกิจการฯ เลือกได้ทุกห้อง
 const allClasses = ref([]);
-const classOptions = computed(() => (hasRole("affairs", "admin") ? allClasses.value : myClasses()));
+const classOptions = computed(() => (hasRole("affairs") ? allClasses.value : myClasses()));
 const tabs = {
   overview: "ภาพรวม",
   matrix: "การเข้าร่วมรายกิจกรรม",
@@ -607,7 +607,7 @@ watch(classId, (c) => {
 watch(() => (state.claims.hc ?? []).join(","), loadAll);
 onMounted(() => {
   loadAll();
-  if (hasRole("affairs", "admin")) loadClasses().then((l) => (allClasses.value = l.map((c) => c.id))).catch(() => undefined);
+  if (hasRole("affairs")) loadClasses().then((l) => (allClasses.value = l.map((c) => c.id))).catch(() => undefined);
 });
 </script>
 

@@ -24,15 +24,16 @@
         <fieldset>
           <legend>กลุ่มผู้ใช้และหน้าที่ (เลือกได้หลายข้อ)</legend>
           <div class="role-groups">
-            <section v-for="g in STAFF_GROUPS" :key="g" :class="{ on: form.roles.some((r) => GROUPS[g].roles.includes(r)) }">
-              <h3><AppIcon :name="GROUPS[g].icon" size="20" />{{ g === "admin" ? "กลุ่มผู้ดูแลระบบ" : "กลุ่มครูที่ปรึกษา" }}</h3>
-              <label v-for="r in GROUPS[g].roles" :key="r" class="check">
-                <input v-model="form.roles" type="checkbox" :value="r" />
-                <span><strong>{{ ROLE_LABEL[r] }}</strong><br /><span class="small muted">{{ ROLE_DESC[r] }}</span></span>
-              </label>
-            </section>
+            <label v-for="g in STAFF_GROUPS" :key="g" :class="{ on: form.roles.includes(GROUPS[g].role) }">
+              <input v-model="form.roles" type="checkbox" :value="GROUPS[g].role" />
+              <span class="ic" :class="`duty-${g}`"><AppIcon :name="GROUPS[g].icon" size="20" /></span>
+              <div>
+                <strong>{{ GROUPS[g].label }}</strong>
+                <ul class="small muted"><li v-for="d in GROUPS[g].duties" :key="d">{{ d }}</li></ul>
+              </div>
+            </label>
           </div>
-          <p class="small muted">เลือกทั้งสองกลุ่มได้ ผู้ใช้จะสลับกลุ่มเองในเมนู</p>
+          <p class="small muted">1 หน้าที่ = 1 กลุ่ม มีหน้าแรกและเมนูของตัวเอง · ผู้ที่ทำหลายหน้าที่สลับกลุ่มเองได้ในเมนู</p>
         </fieldset>
 
         <fieldset v-if="form.roles.includes('homeroom')">
@@ -68,12 +69,9 @@
     <section v-if="tab === 'list'" class="card">
       <div class="row">
         <input v-model="q" placeholder="ค้นหาชื่อ/อีเมล/กลุ่มสาระ" style="flex: 1; min-width: 180px" />
-        <select v-model="roleFilter" style="max-width: 260px" aria-label="กรองตามกลุ่มผู้ใช้">
+        <select v-model="groupFilter" style="max-width: 260px" aria-label="กรองตามกลุ่มผู้ใช้">
           <option value="">ทุกกลุ่ม ({{ list.length }})</option>
-          <optgroup v-for="g in STAFF_GROUPS" :key="g" :label="`กลุ่ม${GROUPS[g].label}`">
-            <option :value="g">ทั้งกลุ่ม{{ GROUPS[g].label }} ({{ countIn(GROUPS[g].roles) }})</option>
-            <option v-for="r in GROUPS[g].roles" :key="r" :value="`role:${r}`">{{ ROLE_LABEL[r] }} ({{ countIn([r]) }})</option>
-          </optgroup>
+          <option v-for="g in STAFF_GROUPS" :key="g" :value="g">{{ GROUPS[g].label }} ({{ countIn(g) }})</option>
         </select>
         <button class="btn sm" type="button" @click="exportList">ส่งออก Excel</button>
       </div>
@@ -85,7 +83,7 @@
               <td>{{ t.name }}<div v-if="t.position || t.department" class="small muted">{{ [t.position, t.department].filter(Boolean).join(" · ") }}</div></td>
               <td class="small">{{ t.email }}<div v-if="t.phone" class="muted">{{ fmtPhone(t.phone) }}</div></td>
               <td class="small">
-                <div v-for="g in groupsOf(t.roles ?? [])" :key="g" class="in-group"><span class="badge" :class="g === 'admin' ? 'dark' : 'info'">{{ GROUPS[g].label }}</span><span v-if="subRoles(g, t.roles)" class="muted">{{ subRoles(g, t.roles) }}</span></div>
+                <span v-for="g in groupsOf(t.roles ?? [])" :key="g" class="badge duty" :class="`duty-${g}`">{{ GROUPS[g].label }}</span>
               </td>
               <td class="small">{{ (t.homeroomClasses ?? []).map(classLabel).join(", ") || "-" }}</td>
               <td><span class="badge" :class="t.active ? 'ok' : 'bad'">{{ t.active ? "ใช้งาน" : "ปิด" }}</span></td>
@@ -192,7 +190,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "../../components/AppIcon.vue";
-import { GROUPS, groupsOf, rolesInGroup } from "../../lib/groups";
+import { GROUPS, groupsOf, STAFF_GROUPS } from "../../lib/groups";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { classLabel, classSort, ROLE_DESC, ROLE_LABEL, TEACHER_ROLES } from "../../lib/labels";
@@ -201,7 +199,6 @@ import { toast } from "../../lib/toast";
 
 const MAX_CLASSES = 6;
 const MAX_ADVISORS = 4;
-const STAFF_GROUPS = ["advisor", "admin"];
 const tabs = { list: "รายชื่อ", advisors: "ครูที่ปรึกษารายห้อง", import: "นำเข้าจาก Excel" };
 const HEADERS = {
   name: ["ชื่อ-สกุล", "ชื่อ-นามสกุล", "ชื่อสกุล", "ชื่อครู", "ชื่อ", "name"],
@@ -214,17 +211,16 @@ const HEADERS = {
   position: ["ตำแหน่ง", "position"],
 };
 
-const tab = ref(useRoute().query.tab === "advisors" ? "advisors" : "list");
+const { query } = useRoute();
+const tab = ref(query.tab === "advisors" ? "advisors" : "list");
 const list = ref([]);
 const classes = ref([]);
 const form = ref(null);
 const busy = ref(false);
 const loading = ref(true);
 const q = ref("");
-const roleFilter = ref(""); // "" | กลุ่ม | role:<บทบาท>
-const countIn = (roles) => list.value.filter((t) => t.roles?.some((r) => roles.includes(r))).length;
-/** หน้าที่ย่อยในกลุ่ม (ไม่แสดงซ้ำเมื่อชื่อเดียวกับกลุ่ม) */
-const subRoles = (g, roles) => rolesInGroup(g, roles).map((r) => ROLE_LABEL[r]).filter((l) => l !== GROUPS[g].label).join(", ");
+const groupFilter = ref(STAFF_GROUPS.includes(query.group) ? query.group : "");
+const countIn = (g) => list.value.filter((t) => t.roles?.includes(GROUPS[g].role)).length;
 const onlyMissing = ref(false);
 const editingClass = ref("");
 const pick = ref([]);
@@ -247,8 +243,7 @@ const byEmail = computed(() => Object.fromEntries(list.value.map((t) => [String(
 const departments = computed(() => [...new Set(list.value.map((t) => t.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th")));
 const shown = computed(() =>
   list.value.filter((t) => {
-    const want = roleFilter.value.startsWith("role:") ? [roleFilter.value.slice(5)] : GROUPS[roleFilter.value]?.roles;
-    if (want && !t.roles?.some((r) => want.includes(r))) return false;
+    if (groupFilter.value && !t.roles?.includes(GROUPS[groupFilter.value].role)) return false;
     const s = q.value.trim().toLowerCase();
     return !s || `${t.name} ${t.email} ${t.department ?? ""} ${t.position ?? ""}`.toLowerCase().includes(s);
   }),
@@ -506,11 +501,13 @@ onMounted(() =>
 
 <style scoped>
 .modal.wide { width: min(96vw, 760px); }
-.role-groups { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
-.role-groups section { display: grid; gap: 10px; align-content: start; padding: 12px; border: 2px solid var(--line); border-radius: 12px; }
-.role-groups section.on { border-color: var(--primary); }
-.role-groups h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
-.in-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 3px; }
+.role-groups { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.role-groups label { display: grid; grid-template-columns: auto auto 1fr; gap: 10px; align-items: start; padding: 12px; border: 2px solid var(--line); border-radius: 12px; cursor: pointer; }
+.role-groups label.on { border-color: var(--primary); }
+.role-groups input { margin-top: 8px; }
+.role-groups .ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; }
+.role-groups ul { margin: 2px 0 0; padding-left: 18px; font-weight: 400; }
+.badge.duty { margin: 0 4px 3px 0; }
 .grade-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .grade { width: 34px; flex: none; }
 .room { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; cursor: pointer; font-size: 0.9rem; }

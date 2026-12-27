@@ -109,7 +109,7 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue"]);
 
 const spec = computed(() => cloneSpec(props.modelValue));
-const canManageGroups = computed(() => hasRole("affairs", "admin"));
+const canManageGroups = computed(() => hasRole("affairs"));
 const pickClass = ref("");
 const pickStudents = ref([]);
 const pickLoading = ref(false);

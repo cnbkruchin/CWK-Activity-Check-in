@@ -9,7 +9,8 @@
         <img :src="logo" :class="{ own: state.publicSettings.logoUrl }" alt="" width="34" height="34" />
         <span><strong>{{ state.publicSettings.schoolName }}</strong><small>{{ displayName }}</small></span>
       </RouterLink>
-      <span class="group-badge"><AppIcon :name="group.icon" size="16" />{{ group.label }}</span>
+      <button v-if="others.length" class="group-badge" type="button" :aria-label="`${group.label} กดเพื่อสลับหน้าที่`" @click="openSwitch"><AppIcon :name="group.icon" size="16" />{{ group.short ?? group.label }}<AppIcon name="swap" size="14" /></button>
+      <span v-else class="group-badge"><AppIcon :name="group.icon" size="16" />{{ group.short ?? group.label }}</span>
       <button v-if="isStudent" class="icon-btn" type="button" aria-label="ออกจากระบบ" @click="$emit('logout')"><AppIcon name="logout" size="22" /></button>
     </header>
 
@@ -27,10 +28,11 @@
 
       <div class="group-box">
         <AppIcon :name="group.icon" size="22" />
-        <span><strong>{{ group.label }}</strong><small v-if="roleText">{{ roleText }}</small></span>
+        <span><strong>{{ group.label }}</strong><small>{{ isStudent ? classLabel(state.claims.classId) : group.desc }}</small></span>
       </div>
-      <div v-if="groups.length > 1" class="switch" role="group" aria-label="สลับกลุ่มผู้ใช้">
-        <RouterLink v-for="g in groups.filter((x) => x !== state.group)" :key="g" :to="GROUPS[g].home"><AppIcon name="swap" size="16" />สลับเป็น{{ GROUPS[g].label }}</RouterLink>
+      <button v-if="others.length > 1" class="switch-btn" type="button" :aria-expanded="switching" aria-controls="duties" @click="switching = !switching"><AppIcon name="swap" size="16" />สลับหน้าที่ (อีก {{ others.length }})</button>
+      <div v-if="others.length === 1 || switching" id="duties" class="switch" role="group" aria-label="สลับหน้าที่">
+        <RouterLink v-for="g in others" :key="g" :to="GROUPS[g].home"><AppIcon :name="others.length > 1 ? GROUPS[g].icon : 'swap'" size="18" />{{ others.length > 1 ? "" : "สลับเป็น" }}{{ GROUPS[g].label }}</RouterLink>
       </div>
 
       <nav aria-label="เมนูหลัก">
@@ -68,8 +70,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "./AppIcon.vue";
 import { hasRole, myClasses, state } from "../lib/state";
-import { GROUPS, groupsOf, mobileTabs, navSections, rolesInGroup } from "../lib/groups";
-import { classLabel, ROLE_LABEL } from "../lib/labels";
+import { GROUPS, groupsOf, mobileTabs, navSections } from "../lib/groups";
+import { classLabel } from "../lib/labels";
 import { refreshWork, work } from "../lib/work";
 
 defineEmits(["logout"]);
@@ -80,19 +82,19 @@ const topbar = ref(null);
 
 const group = computed(() => GROUPS[state.group] ?? GROUPS.student);
 const isStudent = computed(() => state.group === "student");
-const groups = computed(() => groupsOf(state.roles));
+/** หน้าที่อื่นของบัญชีนี้ที่สลับไปได้ */
+const others = computed(() => groupsOf(state.roles).filter((g) => g !== state.group));
+const switching = ref(false);
+function openSwitch() {
+  switching.value = true;
+  open.value = true;
+}
 const logo = computed(() => state.publicSettings.logoUrl || `${import.meta.env.BASE_URL}icons/icon-192.png`);
-const sections = computed(() => navSections(state.group, { roles: state.roles, classes: myClasses(), classLabel }));
+const sections = computed(() => navSections(state.group, { classes: myClasses(), classLabel }));
 const tabs = computed(() => mobileTabs(state.group, sections.value));
 
 const displayName = computed(() => (state.kind === "student" ? state.student?.fullName : state.teacher?.name ?? state.user?.email) ?? "");
 const subName = computed(() => (state.kind === "student" ? classLabel(state.claims.classId) : state.teacher?.name ? state.user?.email : ""));
-/** บทบาทย่อยในกลุ่ม (แสดงเมื่อให้ข้อมูลมากกว่าชื่อกลุ่ม) */
-const roleText = computed(() => {
-  if (isStudent.value) return classLabel(state.claims.classId);
-  const list = rolesInGroup(state.group, state.roles).map((r) => ROLE_LABEL[r]);
-  return list.length === 1 && list[0] === group.value.label ? "" : list.filter((l) => l !== group.value.label).join(" · ");
-});
 
 const HOMES = Object.values(GROUPS).map((g) => g.home);
 const isActive = (n) => route.path === n.to || (!HOMES.includes(n.to) && route.path.startsWith(`${n.to}/`));
@@ -103,7 +105,8 @@ watch(
   () => [route.path, state.group],
   () => {
     open.value = false;
-    if (hasRole("affairs", "admin")) refreshWork();
+    switching.value = false;
+    if (hasRole("affairs")) refreshWork();
     // เมนูยาวกว่าจอ: เลื่อนให้เห็นเมนูของหน้าปัจจุบัน
     nextTick(() => side.value?.querySelector("nav a.active")?.scrollIntoView({ block: "nearest" }));
   },
@@ -130,9 +133,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* สีของแต่ละกลุ่ม: นักเรียน = สีโรงเรียน · ครูที่ปรึกษา = พื้นขาว · ผู้ดูแลระบบ = พื้นเข้ม */
+/* สีของแต่ละกลุ่ม: นักเรียน = สีโรงเรียน · ครู 2 หน้าที่ = พื้นขาว (ม่วง/เขียว) · งานทั้งโรงเรียน = พื้นเข้ม (แดงเข้ม/น้ำเงิน/เทาดำ) */
 .shell { --bar: var(--primary); --bar-ink: #fff; --bar-soft: rgb(255 255 255 / 0.16); --bar-muted: rgb(255 255 255 / 0.82); --bar-line: rgb(255 255 255 / 0.2); --on: rgb(255 255 255 / 0.2); --on-ink: #fff; }
 .g-advisor { --bar: #fff; --bar-ink: var(--ink); --bar-soft: color-mix(in srgb, var(--primary) 9%, #fff); --bar-muted: var(--muted); --bar-line: var(--line); --on: color-mix(in srgb, var(--primary) 13%, #fff); --on-ink: var(--primary); }
+.g-owner { --bar: #fff; --bar-ink: var(--ink); --bar-soft: #eef9f7; --bar-muted: var(--muted); --bar-line: var(--line); --on: #dcf3ef; --on-ink: #0b5f59; }
+.g-affairs, .g-executive { --bar-soft: rgb(255 255 255 / 0.09); --bar-line: rgb(255 255 255 / 0.14); --on: rgb(255 255 255 / 0.16); }
+.g-affairs { --bar: #4a1430; --bar-muted: #dcbccb; }
+.g-executive { --bar: #12355c; --bar-muted: #b9cde2; }
 .g-admin { --bar: #211d2b; --bar-ink: #fff; --bar-soft: rgb(255 255 255 / 0.09); --bar-muted: #bdb6c9; --bar-line: rgb(255 255 255 / 0.12); --on: rgb(255 255 255 / 0.16); --on-ink: #fff; }
 
 .skip { position: absolute; left: -999px; top: 0; z-index: 100; background: #fff; padding: 10px 16px; }
@@ -150,9 +157,10 @@ onBeforeUnmount(() => {
 .brand strong, .brand small, .me strong, .me small { line-height: 1.5; }
 .brand small, .me small, .group-box small { color: var(--bar-muted); font-size: 0.8rem; }
 .group-badge { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 10px; border-radius: 999px; background: var(--on); color: var(--on-ink); font-size: 0.82rem; font-weight: 700; }
+button.group-badge { min-height: 40px; border: 0; font-family: inherit; cursor: pointer; }
 .icon-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
 .icon-btn:hover { background: var(--bar-soft); }
-.icon-btn:focus-visible, .side a:focus-visible, .bottom-nav :is(a, button):focus-visible { outline: 3px solid var(--accent); outline-offset: -2px; }
+.icon-btn:focus-visible, .group-badge:focus-visible, .switch-btn:focus-visible, .side a:focus-visible, .bottom-nav :is(a, button):focus-visible { outline: 3px solid var(--accent); outline-offset: -2px; }
 
 .side { position: fixed; inset: 0 auto 0 0; z-index: 70; width: min(290px, 86vw); display: flex; flex-direction: column; background: var(--bar); color: var(--bar-ink); padding: calc(12px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom)); transform: translateX(-102%); visibility: hidden; transition: transform 0.2s ease, visibility 0.2s; }
 .side.open { transform: none; visibility: visible; box-shadow: 0 0 40px rgb(0 0 0 / 0.35); }
@@ -160,9 +168,10 @@ onBeforeUnmount(() => {
 .side-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 4px 12px; }
 .group-box { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--on); color: var(--on-ink); }
 .group-box .icon { flex: none; }
-.switch { display: grid; margin-top: 6px; }
-.switch a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-radius: 10px; border: 1px solid var(--bar-line); color: inherit; text-decoration: none; font-size: 0.9rem; font-weight: 600; }
-.switch a:hover { background: var(--bar-soft); }
+.switch { display: grid; gap: 4px; margin-top: 6px; }
+.switch a, .switch-btn { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 12px; border-radius: 10px; border: 1px solid var(--bar-line); background: transparent; color: inherit; text-decoration: none; font: inherit; font-size: 0.9rem; font-weight: 600; line-height: 1.3; cursor: pointer; }
+.switch-btn { justify-content: center; width: 100%; flex: none; margin-top: 6px; }
+.switch a:hover, .switch-btn:hover { background: var(--bar-soft); }
 .side nav { flex: 1; overflow-y: auto; margin: 10px -4px 0; padding: 0 4px; scrollbar-width: thin; scrollbar-color: var(--bar-line) transparent; }
 .side nav section + section { margin-top: 10px; }
 .side nav h2 { margin: 0; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; color: var(--bar-muted); }

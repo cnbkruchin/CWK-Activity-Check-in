@@ -67,7 +67,10 @@
       </section>
 
       <section v-else class="card stack">
-        <header class="for"><h2>เข้าสู่ระบบสำหรับ{{ GROUPS[tab].label }}</h2><p class="small muted">{{ GROUPS[tab].desc }}</p></header>
+        <header class="for">
+          <h2>เข้าสู่ระบบสำหรับ{{ GROUPS[tab].label }}</h2>
+          <ul class="small muted"><li v-for="d in GROUPS[tab].duties" :key="d">{{ d }}</li></ul>
+        </header>
         <button class="btn primary block xl" type="button" :disabled="busy" @click="google">
           <span aria-hidden="true">G</span> เข้าสู่ระบบด้วย Google
         </button>
@@ -83,7 +86,7 @@
           <button class="btn block" :disabled="busy">เข้าสู่ระบบ</button>
           <button class="btn ghost sm" type="button" :disabled="busy" @click="forgot">ลืมรหัสผ่าน</button>
         </form>
-        <p class="small muted">{{ tab === "admin" ? "สำหรับผู้ดูแลระบบ ฝ่ายกิจการนักเรียน และผู้บริหาร" : "สำหรับครูที่ปรึกษา และครูผู้รับผิดชอบกิจกรรม" }} · ผู้ที่ทำทั้งสองหน้าที่ใช้บัญชีเดียวกัน แล้วสลับกลุ่มได้ในเมนู</p>
+        <p class="small muted">ผู้ที่ทำหลายหน้าที่ใช้บัญชีเดียวกัน แล้วสลับหน้าที่ได้ในเมนู</p>
       </section>
 
       <p v-if="err || state.loginError" class="alert bad">{{ err || state.loginError }}</p>
@@ -111,7 +114,7 @@ import { store } from "../lib/platform";
 import { GROUPS } from "../lib/groups";
 
 const BASE = import.meta.env.BASE_URL;
-// เลือกกลุ่มไว้ล่วงหน้าได้ด้วยลิงก์ /login?as=student | advisor | admin · เครื่องเดิมจำกลุ่มที่ใช้ครั้งล่าสุด
+// เลือกกลุ่มไว้ล่วงหน้าได้ด้วยลิงก์ /login?as=student | advisor | owner | affairs | executive | admin · เครื่องเดิมจำกลุ่มที่ใช้ครั้งล่าสุด
 const LOGIN_GROUP_KEY = "cwk.login.group";
 const asked = [useRoute().query.as, store.get(LOGIN_GROUP_KEY)].find((g) => typeof g === "string" && Object.hasOwn(GROUPS, g));
 const tab = ref(asked ?? "student");
@@ -181,14 +184,15 @@ const forgot = () =>
 .login { padding-top: 18px; }
 .hero p { margin: 0; }
 .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
-.groups button { display: grid; justify-items: center; align-content: start; gap: 6px; padding: 14px 4px 12px; border: 2px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--muted); font: inherit; font-size: 0.95rem; line-height: 1.25; cursor: pointer; touch-action: manipulation; }
+.groups button { display: grid; justify-items: center; align-content: start; gap: 6px; padding: 12px 4px 10px; border: 2px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--muted); font: inherit; font-size: 0.88rem; line-height: 1.3; cursor: pointer; touch-action: manipulation; }
 .groups button:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
 .groups button:focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 2px; }
 .groups button.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 7%, #fff); color: var(--primary); }
-.groups .ic { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: #f1edf6; }
+.groups .ic { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: #f1edf6; }
 .groups button.active .ic { background: var(--primary); color: #fff; }
 .for { margin-bottom: 4px; }
 .for h2, .for p { margin: 0; }
+.for ul { margin: 4px 0 0; padding-left: 20px; }
 .hero img { border-radius: 20px; background: #fff; box-shadow: var(--shadow); object-fit: contain; }
 .hero h1 { margin: 8px 0 2px; }
 hr { border: 0; border-top: 1px solid var(--line); width: 100%; }

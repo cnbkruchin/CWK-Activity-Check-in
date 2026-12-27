@@ -7,7 +7,7 @@
       <li v-for="a in list" :key="a.id">
         <div class="time"><strong>{{ thaiTime(a.start) }}</strong><small>{{ thaiTime(a.end) }}</small></div>
         <div class="info">
-          <RouterLink v-if="canOpen" :to="`/t/activities/${a.id}`"><strong>{{ a.name }}</strong></RouterLink>
+          <RouterLink v-if="canOpen(a)" :to="`/t/activities/${a.id}`"><strong>{{ a.name }}</strong></RouterLink>
           <strong v-else>{{ a.name }}</strong>
           <span class="small muted">{{ a.location?.name || "จุดกิจกรรม" }} · {{ ownerNamesOf(a) }} · เป้าหมาย {{ a.targetCount }} คน</span>
           <div v-if="canRun(a)" class="row">
@@ -22,14 +22,14 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
-import { hasRole, ownerNamesOf, ownsActivity } from "../lib/state";
+import { canSwitchTo, hasRole, ownerNamesOf, ownsActivity } from "../lib/state";
 import { thaiTime } from "../lib/time";
 
 // list = null ระหว่างโหลด
 defineProps({ list: { type: Array, default: null } });
-const canOpen = computed(() => hasRole("activity_owner", "affairs", "admin", "executive"));
-const canRun = (a) => hasRole("affairs", "admin") || (hasRole("activity_owner") && ownsActivity(a));
+// ครูที่ปรึกษาที่รับผิดชอบกิจกรรมนั้นด้วยเปิดได้จากหน้านี้ ระบบสลับกลุ่มให้ · ผู้บริหารดูได้อย่างเดียว
+const canRun = (a) => hasRole("affairs") || (hasRole("activity_owner", "homeroom") && canSwitchTo("activity_owner") && ownsActivity(a));
+const canOpen = (a) => hasRole("activity_owner", "executive") || canRun(a);
 </script>
 
 <style scoped>

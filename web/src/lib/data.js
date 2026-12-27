@@ -1,7 +1,16 @@
-import { collection, doc, documentId, getDoc, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, documentId, getDoc, getDocs, orderBy, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { classSort } from "./labels";
 import { dateKey } from "./time";
+
+/** กิจกรรมที่ครูคนนี้รับผิดชอบ (คนแรก = ข้อมูลเดิม + ผู้รับผิดชอบร่วม) ใหม่สุดก่อน */
+export async function activitiesOwnedBy(tid) {
+  const col = collection(db, "activities");
+  const snaps = await Promise.all([query(col, where("owner", "==", tid), orderBy("start", "desc")), query(col, where("owners", "array-contains", tid), orderBy("start", "desc"))].map((q) => getDocs(q).catch(() => null)));
+  const byId = new Map();
+  for (const snap of snaps) snap?.docs.forEach((d) => byId.set(d.id, { id: d.id, ...d.data() }));
+  return [...byId.values()].sort((x, y) => (y.start?.toMillis?.() ?? 0) - (x.start?.toMillis?.() ?? 0));
+}
 
 /** ห้องเรียนทั้งหมด เรียง ม.1/1 → ม.6/x */
 export async function loadClasses() {

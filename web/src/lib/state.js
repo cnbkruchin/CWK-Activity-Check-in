@@ -17,14 +17,14 @@ import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./p
 import { setServerOffset } from "./time";
 import { toast } from "./toast";
 import { classLabel } from "./labels";
-import { defaultGroup, GROUPS, groupsOf, rolesInGroup } from "./groups";
+import { activeRole, defaultGroup, GROUPS, groupsOf } from "./groups";
 
 export const state = reactive({
   ready: false,
   user: null,
   claims: {},
   roles: [],
-  group: null, // กลุ่มที่กำลังใช้งาน: student | advisor | admin (ดู lib/groups.js)
+  group: null, // กลุ่มที่กำลังใช้งาน: student | advisor | owner | affairs | executive | admin (ดู lib/groups.js)
   kind: null, // student | teacher | kiosk | unlinked
   student: null,
   teacher: null,
@@ -82,13 +82,12 @@ function markReady() {
 }
 
 /**
- * มีบทบาทนี้ในกลุ่มที่กำลังใช้งานอยู่หรือไม่ ครูที่เป็นทั้งครูที่ปรึกษาและผู้ดูแลระบบ
- * จะเห็นข้อมูลตามกลุ่มที่เลือก (สิทธิ์จริงยังตรวจที่ Security Rules และ Cloud Functions)
+ * กำลังทำหน้าที่นี้อยู่หรือไม่ ครูที่มีหลายหน้าที่เห็นข้อมูลตามกลุ่มที่เลือก
+ * (สิทธิ์จริงยังตรวจที่ Security Rules และ Cloud Functions)
  */
-export const hasRole = (...roles) => {
-  const active = rolesInGroup(state.group, state.roles);
-  return roles.some((r) => active.includes(r));
-};
+export const hasRole = (...roles) => roles.includes(activeRole(state.group, state.roles));
+/** บัญชีนี้ทำหน้าที่นี้ได้ แม้กำลังใช้กลุ่มอื่นอยู่ (ใช้แสดงลิงก์ข้ามกลุ่ม) */
+export const canSwitchTo = (role) => state.roles.includes(role);
 /** ห้องที่ปรึกษาของครูที่เข้าสู่ระบบ */
 export const myClasses = () => state.teacher?.homeroomClasses ?? state.claims.hc ?? [];
 

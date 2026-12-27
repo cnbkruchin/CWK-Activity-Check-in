@@ -235,7 +235,7 @@ const busy = ref(false);
 const school = computed(() => state.publicSettings);
 const logo = computed(() => (/^data:image\/|^https:\/\//.test(school.value.logoUrl ?? "") ? school.value.logoUrl : ""));
 const schoolInitial = computed(() => (school.value.schoolShortName || school.value.schoolName || "ร").replace(/^โรงเรียน/, "").slice(0, 2));
-const canProcess = computed(() => hasRole("affairs", "admin"));
+const canProcess = computed(() => hasRole("affairs"));
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
 
 const k = computed(() => kpis(summary.value));

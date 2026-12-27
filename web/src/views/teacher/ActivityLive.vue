@@ -185,7 +185,7 @@ const manualReason = ref("");
 const override = ref("");
 const unsubs = [];
 
-const canManage = computed(() => a.value && (hasRole("affairs", "admin") || ownsActivity(a.value)));
+const canManage = computed(() => a.value && (hasRole("affairs") || (hasRole("activity_owner") && ownsActivity(a.value))));
 const t = computed(() => (a.value ? windowTimes(a.value, state.settings?.windows) : {}));
 const pct = (x, n) => (n ? `${Math.round((x / n) * 100)}%` : "0%");
 
@@ -385,7 +385,7 @@ onMounted(() => {
       });
     }),
   );
-  if (hasRole("affairs", "admin", "activity_owner")) {
+  if (hasRole("affairs", "activity_owner")) {
     unsubs.push(
       onSnapshot(
         query(collection(db, `activities/${id}/rejections`), orderBy("at", "desc"), limit(30)),

@@ -52,7 +52,7 @@ const index = ref(0);
 const assets = shallowRef(null);
 const err = ref("");
 const busy = ref(false);
-const canDesign = hasRole("affairs", "admin");
+const canDesign = hasRole("affairs");
 
 const template = computed(() => templates.value.find((t) => t.id === templateId.value) ?? defaultTemplate());
 const current = computed(() => props.passers[Math.min(index.value, props.passers.length - 1)]);

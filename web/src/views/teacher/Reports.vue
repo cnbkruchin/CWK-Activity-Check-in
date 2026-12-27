@@ -1,7 +1,7 @@
 <template>
   <main class="container">
-    <h1>รายงาน</h1>
-    <div class="tabs">
+    <h1>{{ isOwner ? "รายงานกิจกรรมที่รับผิดชอบ" : "รายงาน" }}</h1>
+    <div v-if="Object.keys(tabs).length > 1" class="tabs">
       <button v-for="(v, k) in tabs" :key="k" :class="{ active: tab === k }" type="button" @click="tab = k">{{ v }}</button>
     </div>
 
@@ -40,7 +40,7 @@
       <label class="field">กิจกรรม
         <select v-model="activityId"><option v-for="a in activities" :key="a.id" :value="a.id">{{ thaiDateShort(a.start) }} – {{ a.name }}</option></select>
       </label>
-      <p class="small muted">รายชื่อเข้า / ไม่เข้า / สาย / ลา แยกห้อง{{ isSchoolWide ? "" : " (เฉพาะห้องที่ปรึกษา)" }}</p>
+      <p class="small muted">รายชื่อเข้า / ไม่เข้า / สาย / ลา แยกห้อง{{ isSchoolWide || isOwner ? "" : " (เฉพาะห้องที่ปรึกษา)" }}</p>
       <div class="row">
         <button class="btn primary" type="button" :disabled="busy || !activityId" @click="activityReport('pdf')">PDF</button>
         <button class="btn" type="button" :disabled="busy || !activityId" @click="activityReport('xlsx')">Excel</button>
@@ -89,7 +89,7 @@ import { useRoute } from "vue-router";
 import { db } from "../../firebase";
 import { storage } from "../../lib/storage";
 import CertificateIssue from "../../components/CertificateIssue.vue";
-import { hasRole, ownsActivity, state } from "../../lib/state";
+import { hasRole, myClasses, ownsActivity } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, targetStudents } from "../../lib/data";
@@ -97,11 +97,18 @@ import { classLabel, passersOf } from "../../lib/labels";
 import { dateKey, thaiDate, thaiDateShort, toMs } from "../../lib/time";
 import { toast } from "../../lib/toast";
 
-const tabs = { daily: "ประจำวัน", activity: "รายกิจกรรม", results: "ผ่าน/ไม่ผ่าน", transcript: "Transcript", summary: "สรุปภาค/SAR", cert: "เกียรติบัตร" };
+const TABS = { daily: "ประจำวัน", activity: "รายกิจกรรม", results: "ผ่าน/ไม่ผ่าน", transcript: "Transcript", summary: "สรุปภาค/SAR", cert: "เกียรติบัตร" };
 const route = useRoute();
 const tab = ref("activity");
-const isSchoolWide = computed(() => hasRole("affairs", "admin", "executive"));
-const canRunDaily = computed(() => hasRole("affairs", "admin", "executive"));
+const isSchoolWide = computed(() => hasRole("affairs", "executive"));
+const isOwner = computed(() => hasRole("activity_owner"));
+/** รายงานตามหน้าที่: ผู้รับผิดชอบกิจกรรม = รายกิจกรรมของตน · ครูที่ปรึกษา = ห้องของตน · ที่เหลือ = ทั้งโรงเรียน */
+const tabs = computed(() => {
+  if (isOwner.value) return { activity: TABS.activity };
+  const { summary, ...rest } = TABS;
+  return isSchoolWide.value ? { ...rest, summary } : rest;
+});
+const canRunDaily = computed(() => hasRole("affairs", "executive"));
 const semesters = ref([]);
 const semesterId = ref("");
 const classes = ref([]);
@@ -114,7 +121,7 @@ const dailyDate = ref(dateKey());
 const busy = ref(false);
 const passers = ref(null);
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
-const myClassIds = computed(() => (isSchoolWide.value ? classes.value.map((c) => c.id) : state.teacher?.homeroomClasses ?? []));
+const myClassIds = computed(() => (isSchoolWide.value ? classes.value.map((c) => c.id) : isOwner.value ? [] : myClasses()));
 
 async function run(fn) {
   busy.value = true;
@@ -132,7 +139,7 @@ async function loadActivities() {
   activities.value = snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
     .filter((a) => a.status !== "draft" && a.status !== "cancelled")
-    .filter((a) => isSchoolWide.value || ownsActivity(a) || a.targets?.some((c) => myClassIds.value.includes(c)));
+    .filter((a) => isSchoolWide.value || (isOwner.value ? ownsActivity(a) : a.targets?.some((c) => myClassIds.value.includes(c))));
   activityId.value = activities.value[0]?.id ?? "";
 }
 
@@ -160,7 +167,7 @@ const activityReport = (format) =>
   run(async () => {
     const a = activities.value.find((x) => x.id === activityId.value);
     let students = await targetStudents(a);
-    if (!isSchoolWide.value && !ownsActivity(a)) students = students.filter((s) => myClassIds.value.includes(s.classId));
+    if (!isSchoolWide.value && !isOwner.value) students = students.filter((s) => myClassIds.value.includes(s.classId));
     const attSnap = await getDocs(collection(db, `activities/${a.id}/attendance`));
     const att = {};
     attSnap.forEach((d) => (att[d.id] = d.data()));
@@ -247,6 +254,6 @@ watch([tab, semesterId, classId], () => tab.value === "cert" && semesterId.value
 onMounted(async () => {
   [semesters.value, classes.value] = await Promise.all([allSemesters(), loadClasses()]);
   semesterId.value = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
-  if (route.query.tab in tabs) tab.value = route.query.tab;
+  if (route.query.tab in tabs.value) tab.value = route.query.tab;
 });
 </script>

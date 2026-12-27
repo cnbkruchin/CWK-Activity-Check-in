@@ -92,6 +92,13 @@ legend { font-weight: 700; padding: 0 6px; }
 .badge.bad { background: var(--bad-bg); color: var(--bad); }
 .badge.info { background: var(--info-bg); color: var(--info); }
 .badge.dark { background: #211d2b; color: #fff; }
+/* สีประจำกลุ่มผู้ใช้ (ป้าย ไอคอน และแถบเมนูใช้ชุดเดียวกัน) */
+.duty-student { background: #fff1d6; color: #7a4a00; }
+.duty-advisor { background: #efe7f7; color: #5b2a86; }
+.duty-owner { background: #dcf3ef; color: #0b5f59; }
+.duty-affairs { background: #fde6ee; color: #9b1c4b; }
+.duty-executive { background: #e0ecfa; color: #17487d; }
+.duty-admin { background: #211d2b; color: #fff; }
 .chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #eee; font-size: 0.85rem; }
 
 .alert { border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid transparent; }

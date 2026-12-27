@@ -61,7 +61,7 @@
           <label class="field">ย่อหน้าเปิด<textarea v-model="letter.opening" rows="7" maxlength="2000" required></textarea></label>
           <p class="small muted">
             รายการวัตถุประสงค์ ข้อมูลที่เก็บ ระยะเวลา ผู้เข้าถึง และสิทธิ์ ใช้ข้อความเดียวกับหน้าความยินยอมในแอป
-            <RouterLink v-if="hasRole('admin')" to="/t/admin/settings">แก้ไขที่หน้าตั้งค่า</RouterLink><template v-else>(ผู้ดูแลระบบแก้ได้ที่หน้าตั้งค่า)</template>
+            <RouterLink v-if="canSwitchTo('admin')" to="/t/admin/settings">แก้ไขที่หน้าตั้งค่า</RouterLink><template v-else>(ผู้ดูแลระบบแก้ได้ที่หน้าตั้งค่า)</template>
           </p>
           <label class="field">ย่อหน้าปิด<textarea v-model="letter.closing" rows="4" maxlength="1000" required></textarea></label>
           <label class="field">ชื่อผู้ลงนาม<input v-model="letter.signerName" maxlength="120" placeholder="เช่น นายสมชาย ใจดี (เว้นว่าง = เส้นประ)" /></label>
@@ -99,11 +99,11 @@ import { loadPaperFont } from "../../lib/paper";
 import { loadClasses, studentsOfClasses } from "../../lib/data";
 import { call, errorText } from "../../lib/api";
 import { classLabel } from "../../lib/labels";
-import { hasRole, state } from "../../lib/state";
+import { canSwitchTo, hasRole, state } from "../../lib/state";
 import { confirmBox } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
-const canEdit = computed(() => hasRole("affairs", "admin"));
+const canEdit = computed(() => hasRole("affairs"));
 const letter = ref(null);
 const saved = ref("");
 const measure = shallowRef(null);

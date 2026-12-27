@@ -89,7 +89,7 @@
 
       <section class="card stack">
         <h2>ข้อความความยินยอม (PDPA)</h2>
-        <p class="small muted">ใช้ทั้งหน้าความยินยอมในแอปและ<RouterLink to="/t/consent-letter">หนังสือขออนุญาตผู้ปกครอง</RouterLink> · แต่ละรายการขึ้นต้นด้วยเลขและจุด เช่น “1. วัตถุประสงค์: …”</p>
+        <p class="small muted">ใช้ทั้งหน้าความยินยอมในแอปและ<RouterLink v-if="canSwitchTo('affairs')" to="/t/consent-letter">หนังสือขออนุญาตผู้ปกครอง</RouterLink><template v-else>หนังสือขออนุญาตผู้ปกครอง (ฝ่ายกิจการนักเรียนดูแล)</template> · แต่ละรายการขึ้นต้นด้วยเลขและจุด เช่น “1. วัตถุประสงค์: …”</p>
         <label class="field">เวอร์ชัน (เปลี่ยนแล้วนักเรียนต้องยินยอมใหม่)<input v-model="s.consent.version" maxlength="20" /></label>
         <label class="field">หัวข้อ<input v-model="s.consent.title" maxlength="200" /></label>
         <label class="field">ข้อความ<textarea v-model="s.consent.text" rows="12"></textarea></label>
@@ -105,7 +105,7 @@ import { onMounted, ref } from "vue";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
-import { state } from "../../lib/state";
+import { canSwitchTo, state } from "../../lib/state";
 import { ROLE_LABEL, TEACHER_ROLES } from "../../lib/labels";
 import { toast } from "../../lib/toast";
 

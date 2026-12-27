@@ -3,10 +3,10 @@
     <header class="page-head">
       <div>
         <h1>สวัสดี {{ state.teacher?.name }}</h1>
-        <p class="muted small">{{ thaiWeekday(Date.now()) }}<template v-if="semester"> · {{ semester.label }}</template></p>
+        <p class="muted small">ครูที่ปรึกษา · {{ thaiWeekday(Date.now()) }}<template v-if="semester"> · {{ semester.label }}</template></p>
       </div>
     </header>
-    <p v-if="hasRole('homeroom') && !classes.length" class="alert info">ยังไม่ได้กำหนดห้องที่ปรึกษาให้บัญชีนี้ กรุณาติดต่อผู้ดูแลระบบ</p>
+    <p v-if="!classes.length" class="alert info">ยังไม่ได้กำหนดห้องที่ปรึกษาให้บัญชีนี้ กรุณาติดต่อผู้ดูแลระบบ</p>
 
     <section v-if="classes.length" class="rooms" aria-label="ห้องที่ปรึกษา">
       <RouterLink v-for="c in classes" :key="c" class="card room" :to="`/t/class/${c}`">
@@ -33,6 +33,7 @@
       <WorkList v-if="classes.length" title="งานที่ต้องทำ" :items="todo" :loading="loadingTodo" />
       <TodayActivities :list="today" />
     </div>
+    <DutyCards />
     <InstallHint />
   </main>
 </template>
@@ -40,7 +41,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { where } from "firebase/firestore";
-import { hasRole, myClasses, ownsActivity, state } from "../../lib/state";
+import { canSwitchTo, myClasses, ownsActivity, state } from "../../lib/state";
 import { classLabel } from "../../lib/labels";
 import { fmtNum, thaiDateTime, thaiWeekday } from "../../lib/time";
 import { activeSemester } from "../../lib/semester";
@@ -48,11 +49,12 @@ import { activitiesToday, semesterSummary } from "../../lib/data";
 import { countOf } from "../../lib/work";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
+import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";
 
-const classes = computed(() => (hasRole("homeroom") ? myClasses() : []));
+const classes = computed(() => myClasses());
 const semester = ref(null);
 const summary = ref(null);
 const today = ref(null);
@@ -103,7 +105,8 @@ async function loadClasses(list) {
 
 onMounted(() => {
   activitiesToday()
-    .then((list) => (today.value = list.filter((a) => ownsActivity(a) || a.targets?.some((c) => classes.value.includes(c)))))
+    // กิจกรรมของห้อง และกิจกรรมที่ตนรับผิดชอบ (เปิดจอ QR ได้ทันทีโดยไม่ต้องสลับกลุ่มก่อน)
+    .then((list) => (today.value = list.filter((a) => (canSwitchTo("activity_owner") && ownsActivity(a)) || a.targets?.some((c) => classes.value.includes(c)))))
     .catch((e) => {
       today.value = [];
       toast(errorText(e), "bad");

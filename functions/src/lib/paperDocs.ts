@@ -95,6 +95,7 @@ function imageData(v: unknown, label: string, max: number): string {
 }
 export const validateFormImage = (v: unknown) => imageData(v, "ภาพฟอร์ม", MAX_IMAGE_CHARS);
 export const validateEmblem = (v: unknown) => imageData(v, "ภาพตราครุฑ", MAX_EMBLEM_CHARS);
+export const validateSignature = (v: unknown) => imageData(v, "ภาพลายเซ็น", MAX_EMBLEM_CHARS);
 
 export interface ConsentLetter {
   department: string;

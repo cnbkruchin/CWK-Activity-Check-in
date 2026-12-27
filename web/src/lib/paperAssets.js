@@ -4,6 +4,7 @@ import { db } from "../firebase";
 import { state } from "./state";
 import { loadPaperFont } from "./paper";
 import { DEFAULT_LETTER } from "./consentLetter";
+import { extractSignature } from "./signature";
 
 const MAX_CHARS = 950_000; // เซิร์ฟเวอร์รับไม่เกิน 1,000,000 ตัวอักษร
 const MAX_PX = 2480; // A4 ด้านยาวที่ประมาณ 212 dpi
@@ -85,13 +86,62 @@ export async function readFormImage(file) {
 
 // ---------------- หนังสือขออนุญาตผู้ปกครอง ----------------
 
-/** ข้อความในหนังสือที่บันทึกไว้ (ช่องที่ยังไม่เคยตั้งใช้ค่ามาตรฐาน) และตราครุฑ */
+async function loadImage(src) {
+  const img = src ? await decode(src).catch(() => null) : null;
+  return img && { src, w: img.naturalWidth, h: img.naturalHeight };
+}
+
+/** ลายเซ็นผู้ลงนาม (เฉพาะบุคลากร) · อ่านไม่ได้เพราะเซิร์ฟเวอร์ยังเป็นรุ่นก่อน = ถือว่ายังไม่มี */
+async function loadSignature() {
+  if (state.kind !== "teacher") return null;
+  try {
+    return await loadImage((await getDoc(doc(db, "signatures/consentLetter"))).get("data"));
+  } catch (e) {
+    if (e?.code === "permission-denied") return null;
+    throw e;
+  }
+}
+
+/** ข้อความในหนังสือที่บันทึกไว้ (ช่องที่ยังไม่เคยตั้งใช้ค่ามาตรฐาน) ตราครุฑ และลายเซ็นผู้ลงนาม */
 export async function loadConsentLetter() {
-  const snap = await getDoc(doc(db, "settings/consentLetter"));
+  const [snap, signature] = await Promise.all([getDoc(doc(db, "settings/consentLetter")), loadSignature()]);
   const saved = snap.exists() ? snap.data() : {};
   const letter = Object.fromEntries(Object.entries(DEFAULT_LETTER).map(([k, v]) => [k, saved[k] ?? v]));
-  const img = saved.garuda ? await decode(saved.garuda).catch(() => null) : null;
-  return { letter, garuda: img && { src: saved.garuda, w: img.naturalWidth, h: img.naturalHeight } };
+  return { letter, garuda: await loadImage(saved.garuda), signature };
+}
+
+/** อ่านภาพถ่าย/สแกนลายเซ็น: ลบพื้นกระดาษให้โปร่งใส ตัดขอบ และย่อให้เล็กพอบันทึก */
+export async function readSignature(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("ลายเซ็นต้องเป็นไฟล์ภาพ JPG หรือ PNG");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await decode(url);
+    const { naturalWidth: iw, naturalHeight: ih } = img;
+    const k = Math.min(1, 1400 / Math.max(iw, ih));
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [Math.max(1, Math.round(iw * k)), Math.max(1, Math.round(ih * k))];
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const cut = extractSignature(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+    [c.width, c.height] = [cut.w, cut.h];
+    ctx.putImageData(new ImageData(cut.data, cut.w, cut.h), 0, 0);
+    // กรอบลายเซ็นบนกระดาษ 5 × 1.5 ซม. → 900 พิกเซลคือราว 450 dpi
+    for (const max of [900, 700, 500, 360]) {
+      const r = Math.min(1, max / Math.max(cut.w, cut.h));
+      const out = document.createElement("canvas");
+      [out.width, out.height] = [Math.max(1, Math.round(cut.w * r)), Math.max(1, Math.round(cut.h * r))];
+      const o = out.getContext("2d");
+      o.imageSmoothingQuality = "high";
+      o.drawImage(c, 0, 0, out.width, out.height);
+      const src = out.toDataURL("image/png");
+      if (src.length <= 290_000) return { src, w: out.width, h: out.height };
+    }
+    throw new Error("ย่อภาพลายเซ็นให้เล็กพอไม่ได้ กรุณาใช้ภาพอื่น");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** อ่านไฟล์ตราครุฑ: ตัดขอบขาว/โปร่งใสรอบภาพ เพื่อให้พิมพ์ได้สูง 1.5 ซม. พอดี และย่อให้เล็กพอบันทึก */

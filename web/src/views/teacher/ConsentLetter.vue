@@ -66,6 +66,19 @@
           <label class="field">ย่อหน้าปิด<textarea v-model="letter.closing" rows="4" maxlength="1000" required></textarea></label>
           <label class="field">ชื่อผู้ลงนาม<input v-model="letter.signerName" maxlength="120" placeholder="เช่น นายสมชาย ใจดี (เว้นว่าง = เส้นประ)" /></label>
           <label class="field">ตำแหน่งผู้ลงนาม<textarea v-model="letter.signerPosition" rows="2" maxlength="200" required></textarea></label>
+          <fieldset class="stack">
+            <legend>ลายเซ็นผู้ลงนาม</legend>
+            <div class="row emblem">
+              <img v-if="signature" :src="signature.src" alt="ลายเซ็นที่ใช้อยู่" class="sign" />
+              <label class="btn" :class="{ disabled: busy }">{{ signature ? "เปลี่ยนลายเซ็น" : "อัปโหลดลายเซ็น" }} (JPG/PNG)
+                <input class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="onSignature" />
+              </label>
+              <button v-if="signature" class="btn ghost sm" type="button" :disabled="busy" @click="setSignature(null)">เอาออก</button>
+            </div>
+            <p v-if="signature && !letter.signerName.trim()" class="alert warn small">กรอกชื่อผู้ลงนามให้ตรงกับลายเซ็นก่อนบันทึก</p>
+            <p v-else-if="signerChanged" class="alert warn small">เปลี่ยนชื่อผู้ลงนามแล้ว แต่ยังใช้ลายเซ็นเดิม หากเป็นคนละคนให้เปลี่ยนหรือเอาลายเซ็นออก</p>
+            <p class="small muted">เซ็นด้วยปากกาสีเข้มบนกระดาษขาวแล้วถ่ายรูปหรือสแกน ระบบลบพื้นหลังและจัดขนาดให้ · ใช้ได้เมื่อเจ้าของลายเซ็นอนุญาต · ฉบับที่นักเรียนพิมพ์เองจากแอปไม่มีลายเซ็น เพื่อไม่ให้นำภาพลายเซ็นไปใช้ต่อ</p>
+          </fieldset>
           <label class="check"><input v-model="letter.thaiDigits" type="checkbox" /> ใช้เลขไทย (๑ ๒ ๓)</label>
           <button class="btn primary block" :disabled="busy || !dirty">{{ dirty ? "บันทึกข้อความ" : "บันทึกแล้ว" }}</button>
           <button class="btn sm" type="button" :disabled="busy" @click="resetText">ใช้ข้อความมาตรฐาน</button>
@@ -81,7 +94,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { onBeforeRouteLeave } from "vue-router";
 import PaperPreview from "../../components/PaperPreview.vue";
 import { buildConsentLetter, DEFAULT_LETTER, KRUT } from "../../lib/consentLetter";
-import { loadConsentLetter, readEmblem } from "../../lib/paperAssets";
+import { loadConsentLetter, readEmblem, readSignature } from "../../lib/paperAssets";
 import { loadPaperFont } from "../../lib/paper";
 import { loadClasses, studentsOfClasses } from "../../lib/data";
 import { call, errorText } from "../../lib/api";
@@ -96,6 +109,10 @@ const saved = ref("");
 const measure = shallowRef(null);
 const garuda = shallowRef(null); // { src, w, h }
 const newGaruda = ref(false); // เลือกไฟล์ใหม่แล้วยังไม่บันทึก
+const signature = shallowRef(null); // { src, w, h }
+const savedSignature = ref(""); // ภาพที่บันทึกไว้บนเซิร์ฟเวอร์ ("" = ไม่มี)
+const newSignature = computed(() => (signature.value?.src ?? "") !== savedSignature.value);
+const signerChanged = computed(() => !!signature.value && !newSignature.value && letter.value.signerName.trim() !== JSON.parse(saved.value).signerName.trim());
 const classes = ref([]);
 const classId = ref("");
 const students = ref([]);
@@ -110,9 +127,9 @@ const consent = computed(() => state.settings?.consent ?? { version: "1.0", text
 const classIds = computed(() => (canEdit.value ? classes.value.map((c) => c.id) : state.teacher?.homeroomClasses ?? []));
 const consented = (s) => !!s.consent && !s.consent.declined && !s.consent.withdrawnAt && s.consent.version === consent.value.version;
 const targets = computed(() => students.value.filter((s) => !onlyMissing.value || !consented(s)));
-const dirty = computed(() => !!letter.value && (newGaruda.value || JSON.stringify(letter.value) !== saved.value));
+const dirty = computed(() => !!letter.value && (newGaruda.value || newSignature.value || JSON.stringify(letter.value) !== saved.value));
 const build = (student) =>
-  buildConsentLetter({ letter: letter.value, consent: consent.value, student, schoolName: state.publicSettings.schoolName, date: letter.value.date || Date.now() }, { measure: measure.value, garuda: garuda.value });
+  buildConsentLetter({ letter: letter.value, consent: consent.value, student, schoolName: state.publicSettings.schoolName, date: letter.value.date || Date.now() }, { measure: measure.value, garuda: garuda.value, signature: signature.value });
 const pages = computed(() => (letter.value && measure.value ? build(classId.value ? targets.value.find((s) => s.studentId === studentId.value) ?? targets.value[0] ?? null : null) : []));
 
 watch(targets, (list) => {
@@ -134,10 +151,16 @@ watch(classId, async (c) => {
 async function save() {
   busy.value = true;
   try {
-    await call("saveConsentLetter", { letter: letter.value, ...(newGaruda.value ? { garuda: garuda.value.src } : {}) });
+    const sign = signature.value?.src ?? "";
+    const r = await call("saveConsentLetter", { letter: letter.value, ...(newGaruda.value ? { garuda: garuda.value.src } : {}), ...(newSignature.value ? { signature: sign } : {}) });
     newGaruda.value = false;
     saved.value = JSON.stringify(letter.value);
-    toast("บันทึกข้อความในหนังสือแล้ว", "ok");
+    // เซิร์ฟเวอร์รุ่นก่อนไม่รู้จักลายเซ็นและไม่ตอบกลับค่านี้ → ห้ามแจ้งว่าบันทึกแล้ว
+    if (newSignature.value && r.signature !== !!sign) toast("บันทึกข้อความแล้ว แต่ยังบันทึกลายเซ็นไม่ได้ ผู้ดูแลระบบต้องรันคำสั่งติดตั้งบน Cloud Shell เพื่ออัปเดตเซิร์ฟเวอร์ก่อน", "warn", 12_000);
+    else {
+      savedSignature.value = sign;
+      toast("บันทึกหนังสือแล้ว", "ok");
+    }
   } catch (e) {
     toast(errorText(e), "bad", 7000);
   }
@@ -152,6 +175,22 @@ async function onEmblem(ev) {
     garuda.value = await readEmblem(file);
     newGaruda.value = true;
     pageNo.value = 0;
+  } catch (e) {
+    toast(errorText(e), "bad", 7000);
+  }
+}
+
+/** แสดงหน้าที่มีลายเซ็น (หน้าสุดท้ายของบันทึกข้อความ) */
+function setSignature(img) {
+  signature.value = img;
+  pageNo.value = Math.max(0, pages.value.length - 2);
+}
+async function onSignature(ev) {
+  const file = ev.target.files?.[0];
+  ev.target.value = "";
+  if (!file) return;
+  try {
+    setSignature(await readSignature(file));
   } catch (e) {
     toast(errorText(e), "bad", 7000);
   }
@@ -182,7 +221,8 @@ onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnload);
   try {
     const [doc, font, list] = await Promise.all([loadConsentLetter(), loadPaperFont(), canEdit.value ? loadClasses() : []]);
-    [letter.value, garuda.value, measure.value, classes.value] = [doc.letter, doc.garuda, font, list];
+    [letter.value, garuda.value, signature.value, measure.value, classes.value] = [doc.letter, doc.garuda, doc.signature, font, list];
+    savedSignature.value = doc.signature?.src ?? "";
     saved.value = JSON.stringify(letter.value);
   } catch (e) {
     err.value = errorText(e);
@@ -199,6 +239,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
   .preview { position: sticky; top: calc(var(--header-h, 100px) + 12px); }
 }
 .emblem img { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.emblem .sign { height: 64px; max-width: 220px; object-fit: contain; }
 .file { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
 .btn.disabled { opacity: 0.55; pointer-events: none; }
 .btn:focus-within { outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent); }

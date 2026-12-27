@@ -16,6 +16,8 @@ const WIDTH = RIGHT - LEFT;
 const INDENT = 2.5 * CM;
 const BODY = 16;
 const DOTS = [0.7, 2.1];
+/** ลายเซ็นผู้ลงนาม: ย่อให้พอดีกรอบนี้ วางเหนือชื่อ (ทับหัวตัวอักษรของชื่อเล็กน้อยแบบลงนามจริง) */
+export const SIGN = { w: 5 * CM, h: 1.5 * CM, overlap: 5 };
 
 export const DEFAULT_LETTER = {
   department: "งานกิจการนักเรียน โรงเรียนจุนวิทยาคม อำเภอจุน จังหวัดพะเยา",
@@ -86,7 +88,7 @@ function sheet(measure, num) {
   };
 }
 
-function memoPages({ letter, consent, student, date }, { measure, garuda }, lh) {
+function memoPages({ letter, consent, student, date }, { measure, garuda, signature }, lh) {
   const num = letter.thaiDigits ? thaiDigits : (s) => String(s);
   const pages = [];
   let s;
@@ -143,13 +145,21 @@ function memoPages({ letter, consent, student, date }, { measure, garuda }, lh) 
   paragraph([{ t: letter.closing }]);
 
   // ลายมือชื่อเริ่มจากกึ่งกลางหน้า และไม่แยกหน้ากัน
-  const signH = 36 + step * 2;
-  if (y + signH > BOTTOM) newPage();
-  const cx = LEFT + WIDTH * 0.72;
-  y += 36;
-  s.center(letter.signerName ? `(${letter.signerName})` : `(${".".repeat(52)})`, cx, y + ASCENT * BODY);
+  const name = letter.signerName ? `(${letter.signerName})` : `(${".".repeat(52)})`;
+  const position = String(letter.signerPosition).split("\n");
+  const gap = signature ? SIGN.h - SIGN.overlap + 4 : 36;
+  if (y + gap + step * (1 + position.length) > BOTTOM) newPage();
+  // ชื่อหรือตำแหน่งที่ยาวเลื่อนกึ่งกลางเข้ามา ไม่ให้เลยขอบขวา
+  const cx = Math.max(LEFT + WIDTH / 2, Math.min(LEFT + WIDTH * 0.72, RIGHT - Math.max(...[name, ...position].map((t) => s.width(t))) / 2));
+  y += gap;
+  if (signature) {
+    const k = Math.min(SIGN.w / signature.w, SIGN.h / signature.h);
+    const [w, h] = [signature.w * k, signature.h * k];
+    s.items.push({ k: "image", src: signature.src, x: cx - w / 2, y: y + SIGN.overlap - h, w, h });
+  }
+  s.center(name, cx, y + ASCENT * BODY);
   y += step;
-  for (const line of String(letter.signerPosition).split("\n")) {
+  for (const line of position) {
     s.center(line, cx, y + ASCENT * BODY);
     y += step;
   }

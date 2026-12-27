@@ -66,6 +66,7 @@ beforeEach(async () => {
     await setDoc(doc(db, "activities/co1/private/secrets"), { kioskPin: "654321" });
     await setDoc(doc(db, "studentGroups/g1"), { name: "นักกีฬา", spec: { all: false, grades: [], classes: [], students: ["10001"], groups: [] } });
     await setDoc(doc(db, "certificateTemplates/c1"), { name: "แบบมาตรฐาน" });
+    await setDoc(doc(db, "signatures/consentLetter"), { data: "data:image/png;base64,AAAA" });
     await setDoc(doc(db, "certificateImages/c1"), { data: "data:image/png;base64,AAAA" });
     await setDoc(doc(db, "activities/act1/attendance/10001"), { studentId: "10001", classId: "m1-1" });
     await setDoc(doc(db, "activities/act1/attendance/10002"), { studentId: "10002", classId: "m1-2" });
@@ -236,6 +237,13 @@ describe("ครูผู้รับผิดชอบกิจกรรม", (
       await assertFails(getDoc(doc(as("s1", { roles: ["student"], sid: "10001", classId: "m1-1" }), path)));
       await assertFails(setDoc(doc(as("own", OWNER), path), { name: "x" }));
     }
+  });
+  it("ภาพลายเซ็นผู้ลงนาม: บุคลากรอ่านได้ นักเรียนและผู้ไม่เข้าสู่ระบบอ่านไม่ได้ และแก้ไขตรงไม่ได้แม้เป็นผู้ดูแลระบบ", async () => {
+    const path = "signatures/consentLetter";
+    await assertSucceeds(getDoc(doc(as("own", OWNER), path)));
+    await assertFails(getDoc(doc(as("s1", { roles: ["student"], sid: "10001", classId: "m1-1" }), path)));
+    await assertFails(getDoc(doc(anon(), path)));
+    await assertFails(setDoc(doc(as("admin", ADMIN), path), { data: "x" }));
   });
   it("อ่านการเข้าร่วมได้ แต่แก้ไขตรงไม่ได้ (ต้องผ่าน Cloud Function พร้อมเหตุผล)", async () => {
     const db = as("own", OWNER);

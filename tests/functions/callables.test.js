@@ -732,8 +732,22 @@ describe("เกียรติบัตรและหนังสือขอ�
     await affairs.call("saveConsentLetter", { letter, garuda: image });
     await affairs.call("saveConsentLetter", { letter: { ...letter, subject: "เรื่องใหม่" } });
     expect((await adb.doc("settings/consentLetter").get()).data()).toMatchObject({ subject: "เรื่องใหม่", garuda: image });
+    // ลายเซ็น: เก็บแยกจากข้อความที่นักเรียนอ่านได้ · แก้ข้อความแล้วภาพยังอยู่ · เอาออกได้ · ต้องมีชื่อผู้ลงนาม
+    const signRef = adb.doc("signatures/consentLetter");
+    const signed = { ...letter, signerName: "นายทดสอบ ผู้ลงนาม" };
+    await expectError(affairs.call("saveConsentLetter", { letter, signature: image }), /ชื่อผู้ลงนาม/);
+    await expectError(affairs.call("saveConsentLetter", { letter: signed, signature: "data:image/png;base64,AAAA" }), /ลายเซ็นเสียหาย/);
+    expect((await signRef.get()).exists).toBe(false);
+    expect(await affairs.call("saveConsentLetter", { letter: signed, signature: image })).toMatchObject({ signature: true });
+    expect((await signRef.get()).get("data")).toBe(image);
+    expect(JSON.stringify(Object.keys((await adb.doc("settings/consentLetter").get()).data()))).not.toContain('"signature"');
+    expect(await affairs.call("saveConsentLetter", { letter: { ...signed, subject: "แก้เรื่อง" } })).toMatchObject({ signature: true });
+    await expectError(affairs.call("saveConsentLetter", { letter }), /ชื่อผู้ลงนาม/);
+    expect(await affairs.call("saveConsentLetter", { letter, signature: "" })).toMatchObject({ signature: false });
+    expect((await signRef.get()).exists).toBe(false);
     const logs = await adb.collection("auditLogs").where("action", "==", "save_consent_letter").get();
-    expect(logs.size).toBe(3);
+    expect(logs.size).toBe(6);
+    expect(logs.docs.map((d) => d.get("after.signature")).sort()).toEqual(["changed", "kept", "none", "none", "none", "removed"]);
     expect(JSON.stringify(logs.docs.map((d) => d.data()))).not.toContain("base64");
   }, 60_000);
 });

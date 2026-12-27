@@ -13,7 +13,10 @@ import {
   parseArgs,
   projectNumberFromAppId,
   runInstall,
+  TOKEN_SIGNER_ROLE,
+  tokenSignerCommand,
   webEnvFile,
+  withIamMember,
 } from "./install.mjs";
 
 const P = "cwk-checkin-test";
@@ -31,6 +34,7 @@ function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ proje
     sites: fresh ? [] : [{ name: `projects/${P}/sites/${P}`, type: "DEFAULT_SITE" }],
     secret: !fresh,
     budget: !fresh,
+    signer: !fresh,
   };
   const calls = [];
   const files = { "firebase.json": JSON.stringify({ hosting: { public: "web/dist" }, functions: [{ source: "functions" }] }) };
@@ -80,6 +84,12 @@ function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ proje
       if (s.budget) return false;
       s.budget = true;
       return true;
+    },
+    allowTokenSigning: async (p, appId) => {
+      calls.push(["tokenSigning", p, appId]);
+      const changed = !s.signer;
+      s.signer = true;
+      return { email: "123456789-compute@developer.gserviceaccount.com", changed };
     },
     fb: (args, opts = {}) => {
       calls.push(["fb", args.join(" "), opts]);
@@ -203,6 +213,39 @@ test("deploy ล้มเหลวครั้งแรก (สิทธิ์�
   assert.equal(n, 2, "deploy ทั้งระบบควรถูกเรียก 2 ครั้ง (ล้มเหลว 1 + สำเร็จ 1)");
   assert.ok(r.done.some((d) => d.startsWith("deploy")));
   assert.ok(!calls.some((c) => c[0] === "pause"));
+});
+
+test("ให้สิทธิ์ออก token เข้าสู่ระบบของนักเรียนหลัง deploy ทุกครั้ง", async () => {
+  const { io, calls } = fakeProject({ fresh: true });
+  const r = await runInstall(parseArgs(["--auto"]), io);
+  const signing = calls.findIndex((c) => c[0] === "tokenSigning");
+  const lastDeploy = calls.findLastIndex((c) => c[0] === "fb" && c[1].startsWith("deploy"));
+  assert.deepEqual(calls[signing], ["tokenSigning", P, APP.appId]);
+  assert.ok(signing > lastDeploy, "ต้องให้สิทธิ์หลัง deploy (ฟังก์ชันและ service account มีแล้ว)");
+  assert.ok(r.done.some((d) => d.includes("token")));
+  // ติดตั้งซ้ำ: ตรวจอีกครั้งแต่ไม่รายงานว่าเปลี่ยน
+  const again = await runInstall(parseArgs(["--auto"]), io);
+  assert.ok(!again.done.some((d) => d.includes("token")));
+});
+
+test("ให้สิทธิ์ออก token ไม่สำเร็จ: ติดตั้งจบ แต่แจ้งเป็นสิ่งที่ต้องทำพร้อมคำสั่ง", async () => {
+  const { io } = fakeProject({ fresh: false });
+  io.allowTokenSigning = async () => {
+    throw new Error("permission denied");
+  };
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.ok(r.todo.some((t) => t.startsWith("(จำเป็น)") && t.includes(tokenSignerCommand(P))));
+});
+
+test("withIamMember: เพิ่มสิทธิ์โดยไม่ลบสิทธิ์เดิม", () => {
+  const me = "serviceAccount:1-compute@developer.gserviceaccount.com";
+  assert.deepEqual(withIamMember({ etag: "x" }, TOKEN_SIGNER_ROLE, me), { etag: "x", bindings: [{ role: TOKEN_SIGNER_ROLE, members: [me] }] });
+  const other = { role: "roles/iam.serviceAccountUser", members: ["user:a@b.c"] };
+  const conditional = { role: TOKEN_SIGNER_ROLE, members: [me], condition: { expression: "false" } };
+  const before = { etag: "x", version: 3, bindings: [other, conditional, { role: TOKEN_SIGNER_ROLE, members: ["user:a@b.c"] }] };
+  const after = withIamMember(before, TOKEN_SIGNER_ROLE, me);
+  assert.deepEqual(after, { etag: "x", version: 3, bindings: [other, conditional, { role: TOKEN_SIGNER_ROLE, members: ["user:a@b.c", me] }] });
+  assert.equal(withIamMember(after, TOKEN_SIGNER_ROLE, me), null);
 });
 
 test("Project ID ผิดหรือไม่มีสิทธิ์: แจ้งข้อความภาษาไทยที่แก้ได้", async () => {

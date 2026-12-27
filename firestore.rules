@@ -206,6 +206,11 @@ service cloud.firestore {
       allow read: if isStaff();
       allow write: if false;
     }
+    // ภาพลายเซ็นผู้มีอำนาจลงนาม: นักเรียนอ่านไม่ได้ (แยกจาก settings/consentLetter ที่ผู้ใช้ทุกคนอ่านได้)
+    match /signatures/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
     match /exportBatches/{batchId} {
       allow read: if isAdmin();
       allow write: if false;

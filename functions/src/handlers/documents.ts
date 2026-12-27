@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher } from "../lib/ctx";
 import { bool, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
-import { MAX_TEMPLATES, validateCertificateTemplate, validateConsentLetter, validateEmblem, validateFormImage } from "../lib/paperDocs";
+import { MAX_TEMPLATES, validateCertificateTemplate, validateConsentLetter, validateEmblem, validateFormImage, validateSignature } from "../lib/paperDocs";
 
 /**
  * แบบเกียรติบัตร (ฝ่ายกิจการนักเรียน/ผู้ดูแลระบบ)
@@ -88,11 +88,22 @@ export const saveConsentLetter = onCall(callOpts(), async (req) => {
   const d = obj(req.data);
   const next = validateConsentLetter(d.letter);
   const emblem = d.garuda === undefined || d.garuda === null ? null : validateEmblem(d.garuda);
+  // ลายเซ็นผู้ลงนาม: ไม่ส่ง = ใช้ภาพเดิม · ค่าว่าง = เอาออก · เก็บแยกในที่ที่นักเรียนอ่านไม่ได้
+  const keep = d.signature === undefined || d.signature === null;
+  const signature = keep || d.signature === "" ? "" : validateSignature(d.signature);
   const ref = db.doc("settings/consentLetter");
-  const cur = await ref.get();
-  await ref.set({ ...next, garuda: emblem ?? cur.get("garuda") ?? "", updatedAt: FieldValue.serverTimestamp(), updatedBy: t.id });
+  const signRef = db.doc("signatures/consentLetter");
+  const { cur, signed, hadSignature } = await db.runTransaction(async (tx) => {
+    const [cur, sign] = await Promise.all([tx.get(ref), tx.get(signRef)]);
+    const signed = keep ? sign.exists : !!signature;
+    if (signed && !next.signerName) fail("invalid-argument", "กรุณากรอกชื่อผู้ลงนามให้ตรงกับลายเซ็น");
+    tx.set(ref, { ...next, garuda: emblem ?? cur.get("garuda") ?? "", updatedAt: FieldValue.serverTimestamp(), updatedBy: t.id });
+    if (signature) tx.set(signRef, { data: signature, updatedAt: FieldValue.serverTimestamp(), updatedBy: t.id });
+    else if (!keep && sign.exists) tx.delete(signRef);
+    return { cur, signed, hadSignature: sign.exists };
+  });
   const before = cur.data();
   if (before) delete before.garuda; // ไม่เก็บภาพใน Audit log
-  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "save_consent_letter", target: ref.path, before, after: { ...next, garudaChanged: !!emblem } });
-  return { ok: true };
+  await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "save_consent_letter", target: ref.path, before, after: { ...next, garudaChanged: !!emblem, signature: signature ? "changed" : !keep && hadSignature ? "removed" : signed ? "kept" : "none" } });
+  return { ok: true, signature: signed };
 });

@@ -70,6 +70,9 @@
 
 ยังไม่เคยบันทึก = ใช้ค่าตั้งต้น `DEFAULT_LETTER` ใน `web/src/lib/consentLetter.js`
 
+### `signatures/consentLetter` — ภาพลายเซ็นผู้ลงนามในหนังสือขออนุญาต (CF: `saveConsentLetter`)
+`data` (data URL ของ PNG/JPEG ≤ 300,000 ตัวอักษร พื้นโปร่งใส), `updatedBy`, `updatedAt` · แยกจาก `settings/consentLetter` เพราะนักเรียนอ่านเอกสารนั้นได้ · ไม่มีเอกสาร = ไม่มีลายเซ็น
+
 ### `students/{studentId}` (CF: `importStudents`, `setStudentStatus` ฯลฯ)
 
 | ฟิลด์ | ชนิด | ความหมาย |

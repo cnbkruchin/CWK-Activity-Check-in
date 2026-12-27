@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { A4, CM, thaiDigits } from "../src/lib/paper.js";
 import { BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultBlocks, defaultTemplate, fillText, rotateTemplate, sampleResult, unknownVariables } from "../src/lib/certificate.js";
 import { formalName } from "../src/lib/labels.js";
-import { buildConsentLetter, DEFAULT_LETTER, parseConsentText } from "../src/lib/consentLetter.js";
+import { buildConsentLetter, DEFAULT_LETTER, parseConsentText, SIGN } from "../src/lib/consentLetter.js";
 
 const fontkit = createRequire(import.meta.url)("fontkit");
 const font = (f) => fontkit.create(readFileSync(new URL(`../../functions/assets/fonts/THSarabunNew-${f}.ttf`, import.meta.url)));
@@ -106,4 +106,31 @@ test("หนังสือ: ฟอร์มเปล่าไม่มีข้
   assert.ok(long.length >= 3);
   assert.match(joined(long[1]), /^-๒-/);
   for (const p of long) for (const it of texts(p)) assert.ok(it.y <= A4.portrait.h - 1.5 * CM);
+});
+
+test("หนังสือ: ลายเซ็นอยู่เหนือชื่อผู้ลงนาม ตรงกลาง ไม่เลยขอบ และไม่ทับเนื้อความ", () => {
+  const lettered = (o) => ({ ...DEFAULT_LETTER, signerName: "นายทดสอบ ผู้ลงนาม", ...o });
+  const cases = [
+    [{ w: 900, h: 200 }, {}],
+    [{ w: 300, h: 400 }, {}],
+    [{ w: 700, h: 300 }, { signerPosition: "รองผู้อำนวยการกลุ่มบริหารกิจการนักเรียน ปฏิบัติราชการแทน\nผู้อำนวยการโรงเรียนจุนวิทยาคม" }],
+  ];
+  for (const [size, o] of cases) {
+    const pages = buildConsentLetter(input({ letter: lettered(o) }), { measure, garuda: null, signature: { src: "sign", ...size } });
+    const memo = pages.at(-2);
+    const sign = memo.items.find((i) => i.src === "sign");
+    const parts = texts(memo);
+    const name = parts.filter((i) => i.t.includes("ทดสอบ ผู้ลงนาม"));
+    assert.equal(name.length, 1);
+    assert.ok(Math.abs(sign.w / sign.h - size.w / size.h) < 0.001, "ไม่ยืดภาพ");
+    assert.ok(sign.w <= SIGN.w + 0.01 && sign.h <= SIGN.h + 0.01);
+    assert.ok(Math.abs(sign.x + sign.w / 2 - (name[0].x + right(name[0])) / 2) < 0.5, "ตรงกลางชื่อ");
+    assert.ok(sign.y + sign.h <= name[0].y - 2, "ไม่ทับชื่อ");
+    const above = Math.max(...parts.filter((i) => i.y < name[0].y - 1).map((i) => i.y));
+    assert.ok(sign.y >= above, `ไม่ทับเนื้อความ ${sign.y} ${above}`);
+    for (const it of parts) assert.ok(right(it) <= A4.portrait.w - 2 * CM + 0.6 && it.y <= A4.portrait.h - 1.5 * CM, it.t);
+    // ลายเซ็นอยู่ในบันทึกข้อความเท่านั้น แบบที่ผู้ปกครองลงนามไม่มี
+    assert.ok(!pages.at(-1).items.some((i) => i.src === "sign"));
+  }
+  assert.ok(!buildConsentLetter(input(), { measure }).flatMap((p) => p.items).some((i) => i.k === "image"));
 });

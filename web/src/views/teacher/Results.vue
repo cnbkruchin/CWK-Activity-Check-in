@@ -12,9 +12,13 @@
         <select v-model="classId"><option value="">ทั้งหมด</option><option v-for="c in classOptions" :key="c" :value="c">{{ classLabel(c) }}</option></select>
       </label>
       <label class="field">สถานะ
-        <select v-model="status"><option value="">ทั้งหมด</option><option v-for="(v, k) in STATUS_LABEL" :key="k" :value="k">{{ v }}</option></select>
+        <select v-model="status"><option value="">ทั้งหมด</option><option v-for="(v, k) in statusLabels" :key="k" :value="k">{{ v }}</option></select>
       </label>
     </section>
+
+    <p v-if="semester && semester.status !== 'closed'" class="alert info">
+      <strong>ผลถึงตอนนี้ ยังไม่ใช่ผลปลายภาค</strong> · ชั่วโมงที่ได้รับ = ชั่วโมงของชั้น × ชั่วโมงอบรมที่ผ่าน ÷ ชั่วโมงอบรมทั้งหมดที่ใช้คิด (ผ่านเมื่อถึง {{ semester.passPercent }}%)
+    </p>
 
     <section class="card row">
       <button class="btn" type="button" :disabled="busy" @click="process(false)">ประมวลผลใหม่ (ระหว่างภาค)</button>
@@ -31,27 +35,28 @@
     </section>
 
     <div class="grid-3 kpis">
-      <div v-for="(v, k) in STATUS_LABEL" :key="k" class="kpi"><div class="v">{{ loading ? "–" : (counts[k] ?? 0) }}</div><div class="l">{{ v }}</div></div>
+      <div v-for="(v, k) in statusLabels" :key="k" class="kpi"><div class="v">{{ loading ? "–" : (counts[k] ?? 0) }}</div><div class="l">{{ v }}</div></div>
     </div>
 
     <section class="card">
       <div v-if="loading" class="skeleton tall"></div>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>ห้อง</th><th>เลขที่</th><th>ชื่อ</th><th>ชม.</th><th>%</th><th>สถานะ</th><th>เหตุผล</th><th>คะแนน</th><th></th></tr></thead>
+          <thead><tr><th>ห้อง</th><th>เลขที่</th><th>ชื่อ</th><th>ชม.ที่ได้รับ</th><th>อบรมที่ผ่าน</th><th>%</th><th>สถานะ</th><th>เหตุผล</th><th>คะแนน</th><th></th></tr></thead>
           <tbody>
             <tr v-for="r in shown" :key="r.studentId">
               <td>{{ classLabel(r.classId) }}</td>
               <td>{{ r.number }}</td>
               <td>{{ r.studentName }}</td>
-              <td>{{ fmtNum(r.earnedHours) }}/{{ fmtNum(r.baseHours) }}</td>
+              <td>{{ hoursText(r) }}</td>
+              <td>{{ trainingText(r) }}</td>
               <td>{{ r.percent }}</td>
-              <td><span class="badge" :class="STATUS_CLASS[r.status]">{{ STATUS_LABEL[r.status] }}</span></td>
+              <td><span class="badge" :class="STATUS_CLASS[r.status]">{{ statusText(r) }}</span></td>
               <td class="small">{{ (r.reasons ?? []).map((x) => `${x.code} ${x.text}`).join(" · ") }}</td>
               <td>{{ r.points }}</td>
               <td><button class="btn sm" type="button" @click="adjust(r)">ปรับคะแนน</button></td>
             </tr>
-            <tr v-if="!shown.length"><td colspan="9" class="muted">ไม่มีข้อมูล (กด “ประมวลผลใหม่”)</td></tr>
+            <tr v-if="!shown.length"><td colspan="10" class="muted">ไม่มีข้อมูล (กด “ประมวลผลใหม่”)</td></tr>
           </tbody>
         </table>
       </div>
@@ -65,10 +70,10 @@ import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import CertificateIssue from "../../components/CertificateIssue.vue";
 import { call, errorText } from "../../lib/api";
-import { allSemesters } from "../../lib/semester";
+import { allSemesters, clearSemesterCache } from "../../lib/semester";
 import { loadClasses } from "../../lib/data";
-import { classLabel, classSort, passersOf, STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
-import { fmtNum } from "../../lib/time";
+import { classLabel, classSort, passersOf, STATUS_CLASS } from "../../lib/labels";
+import { hoursText, statusLabelsOf, statusText, trainingText } from "../../lib/hours";
 import { askForm, confirmBox, reasonField } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
@@ -82,6 +87,7 @@ const classes = ref([]);
 const busy = ref(false);
 const showCerts = ref(false);
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
+const statusLabels = computed(() => statusLabelsOf(semester.value));
 const classOptions = computed(() => classes.value.map((c) => c.id).filter((c) => !grade.value || c.startsWith(`m${grade.value}-`)));
 const filtered = computed(() =>
   results.value.filter((r) => (!grade.value || r.gradeLevel === Number(grade.value)) && (!classId.value || r.classId === classId.value)),
@@ -99,12 +105,21 @@ async function load() {
   results.value = snap.docs.map((d) => d.data()).sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
 }
 
+function finalizeText() {
+  const risk = results.value.filter((r) => r.status === "at_risk").length;
+  return `ภาคเรียนจะถูกปิด และชั่วโมงสาธารณประโยชน์ของทุกคนเป็นผลปลายภาค\nคนที่ผ่านอบรมไม่ถึงเกณฑ์จะเป็น “ไม่ผ่าน”${risk ? ` (ตอนนี้ ${risk} คน)` : ""}`;
+}
+
 async function process(finalize) {
-  if (finalize && !(await confirmBox("ภาคเรียนจะถูกปิด และนักเรียนที่ยังไม่ผ่านจะเป็น “ไม่ผ่าน” ทั้งหมด", { title: "ประมวลผลปลายภาค?", okText: "ปิดภาคเรียน", danger: true }))) return;
+  if (finalize && !(await confirmBox(finalizeText(), { title: "ประมวลผลปลายภาค?", okText: "ปิดภาคเรียน", danger: true }))) return;
   busy.value = true;
   try {
     const r = await call("processSemester", { semesterId: semesterId.value, finalize }, { timeout: 540_000 });
     toast(r.message, "ok");
+    if (finalize) {
+      clearSemesterCache();
+      semesters.value = await allSemesters();
+    }
     await load();
   } catch (e) {
     toast(errorText(e), "bad");

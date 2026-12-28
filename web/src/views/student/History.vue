@@ -6,10 +6,26 @@
     </div>
 
     <div class="grid-3 kpis">
-      <div class="kpi"><div class="v">{{ fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสะสม (ทุกภาค)</div></div>
+      <div class="kpi"><div class="v">{{ fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสาธารณประโยชน์ (รวมทุกภาค)</div></div>
       <div class="kpi"><div class="v">{{ totalPoints }}</div><div class="l">คะแนนเชิงบวกรวม</div></div>
       <div class="kpi"><div class="v">{{ rows.filter((r) => r.checkInAt).length }}</div><div class="l">กิจกรรมที่เข้าร่วม</div></div>
     </div>
+
+    <section v-if="results.length" class="card">
+      <h2>ชั่วโมงสาธารณประโยชน์รายภาคเรียน</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ภาคเรียน</th><th class="right">ได้รับ (ชม.)</th><th class="right">ผ่านอบรม (ชม.)</th></tr></thead>
+          <tbody>
+            <tr v-for="r in results" :key="r.semesterId">
+              <td>{{ r.semesterLabel }}<br /><span class="badge" :class="STATUS_CLASS[r.status]">{{ statusText(r) }}</span></td>
+              <td class="right">{{ hoursText(r) }}</td>
+              <td class="right">{{ trainingText(r) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="card">
       <h2>ประวัติการเข้าร่วม</h2>
@@ -56,20 +72,30 @@ import { computed, onMounted, ref } from "vue";
 import { collection, collectionGroup, doc, getDoc, getDocs, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import { state } from "../../lib/state";
-import { MODE_SHORT } from "../../lib/labels";
+import { awardedHours, hoursText, statusText, trainingText } from "../../lib/hours";
+import { MODE_SHORT, STATUS_CLASS } from "../../lib/labels";
+import { allSemesters } from "../../lib/semester";
 import { fmtNum, thaiDateShort, thaiTime, toMs } from "../../lib/time";
 import { errorText } from "../../lib/api";
 import { toast } from "../../lib/toast";
 
 const rows = ref([]);
 const ledger = ref([]);
+const results = ref([]);
 const loading = ref(true);
 const busy = ref(false);
-const totalHours = computed(() => rows.value.reduce((s, r) => s + (r.hoursEarned ?? 0), 0));
+const totalHours = computed(() => results.value.reduce((s, r) => s + awardedHours(r), 0));
 const totalPoints = computed(() => ledger.value.reduce((s, l) => s + (l.points ?? 0), 0));
+
+async function loadResults(sid) {
+  const [snap, semesters] = await Promise.all([getDocs(query(collection(db, "results"), where("studentId", "==", sid))), allSemesters()]);
+  const label = (id) => semesters.find((s) => s.id === id)?.label ?? id;
+  results.value = snap.docs.map((d) => ({ ...d.data(), semesterLabel: label(d.get("semesterId")) })).sort((a, b) => b.semesterId.localeCompare(a.semesterId));
+}
 
 onMounted(async () => {
   const sid = state.claims.sid;
+  loadResults(sid).catch((e) => toast(errorText(e), "bad"));
   try {
     const snap = await getDocs(query(collectionGroup(db, "attendance"), where("studentId", "==", sid)));
     const list = await Promise.all(
@@ -92,7 +118,7 @@ async function transcript() {
   busy.value = true;
   try {
     const { transcriptPdf } = await import("../../lib/reports");
-    await transcriptPdf(state.student, rows.value, ledger.value);
+    await transcriptPdf(state.student, rows.value, ledger.value, results.value);
   } catch (e) {
     toast(errorText(e), "bad");
   }

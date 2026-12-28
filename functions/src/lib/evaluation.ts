@@ -7,11 +7,19 @@ export const STATUS_LABEL: Record<ResultStatus, string> = {
   pass_remedial: "ผ่าน (ซ่อม)",
   at_risk: "เสี่ยง",
   fail: "ไม่ผ่าน",
-  in_progress: "อยู่ระหว่างสะสมชั่วโมง",
+  in_progress: "ยังไม่มีผล",
 };
+
+/** ระหว่างภาคเป็นผลถึงตอนนี้ ยังเปลี่ยนได้จนกว่าจะประมวลผลปลายภาค */
+export function statusLabel(r: Pick<EvalResult, "rule" | "status">, finalized: boolean): string {
+  if (r.rule !== "share") return STATUS_LABEL[r.status];
+  if (finalized) return r.status === "in_progress" ? "รอพิจารณา" : STATUS_LABEL[r.status];
+  return r.status === "pass" || r.status === "pass_remedial" ? `${STATUS_LABEL[r.status]} ถึงตอนนี้` : STATUS_LABEL[r.status];
+}
 
 export type ActivityState =
   | "attended"
+  | "remedied"
   | "partial"
   | "no_checkout"
   | "absent"
@@ -20,7 +28,8 @@ export type ActivityState =
   | "upcoming";
 
 export const ACTIVITY_STATE_LABEL: Record<ActivityState, string> = {
-  attended: "เข้าร่วมครบ",
+  attended: "ผ่าน",
+  remedied: "ผ่าน (ซ่อม)",
   partial: "อยู่ไม่ครบตามเกณฑ์",
   no_checkout: "ไม่เช็กเอาต์",
   absent: "ขาด",
@@ -32,8 +41,14 @@ export const ACTIVITY_STATE_LABEL: Record<ActivityState, string> = {
 export interface EvalActivity {
   id: string;
   name: string;
+  /** เวลาเริ่ม (ms) เก็บไว้ในผล เพราะครูที่ปรึกษาไม่เห็นกิจกรรมที่เลือกนักเรียนเป็นรายคน */
+  start?: number;
   hours: number;
   isRemedial: boolean;
+  /** ใช้คิดชั่วโมงสาธารณประโยชน์ (ไม่ระบุ = ใช้) */
+  counts?: boolean;
+  /** กิจกรรมซ่อมนี้ซ่อมให้กิจกรรมใด (ไม่ระบุ = ชั่วโมงซ่อมทั่วไป) */
+  remedialFor?: string | null;
   /** กิจกรรมสิ้นสุดแล้ว (ปิดแล้ว หรือพ้นเวลาปิดเช็กเอาต์) */
   ended: boolean;
 }
@@ -42,6 +57,9 @@ export interface EvalAttendance {
   checkInAt?: number | null;
   checkOutAt?: number | null;
   hoursEarned?: number;
+  presencePercent?: number | null;
+  /** เช็กอินตรงเวลาและเช็กเอาต์ในช่วงเวลา หรืออยู่ครบ 100% */
+  full?: boolean;
   flags?: string[];
 }
 
@@ -57,7 +75,7 @@ export interface EvalInput {
 }
 
 export interface EvalReason {
-  code: "F1" | "F2" | "F3";
+  code: "F1" | "F2" | "F3" | "F4";
   text: string;
   activities: string[];
 }
@@ -65,15 +83,29 @@ export interface EvalReason {
 export interface EvalActivityRow {
   id: string;
   name: string;
+  start?: number;
   hours: number;
   earned: number;
   state: ActivityState;
   remedial: boolean;
+  counts?: boolean;
+  remedialFor?: string;
+  /** สถานะเดิมก่อนผ่านกิจกรรมซ่อม (state = remedied) */
+  was?: ActivityState;
+  presence?: number | null;
+  full?: boolean;
 }
 
+/** sum = รวมชั่วโมงเทียบกับชั่วโมงของชั้นโดยตรง (ภาคเรียนที่ปิดก่อนเวอร์ชัน 1.10.0) · share = คิดตามสัดส่วน */
+export type HoursRule = "sum" | "share";
+
 export interface EvalResult {
+  rule: HoursRule;
   status: ResultStatus;
+  /** ชั่วโมงของชั้นที่ตั้งไว้ในภาคเรียน */
   requiredHours: number;
+  /** ชั่วโมงสาธารณประโยชน์ที่ได้รับ */
+  awardedHours: number;
   leaveHours: number;
   baseHours: number;
   thresholdHours: number;
@@ -87,7 +119,7 @@ export interface EvalResult {
 }
 
 /**
- * ประเมินผลผ่าน/ไม่ผ่านชั่วโมงสาธารณประโยชน์ของนักเรียน 1 คนในภาคเรียน
+ * ประเมินผลผ่าน/ไม่ผ่านของนักเรียน 1 คนแบบรวมชั่วโมง (ภาคเรียนที่ปิดก่อนเวอร์ชัน 1.10.0 เท่านั้น ภาคเรียนใหม่ใช้ evaluateShare)
  *
  * - ฐาน = ชั่วโมงที่กำหนด − ชั่วโมงกิจกรรมที่ลา (อนุมัติแล้ว)
  * - ผ่านเมื่อชั่วโมงที่ได้ ≥ ฐาน × passPercent / 100
@@ -139,6 +171,7 @@ export function evaluateStudent(input: EvalInput): EvalResult {
     rows.push({
       id: act.id,
       name: act.name,
+      ...(act.start ? { start: act.start } : {}),
       hours: act.hours,
       earned: state === "attended" ? got : 0,
       state,
@@ -200,8 +233,10 @@ export function evaluateStudent(input: EvalInput): EvalResult {
   }
 
   return {
+    rule: "sum",
     status,
     requiredHours: input.requiredHours,
+    awardedHours: earned,
     leaveHours,
     baseHours,
     thresholdHours,

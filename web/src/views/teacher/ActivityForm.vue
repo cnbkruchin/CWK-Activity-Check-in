@@ -34,8 +34,16 @@
           <label class="field">เวลาจบ<input v-model="f.endTime" type="time" required /></label>
         </div>
         <div class="grid-2">
-          <label class="field">ชั่วโมงที่ได้<input v-model.number="f.hours" type="number" min="0.25" max="24" step="0.25" required /></label>
+          <label class="field">ชั่วโมงอบรม<input v-model.number="f.hours" type="number" min="0.25" max="24" step="0.25" required /></label>
           <label class="field">คะแนน (เว้นว่าง = ค่ากลาง {{ defaultPoints }})<input v-model="f.points" type="number" min="0" max="100" step="1" /></label>
+        </div>
+        <div class="counts">
+          <label class="check"><input v-model="f.countsHours" type="checkbox" :disabled="f.isRemedial" /> <strong>ใช้คิดชั่วโมงสาธารณประโยชน์ปลายภาค</strong></label>
+          <p class="small muted">
+            <template v-if="f.isRemedial">กิจกรรมซ่อมใช้คิดชั่วโมงเสมอ</template>
+            <template v-else-if="f.countsHours">นักเรียนที่ไม่ผ่านกิจกรรมนี้ต้องซ่อม และชั่วโมงอบรมนำไปคิดสัดส่วนตอนท้ายภาคเรียน</template>
+            <template v-else>เช็กชื่อและให้คะแนนตามปกติ แต่ไม่นำไปคิดชั่วโมง นักเรียนที่ไม่ผ่านไม่ต้องซ่อม</template>
+          </p>
         </div>
       </section>
 
@@ -67,6 +75,20 @@
 
       <section class="card stack">
         <h2>กลุ่มเป้าหมาย (ใครต้องเข้า)</h2>
+        <label class="check"><input v-model="f.isRemedial" type="checkbox" /> กิจกรรมซ่อม (สำหรับนักเรียนที่ไม่ผ่าน)</label>
+        <template v-if="f.isRemedial">
+          <label class="field">ซ่อมให้กิจกรรมไหน
+            <select v-model="f.remedialFor">
+              <option value="">— ไม่ระบุ (ชั่วโมงซ่อมทั่วไป) —</option>
+              <option v-for="o in originals" :key="o.id" :value="o.id">{{ thaiDateShort(o.start) }} · {{ o.name }} ({{ fmtNum(o.hours) }} ชม.)</option>
+            </select>
+          </label>
+          <template v-if="original">
+            <p class="small muted">ผ่านกิจกรรมซ่อมนี้แล้ว “{{ original.name }}” นับว่าผ่าน และได้ชั่วโมงอบรมเต็ม {{ fmtNum(original.hours) }} ชม.</p>
+            <div><button class="btn sm" type="button" :disabled="picking" @click="pickFailed">เลือกเฉพาะนักเรียนที่ยังไม่ผ่านกิจกรรมนี้</button></div>
+          </template>
+          <p v-else class="small muted">ชั่วโมงของกิจกรรมซ่อมนี้นำไปเพิ่มชั่วโมงอบรมที่ผ่าน (ไม่เกินชั่วโมงอบรมทั้งหมด)</p>
+        </template>
         <TargetPicker v-model="f.spec" :classes="classes" :groups="groups" />
         <div class="alert" :class="targetSummaryClass">
           <template v-if="isEmptySpec(f.spec)">ยังไม่ได้เลือกกลุ่มเป้าหมาย</template>
@@ -85,7 +107,6 @@
             <span v-else-if="previewErr" class="small">{{ previewErr }}</span>
           </template>
         </div>
-        <label class="check"><input v-model="f.isRemedial" type="checkbox" /> กิจกรรมซ่อม (สำหรับนักเรียนที่ไม่ผ่าน — เลือกนักเรียนแบบรายบุคคลด้านบน)</label>
       </section>
 
       <section class="card stack">
@@ -156,7 +177,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { doc, getDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import MapPicker from "../../components/MapPicker.vue";
 import TargetPicker from "../../components/TargetPicker.vue";
@@ -166,8 +187,9 @@ import { allSemesters } from "../../lib/semester";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { ACTIVITY_STATUS_LABEL, ACTIVITY_TYPES, MODE_LABEL } from "../../lib/labels";
 import { describeSpec, emptySpec, isEmptySpec, loadGroups, specOfActivity, useTargetPreview } from "../../lib/targets";
-import { bangkokIso, dateKey, serverNow, thaiDateShort, toMs } from "../../lib/time";
+import { bangkokIso, dateKey, fmtNum, serverNow, thaiDateShort, toMs } from "../../lib/time";
 import { DEFAULT_WINDOWS } from "../../lib/windows";
+import { studentsToRepair } from "../../lib/hours";
 import { copyOfForm, formOfActivity, isEnded, keepOpenOptions, replaceMissingGroups } from "../../lib/activityForm";
 import { windowOver } from "../../lib/activityActions";
 import { toast } from "../../lib/toast";
@@ -211,6 +233,8 @@ const f = reactive({
   radiusM: state.settings?.gps?.defaultRadiusM ?? 30,
   spec: emptySpec(),
   isRemedial: false,
+  countsHours: true,
+  remedialFor: "",
   modes: ["A", "C"],
   windows: { ...DEFAULT_WINDOWS, ...(state.settings?.windows ?? {}) },
   noPhones: false,
@@ -248,6 +272,37 @@ function addOwner(id) {
   if (id && !f.owners.includes(id)) f.owners = [...f.owners, id];
 }
 
+// กิจกรรมที่ซ่อมให้ได้: กิจกรรมปกติของภาคเรียนเดียวกันที่ใช้คิดชั่วโมง
+const originals = ref([]);
+const original = computed(() => originals.value.find((o) => o.id === f.remedialFor));
+const picking = ref(false);
+watch(
+  () => [f.isRemedial, f.semesterId],
+  async ([on, sem]) => {
+    originals.value = [];
+    if (!on || !sem) return;
+    const snap = await getDocs(query(collection(db, "activities"), where("semesterId", "==", sem))).catch(() => null);
+    if (!snap || sem !== f.semesterId) return;
+    originals.value = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((a) => a.id !== id && !a.isRemedial && a.countsHours !== false && (a.status === "closed" || a.status === "published") && toMs(a.start) < serverNow())
+      .sort((a, b) => toMs(b.start) - toMs(a.start));
+    if (f.remedialFor && !original.value) f.remedialFor = ""; // กิจกรรมเดิมถูกลบ ยกเลิก หรืออยู่คนละภาคเรียน
+  },
+);
+async function pickFailed() {
+  picking.value = true;
+  try {
+    const snap = await getDocs(query(collection(db, "results"), where("semesterId", "==", f.semesterId)));
+    const students = studentsToRepair(snap.docs.map((d) => d.data()), f.remedialFor);
+    if (students.length) f.spec = { ...emptySpec(), students };
+    toast(students.length ? `เลือกนักเรียนที่ต้องซ่อม ${students.length} คนแล้ว` : "ไม่มีนักเรียนที่ต้องซ่อมกิจกรรมนี้", students.length ? "ok" : "warn");
+  } catch (e) {
+    toast(errorText(e), "bad");
+  }
+  picking.value = false;
+}
+
 const num = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
 
 function payload(dryRun = false) {
@@ -274,6 +329,8 @@ function payload(dryRun = false) {
     kioskSpare: num(f.kioskSpare),
     kioskCountOverride: num(f.kioskCountOverride),
     isRemedial: f.isRemedial,
+    countsHours: f.isRemedial || f.countsHours,
+    remedialFor: (f.isRemedial && f.remedialFor) || null,
     status: f.status,
     ...(ended.value ? { reason: f.reason, keepOpenDays: reopening.value && over.value ? Number(f.keepOpenDays) : undefined } : {}),
     ...(from ? { copiedFrom: from } : {}),
@@ -379,5 +436,6 @@ onMounted(async () => {
 .owners { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip.owner { display: inline-flex; align-items: center; gap: 6px; }
 .chip .x { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 1rem; padding: 0 0 0 2px; }
+.counts p { margin: 2px 0 0 28px; }
 details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
 </style>

@@ -332,38 +332,104 @@ describe("คำนวณจำนวน iPad และจองเครื่�
   }, 120_000);
 });
 
-describe("ประมวลผลผ่าน/ไม่ผ่าน", () => {
-  it("ได้ 2.4/3 ชม. ผ่าน และ 2/3 ชม. ไม่ผ่านพร้อมเหตุผล F1", async () => {
+describe("ประมวลผลชั่วโมงสาธารณประโยชน์", () => {
+  const past = now - 60 * 86_400_000;
+  const HOURS = { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 };
+  const get = async (path) => (await adb.doc(path).get()).data();
+  const semester = (id, over = {}) =>
+    adb.doc(`semesters/${id}`).set({ year: 2568, term: 2, label: `ภาคเรียน ${id}`, startDate: "2025-11-01", endDate: "2026-03-31", requiredHours: HOURS, passPercent: 80, riskMarginHours: 1, status: "active", ...over });
+  const attend = (aid, sid, classId, hours, presencePercent = 100) =>
+    adb.doc(`activities/${aid}/attendance/${sid}`).set({ studentId: sid, classId, checkInAt: Timestamp.fromMillis(past), checkOutAt: Timestamp.fromMillis(past + 60 * MIN), hoursEarned: hours, presencePercent, pointsEarned: 0, flags: [], onTime: false });
+
+  it("คิดตามสัดส่วน: ผ่าน 4/5 ชม. ได้ 2.4 จาก 3 · 2/5 ชม. ไม่ผ่าน · กิจกรรมที่ไม่ใช้คิดไม่มีผล", async () => {
     const S = "2568-2";
-    await adb.doc(`semesters/${S}`).set({ year: 2568, term: 2, label: "ภาคเรียนที่ 2/2568", startDate: "2025-11-01", endDate: "2026-03-31", requiredHours: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 }, passPercent: 80, riskMarginHours: 1, status: "active" });
+    await semester(S);
     await seedStudent("20001", "m1-2", 2);
     await seedStudent("20002", "m1-2", 3);
-    const past = now - 60 * 86_400_000;
-    const acts = [["p1", 1], ["p2", 1], ["p3", 1], ["p4", 0.4]];
-    for (const [id, hours] of acts) {
+    for (const [id, hours] of [["p1", 1], ["p2", 1], ["p3", 1], ["p4", 2], ["p5", 6]]) {
       await seedActivity(id, { start: past, end: past + 60 * MIN, status: "closed", targets: ["m1-2"], hours, semesterId: S });
-      await adb.doc(`activities/${id}`).update({ name: `กิจกรรม ${id}` });
+      await adb.doc(`activities/${id}`).update({ name: `กิจกรรม ${id}`, ...(id === "p5" ? { countsHours: false } : {}) });
     }
-    const attend = async (aid, sid, hours) =>
-      adb.doc(`activities/${aid}/attendance/${sid}`).set({ studentId: sid, classId: "m1-2", checkInAt: Timestamp.fromMillis(past), checkOutAt: Timestamp.fromMillis(past + 55 * MIN), hoursEarned: hours, flags: [], onTime: true });
-    await attend("p1", "20001", 1);
-    await attend("p2", "20001", 1);
-    await attend("p4", "20001", 0.4);
-    await attend("p1", "20002", 1);
-    await attend("p2", "20002", 1);
+    for (const [id, hours] of [["p1", 1], ["p2", 1], ["p4", 2]]) await attend(id, "20001", "m1-2", hours);
+    for (const [id, hours] of [["p1", 1], ["p2", 1], ["p5", 6]]) await attend(id, "20002", "m1-2", hours);
+
+    // ระหว่างภาคเป็นผลถึงตอนนี้ ยังไม่ตัดสินไม่ผ่าน
+    await affairs.call("processSemester", { semesterId: S });
+    expect(await get(`results/${S}_20001`)).toMatchObject({ status: "pass", statusLabel: "ผ่าน ถึงตอนนี้", finalized: false });
+    expect(await get(`results/${S}_20002`)).toMatchObject({ status: "at_risk", finalized: false });
 
     const res = await affairs.call("processSemester", { semesterId: S, finalize: true });
     expect(res.count).toBeGreaterThanOrEqual(2);
-    const pass = (await adb.doc(`results/${S}_20001`).get()).data();
-    expect(pass.earnedHours).toBe(2.4);
-    expect(pass.status).toBe("pass");
-    const fail = (await adb.doc(`results/${S}_20002`).get()).data();
-    expect(fail.status).toBe("fail");
-    expect(fail.reasons[0].code).toBe("F1");
-    expect(fail.reasons[0].text).toBe("ได้ 2/3 ชม. (67%) ขาด 0.4 ชม. กิจกรรมที่ขาด: กิจกรรม p3, กิจกรรม p4");
-    const summary = await adb.doc(`summaries/sem_${S}`).get();
-    expect(summary.get("totals.pass")).toBeGreaterThanOrEqual(1);
-    expect(summary.get("totals.fail")).toBeGreaterThanOrEqual(1);
+    expect(await get(`semesters/${S}`)).toMatchObject({ status: "closed", hoursRule: "share" });
+    expect(await get(`results/${S}_20001`)).toMatchObject({ rule: "share", status: "pass", statusLabel: "ผ่าน", earnedHours: 4, baseHours: 5, percent: 80, awardedHours: 2.4, requiredHours: 3, finalized: true });
+    const fail = await get(`results/${S}_20002`);
+    expect(fail).toMatchObject({ status: "fail", percent: 40, awardedHours: 1.2, shortHours: 2 });
+    expect(fail.reasons).toMatchObject([{ code: "F1", text: "ผ่านอบรม 2/5 ชม. (40%) ไม่ถึงเกณฑ์ 80% ต้องซ่อมอีก 2 ชม. กิจกรรมที่ไม่ผ่าน: กิจกรรม p3, กิจกรรม p4" }]);
+    const summary = await get(`summaries/sem_${S}`);
+    expect(summary.finalized).toBe(true);
+    expect(summary.totals).toMatchObject({ pass: 1 });
+    expect(summary.totals.fail).toBeGreaterThanOrEqual(1);
+
+    // ปิดแล้วประมวลผลซ้ำ ผลไม่เปลี่ยนสูตร
+    await affairs.call("processSemester", { semesterId: S, finalize: true });
+    expect(await get(`results/${S}_20001`)).toMatchObject({ rule: "share", awardedHours: 2.4 });
+  }, 120_000);
+
+  it("ภาคเรียนที่ปิดก่อนมีสูตรใหม่ ประมวลผลซ้ำแล้วได้ผลตามสูตรเดิม", async () => {
+    const S = "2565-1";
+    await semester(S, { status: "closed" });
+    for (const id of ["old1", "old2", "old3", "old4"]) await seedActivity(id, { start: past, end: past + 60 * MIN, status: "closed", targets: ["m1-2"], hours: 1, semesterId: S });
+    for (const id of ["old1", "old2", "old3"]) await attend(id, "20001", "m1-2", 1);
+    await affairs.call("processSemester", { semesterId: S, finalize: true });
+    // 3 จาก 4 ชม. = 75% ตามสูตรใหม่ไม่ผ่าน แต่สูตรเดิมครบ 3 ชม. = ผ่าน
+    expect(await get(`results/${S}_20001`)).toMatchObject({ rule: "sum", status: "pass", earnedHours: 3, awardedHours: 3 });
+    expect((await get(`semesters/${S}`)).hoursRule).toBe("sum");
+  }, 60_000);
+
+  it("กิจกรรมซ่อมที่ระบุกิจกรรมเดิม: ตรวจตอนสร้าง บันทึกผลรายคนเมื่อปิด และผ่านซ่อมแล้วได้ชั่วโมงเต็ม", async () => {
+    const S = "2565-2";
+    await semester(S);
+    await adb.doc("classes/m2-1").set({ gradeLevel: 2, room: 1, studentCount: 3, advisors: [] });
+    for (let i = 1; i <= 3; i++) await seedStudent(`2100${i}`, "m2-1", i);
+    const make = (over) =>
+      affairs.call("upsertActivity", { name: "กิจกรรม", type: "อบรมคุณธรรม", semesterId: S, start: new Date(past).toISOString(), end: new Date(past + 60 * MIN).toISOString(), location: LOC, radiusM: 30, modes: ["A"], hours: 2, targetSpec: { classes: ["m2-1"] }, owners: ["t-owner"], status: "published", ...over });
+    const { id: main } = await make({ name: "อบรมหลัก", hours: 4 });
+    const { id: fun } = await make({ name: "กีฬาสี", countsHours: false });
+    expect(await get(`activities/${main}`)).toMatchObject({ countsHours: true, remedialFor: null });
+    expect(await get(`activities/${fun}`)).toMatchObject({ countsHours: false });
+
+    await attend(main, "21001", "m2-1", 4);
+    await attend(main, "21002", "m2-1", 0, 50);
+    await affairs.call("setActivityStatus", { id: main, action: "close" });
+    await affairs.call("setActivityStatus", { id: fun, action: "close" });
+    expect((await get(`activities/${main}/private/outcomes`)).students).toEqual({ 21001: "full", 21002: "short:50", 21003: "absent" });
+    expect(await get(`results/${S}_21002`)).toMatchObject({ status: "at_risk", percent: 0, baseHours: 4 });
+
+    // เลือกกิจกรรมที่ซ่อมให้ผิด: ไม่มีจริง คนละภาคเรียน หรือเป็นกิจกรรมซ่อมอยู่แล้ว
+    const fix = { name: "ซ่อมอบรมหลัก", isRemedial: true, countsHours: false, hours: 1, targetSpec: { students: ["21002", "21003"] } };
+    await expectError(make({ ...fix, remedialFor: "no-such" }), /ไม่พบกิจกรรมที่เลือกซ่อม/);
+    await expectError(make({ ...fix, remedialFor: "p1" }), /คนละภาคเรียน/);
+    const { id: rem } = await make({ ...fix, remedialFor: main });
+    expect(await get(`activities/${rem}`)).toMatchObject({ isRemedial: true, countsHours: true, remedialFor: main });
+    await expectError(make({ ...fix, remedialFor: rem }), /เป็นกิจกรรมซ่อมอยู่แล้ว/);
+
+    await attend(rem, "21002", "m2-1", 1);
+    await affairs.call("setActivityStatus", { id: rem, action: "close" });
+    expect((await get(`activities/${rem}/private/outcomes`)).students).toEqual({ 21002: "repair", 21003: "absent" });
+    const r = await get(`results/${S}_21002`);
+    expect(r).toMatchObject({ status: "pass_remedial", earnedHours: 4, baseHours: 4, awardedHours: 3 });
+    expect(r.activities.find((x) => x.id === main)).toMatchObject({ state: "remedied", earned: 4 });
+
+    // แก้กิจกรรมที่ปิดแล้วให้ไม่ใช้คิดชั่วโมง ผลของทุกคนคำนวณใหม่
+    const edit = (countsHours) => make({ id: main, name: "อบรมหลัก", hours: 4, status: "closed", countsHours, reason: "ตั้งค่าผิด" });
+    await edit(false);
+    expect(await get(`results/${S}_21001`)).toMatchObject({ status: "in_progress", baseHours: 0, awardedHours: 0 });
+    await edit(true);
+    expect(await get(`results/${S}_21001`)).toMatchObject({ status: "pass", awardedHours: 3 });
+
+    // ล้างผลทั้งกิจกรรมแล้วเริ่มจดผลใหม่
+    await affairs.call("purgeActivity", { id: main, what: "attendance", checkedIn: 2, reason: "ทดสอบระบบ" });
+    expect((await get(`activities/${main}/private/outcomes`)).students).toEqual({});
   }, 120_000);
 });
 

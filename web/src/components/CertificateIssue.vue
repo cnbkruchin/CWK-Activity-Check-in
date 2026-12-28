@@ -2,6 +2,7 @@
   <div class="stack">
     <p v-if="!passers.length" class="alert warn">ไม่มีนักเรียนที่ผ่านเกณฑ์ในรายการที่เลือก</p>
     <template v-else>
+      <p v-if="semester && semester.status !== 'closed'" class="alert warn small">ยังไม่ปิดภาคเรียน ชั่วโมงและรายชื่อผู้ผ่านยังเปลี่ยนได้ ควรออกเกียรติบัตรหลัง “ประมวลผลปลายภาค”</p>
       <div class="row">
         <label class="field">แบบเกียรติบัตร
           <select v-model="templateId">

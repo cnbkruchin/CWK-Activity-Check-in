@@ -23,8 +23,12 @@
     <article v-for="a in filtered" :key="a.id" class="card">
       <div class="row between">
         <h3><RouterLink :to="`/t/activities/${a.id}`">{{ a.name }}</RouterLink></h3>
-        <span v-if="isAffairs && dups.has(a.id)" class="badge warn dup">อาจลงซ้ำ</span>
-        <span class="badge" :class="{ ok: a.status === 'published', info: a.status === 'draft', bad: a.status === 'cancelled' }">{{ ACTIVITY_STATUS_LABEL[a.status] }}</span>
+        <span class="row">
+          <span v-if="isAffairs && dups.has(a.id)" class="badge warn dup">อาจลงซ้ำ</span>
+          <span v-if="a.isRemedial" class="badge info">ซ่อม</span>
+          <span v-else-if="a.countsHours === false" class="badge">ไม่ใช้คิดชั่วโมง</span>
+          <span class="badge" :class="{ ok: a.status === 'published', info: a.status === 'draft', bad: a.status === 'cancelled' }">{{ ACTIVITY_STATUS_LABEL[a.status] }}</span>
+        </span>
       </div>
       <p class="small muted">
         {{ thaiWeekday(a.start) }} {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }} · {{ a.type }} · {{ fmtNum(a.hours) }} ชม. ·

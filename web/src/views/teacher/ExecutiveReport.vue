@@ -68,7 +68,7 @@
         <h2>ผลรายระดับชั้น</h2>
         <table class="t">
           <thead>
-            <tr><th>ระดับชั้น</th><th class="r">ห้อง</th><th class="r">นักเรียน</th><th class="r">ผ่าน</th><th class="r">สะสม</th><th class="r">เสี่ยง</th><th class="r">ไม่ผ่าน</th><th class="bar-col">อัตราการเข้าร่วม</th></tr>
+            <tr><th>ระดับชั้น</th><th class="r">ห้อง</th><th class="r">นักเรียน</th><th class="r">ผ่าน</th><th class="r">ไม่มีผล</th><th class="r">เสี่ยง</th><th class="r">ไม่ผ่าน</th><th class="bar-col">อัตราการเข้าร่วม</th></tr>
           </thead>
           <tbody>
             <tr v-for="g in grades" :key="g.grade">
@@ -119,7 +119,7 @@
           <tbody>
             <tr v-for="a in acts" :key="a.id">
               <td class="nw">{{ thaiDateShort(a.start) }}</td>
-              <td>{{ a.name }}<span v-if="a.isRemedial" class="tag">ซ่อม</span></td>
+              <td>{{ a.name }}<span v-if="a.isRemedial" class="tag">ซ่อม</span><span v-else-if="a.countsHours === false" class="tag">ไม่ใช้คิดชั่วโมง</span></td>
               <td>{{ a.type }}</td>
               <td class="r">{{ fmtNum(a.hours) }}</td>
               <td class="r">{{ a.expected }}</td>
@@ -176,7 +176,7 @@
         <h2 class="first">ผลรายห้อง</h2>
         <table class="t compact">
           <thead>
-            <tr><th>ห้อง</th><th class="r">นักเรียน</th><th class="r">ผ่าน</th><th class="r">สะสม</th><th class="r">เสี่ยง</th><th class="r">ไม่ผ่าน</th><th class="r">เข้าร่วม</th><th class="r">ตรงเวลา</th><th class="r">คะแนนรวม</th></tr>
+            <tr><th>ห้อง</th><th class="r">นักเรียน</th><th class="r">ผ่าน</th><th class="r">ไม่มีผล</th><th class="r">เสี่ยง</th><th class="r">ไม่ผ่าน</th><th class="r">เข้าร่วม</th><th class="r">ตรงเวลา</th><th class="r">คะแนนรวม</th></tr>
           </thead>
           <tbody>
             <tr v-for="c in classes" :key="c.id">

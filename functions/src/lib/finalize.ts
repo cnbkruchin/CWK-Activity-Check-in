@@ -2,7 +2,9 @@ import { logger } from "firebase-functions/v2";
 import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import type { AttendanceDoc } from "./attendance";
+import { announceOutcomes, type AnnounceMode } from "./outcomes";
 import { recomputeResults } from "./results";
+import { getSettings } from "./settings";
 import { activityPerClass, classCounts, rebuildSemesterSummary } from "./summaries";
 import { round2 } from "./time";
 
@@ -37,8 +39,9 @@ export async function refreshActual(id: string, a: ActivityDoc): Promise<void> {
  *  - ติดธง no_checkout ให้ผู้ที่เช็กอินแต่ไม่เช็กเอาต์ (ไม่นับชั่วโมง)
  *  - สรุปสถิติจริง (สัดส่วนผู้ใช้ iPad, ความเร็วต่อเครื่อง) เพื่อใช้ปรับสูตรครั้งถัดไป
  *  - ประมวลผลผ่าน/ไม่ผ่านของกลุ่มเป้าหมาย และอัปเดตสรุป Dashboard
+ *  - แจ้งนักเรียนรายคนว่าผ่านกิจกรรมนี้หรือไม่ และต้องซ่อมหรือไม่ (ตาม mode)
  */
-export async function finalizeActivity(id: string): Promise<void> {
+export async function finalizeActivity(id: string, mode: AnnounceMode): Promise<void> {
   const ref = db.doc(`activities/${id}`);
   const a = (await ref.get()).data() as ActivityDoc;
   const att = await db.collection(`activities/${id}/attendance`).get();
@@ -91,6 +94,7 @@ export async function finalizeActivity(id: string): Promise<void> {
   const stats = await attendanceStats(id, a, att.docs.map((d) => d.data() as AttendanceDoc));
   await ref.update({ actual: { ...stats, kioskRates: rates } });
 
-  await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents });
+  const { rows } = await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents, activityId: id });
   await rebuildSemesterSummary(a.semesterId);
+  if (rows) await announceOutcomes(id, a, rows, mode, (await getSettings()).presence.minPercent);
 }

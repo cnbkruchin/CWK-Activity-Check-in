@@ -131,7 +131,7 @@ export function executiveFindings(summary, { target = 80 } = {}) {
     return { findings: lines, suggestions: [] };
   }
   lines.push(`จัดกิจกรรมแล้ว ${k.activities} กิจกรรม รวม ${Math.round(k.activityHours * 100) / 100} ชั่วโมงกิจกรรม นักเรียนเข้าร่วมเฉลี่ยร้อยละ ${k.participation} และมาตรงเวลาร้อยละ ${k.onTime} ของผู้เข้าร่วม`);
-  lines.push(`นักเรียน ${k.students} คน ผ่านเกณฑ์แล้ว ${k.pass} คน (ร้อยละ ${k.passRate}) อยู่ระหว่างสะสมชั่วโมง ${k.progress} คน และต้องติดตาม (เสี่ยง/ไม่ผ่าน) ${k.follow} คน`);
+  lines.push(`นักเรียน ${k.students} คน ผ่านเกณฑ์${summary?.finalized === false ? "ถึงตอนนี้" : "แล้ว"} ${k.pass} คน (ร้อยละ ${k.passRate})${k.progress ? ` ยังไม่มีผล ${k.progress} คน` : ""} และต้องติดตาม (เสี่ยง/ไม่ผ่าน) ${k.follow} คน`);
   if (grades.length > 1) {
     const sorted = [...grades].sort((a, b) => b.rate - a.rate);
     lines.push(`ระดับชั้นที่เข้าร่วมสูงสุดคือ ${sorted[0].label} (ร้อยละ ${sorted[0].rate}) ต่ำสุดคือ ${sorted.at(-1).label} (ร้อยละ ${sorted.at(-1).rate})`);
@@ -155,5 +155,5 @@ export function executiveFindings(summary, { target = 80 } = {}) {
 }
 
 export const statusColors = { pass: "#0aac23", progress: "#9c9c9c", risk: "#fbb315", fail: "#dc3c3d" };
-export const statusLabels = { pass: "ผ่านเกณฑ์", progress: "ระหว่างสะสม", risk: "เสี่ยง", fail: "ไม่ผ่าน" };
+export const statusLabels = { pass: "ผ่านเกณฑ์", progress: "ยังไม่มีผล", risk: "เสี่ยง", fail: "ไม่ผ่าน" };
 export const classLabelOf = classLabel;

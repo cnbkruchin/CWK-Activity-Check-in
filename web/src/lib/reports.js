@@ -1,6 +1,7 @@
 // รายงาน PDF (pdfmake + ฟอนต์ TH Sarabun New) และ Excel (SheetJS)
 import { state } from "./state";
-import { classLabel, classSort, MODE_SHORT, STATUS_LABEL } from "./labels";
+import { awardedHours, hoursText, isShare, requiredHours, statusLabelsOf, statusText, trainingText } from "./hours";
+import { classLabel, classSort, MODE_SHORT } from "./labels";
 import { fmtNum, thaiDate, thaiDateShort, thaiTime, toMs } from "./time";
 import { loadPaperFont, toPdfContent } from "./paper";
 import { loadConsentLetter } from "./paperAssets";
@@ -192,7 +193,8 @@ function resultGroups(results, classIds) {
 
 const reasonText = (x) => (x.reasons ?? []).map((r) => `${r.code} ${r.text}`).join("\n");
 
-const SHORT_STATUS = { pass: "ผ่าน", pass_remedial: "ผ่าน(ซ่อม)", at_risk: "เสี่ยง", fail: "ไม่ผ่าน", in_progress: "กำลังสะสม" };
+const SHORT_STATUS = { pass: "ผ่าน", pass_remedial: "ผ่าน(ซ่อม)", at_risk: "เสี่ยง", fail: "ไม่ผ่าน" };
+const finalNote = (semester) => (semester?.status === "closed" ? "" : " · ผลถึงตอนนี้ ยังไม่ใช่ผลปลายภาค");
 
 /** หัวกระดาษแบบกะทัดรัด (บรรทัดเดียว) สำหรับรายงานที่ต้องจบใน 1 หน้า */
 function compactHeader(title, subtitle) {
@@ -223,9 +225,9 @@ export async function resultsPdf(semester, results, classIds) {
   groups.forEach(([cid, list], i) => {
     const count = (st) => list.filter((x) => x.status === st).length;
     content.push(
-      compactHeader(`ผลการประเมินชั่วโมงสาธารณประโยชน์ ${classLabel(cid)}`, semester?.label ?? ""),
+      compactHeader(`ผลการประเมินชั่วโมงสาธารณประโยชน์ ${classLabel(cid)}`, `${semester?.label ?? ""}${finalNote(semester)}`),
       {
-        text: `ทั้งหมด ${list.length} คน · ผ่าน ${count("pass")} · ผ่าน (ซ่อม) ${count("pass_remedial")} · เสี่ยง ${count("at_risk")} · ไม่ผ่าน ${count("fail")} · กำลังสะสม ${count("in_progress")}`,
+        text: `ทั้งหมด ${list.length} คน · ผ่าน ${count("pass")} · ผ่าน (ซ่อม) ${count("pass_remedial")} · เสี่ยง ${count("at_risk")} · ไม่ผ่าน ${count("fail")} · ${statusLabelsOf(semester).in_progress} ${count("in_progress")}`,
         fontSize: 11,
         margin: [0, 0, 0, 3],
       },
@@ -233,10 +235,10 @@ export async function resultsPdf(semester, results, classIds) {
         table: {
           headerRows: 1,
           dontBreakRows: true,
-          widths: [14, 32, 100, 26, 18, 36, "*"],
+          widths: [14, 32, 96, 28, 30, 18, 36, "*"],
           body: [
-            th(["ที่", "รหัส", "ชื่อ-สกุล", "ชม.", "%", "สถานะ", "เหตุผล"]),
-            ...list.map((x) => [r(x.number), x.studentId, x.studentName, r(`${fmtNum(x.earnedHours)}/${fmtNum(x.baseHours)}`), r(x.percent), SHORT_STATUS[x.status] ?? x.status, { text: reasonText(x), fontSize: 8.5, lineHeight: 0.95 }]),
+            th(["ที่", "รหัส", "ชื่อ-สกุล", "ชม.ที่ได้", "อบรม", "%", "สถานะ", "เหตุผล"]),
+            ...list.map((x) => [r(x.number), x.studentId, x.studentName, r(hoursText(x)), r(trainingText(x)), r(x.percent), SHORT_STATUS[x.status] ?? statusText(x), { text: reasonText(x), fontSize: 8.5, lineHeight: 0.95 }]),
           ],
         },
         layout: compactLayout,
@@ -252,12 +254,12 @@ export async function resultsPdf(semester, results, classIds) {
 export async function resultsXlsx(semester, results, classIds) {
   const sheets = resultGroups(results, classIds).map(([cid, list]) => ({
     name: sheetName(cid),
-    widths: [7, 12, 30, 8, 8, 8, 8, 14, 80],
+    widths: [7, 12, 30, 12, 12, 12, 12, 12, 8, 16, 80],
     rows: [
       [`${state.publicSettings.schoolName} – ผลการประเมิน ${classLabel(cid)} ${semester?.label ?? ""}`],
-      [`ออกรายงาน ${thaiDate(Date.now())}`],
-      ["เลขที่", "รหัส", "ชื่อ-สกุล", "ชม.ที่ได้", "ฐาน", "เกณฑ์", "%", "สถานะ", "เหตุผล"],
-      ...list.map((x) => [x.number, x.studentId, x.studentName, x.earnedHours, x.baseHours, x.thresholdHours, x.percent, STATUS_LABEL[x.status] ?? x.status, reasonText(x).replace(/\n/g, " | ")]),
+      [`ออกรายงาน ${thaiDate(Date.now())}${finalNote(semester)}`],
+      ["เลขที่", "รหัส", "ชื่อ-สกุล", "ชม.ที่ได้รับ", "ชม.ที่กำหนด", "อบรมที่ผ่าน", "อบรมที่ใช้คิด", "เกณฑ์อบรม", "%", "สถานะ", "เหตุผล"],
+      ...list.map((x) => [x.number, x.studentId, x.studentName, awardedHours(x), requiredHours(x), x.earnedHours, x.baseHours, x.thresholdHours, x.percent, statusText(x), reasonText(x).replace(/\n/g, " | ")]),
     ],
   }));
   await saveXlsx(sheets, `ผลผ่านไม่ผ่าน-${semester?.id ?? ""}.xlsx`);
@@ -283,8 +285,8 @@ export async function transcriptPdf(student, rows, ledger, results = []) {
       layout: "lightHorizontalLines",
       fontSize: 13,
     },
-    { text: `รวมชั่วโมงกิจกรรม ${fmtNum(total)} ชั่วโมง · คะแนนเชิงบวกรวม ${points} คะแนน`, bold: true, margin: [0, 8, 0, 0] },
-    ...results.map((x) => ({ text: `${x.semesterLabel ?? x.semesterId}: ${STATUS_LABEL[x.status]} (${fmtNum(x.earnedHours)}/${fmtNum(x.baseHours)} ชม.)`, margin: [0, 2, 0, 0] })),
+    { text: `รวมชั่วโมงอบรม/กิจกรรมที่ผ่าน ${fmtNum(total)} ชั่วโมง · คะแนนเชิงบวกรวม ${points} คะแนน`, bold: true, margin: [0, 8, 0, 0] },
+    ...results.map((x) => ({ text: `${x.semesterLabel ?? x.semesterId}: ชั่วโมงสาธารณประโยชน์ ${hoursText(x)} ชม. · ${statusText(x)}${isShare(x) ? ` (ผ่านอบรม ${trainingText(x)} ชม. ร้อยละ ${x.percent})` : ""}`, margin: [0, 2, 0, 0] })),
     { text: "\n\nลงชื่อ ................................................ ครูที่ปรึกษา\n\nลงชื่อ ................................................ หัวหน้างานกิจการนักเรียน", alignment: "right", margin: [0, 24, 0, 0] },
   ];
   await savePdf({ content }, `transcript-${student.studentId}.pdf`);
@@ -355,7 +357,7 @@ export async function semesterSummaryXlsx(summaries, title) {
         [`ออกรายงาน ${thaiDate(Date.now())}`],
         ["นักเรียน", t.students ?? 0, "อัตราเข้าร่วม (%)", s.participationRate ?? 0, "ตรงเวลา (%)", s.onTimeRate ?? 0],
         [],
-        ["ระดับชั้น", "นักเรียน", "ผ่าน", "ผ่าน(ซ่อม)", "เสี่ยง", "ไม่ผ่าน", "ระหว่างสะสม"],
+        ["ระดับชั้น", "นักเรียน", "ผ่าน", "ผ่าน(ซ่อม)", "เสี่ยง", "ไม่ผ่าน", s.finalized ? "รอพิจารณา" : "ยังไม่มีผล"],
         ...byGrade.map(([g, x]) => [`ม.${g}`, x.students, x.pass ?? 0, x.pass_remedial ?? 0, x.at_risk ?? 0, x.fail ?? 0, x.in_progress ?? 0]),
         [],
         ["ห้อง", "นักเรียน", "ผ่าน", "ผ่าน(ซ่อม)", "เสี่ยง", "ไม่ผ่าน", "อัตราเข้าร่วม (%)"],

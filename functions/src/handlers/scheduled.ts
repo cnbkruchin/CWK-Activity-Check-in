@@ -23,7 +23,7 @@ export const autoCloseActivities = onSchedule(
       if (!canAutoClose((d.get("windowEnd") as Timestamp).toMillis(), until, Date.now())) continue;
       try {
         await d.ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: "system", reopenUntil: null });
-        await finalizeActivity(d.id);
+        await finalizeActivity(d.id, "close");
         logger.info("ปิดกิจกรรมอัตโนมัติ", { id: d.id });
       } catch (e) {
         logger.error("ปิดกิจกรรมอัตโนมัติไม่สำเร็จ", { id: d.id, error: String(e) });

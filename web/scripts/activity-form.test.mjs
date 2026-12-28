@@ -31,6 +31,14 @@ test("คัดลอก: วันที่ว่างให้เลือก
   assert.equal(copyOfForm(form, { semesterId: "", ownerIds: [] }).form.semesterId, "2568-2");
 });
 
+test("ใช้คิดชั่วโมงสาธารณประโยชน์: กิจกรรมเดิมที่ไม่เคยตั้งไว้ = ใช้ · กิจกรรมซ่อมคัดลอกข้ามภาคเรียนต้องเลือกกิจกรรมที่ซ่อมใหม่", () => {
+  assert.deepEqual([formOfActivity(act, spec).countsHours, formOfActivity({ ...act, countsHours: false }, spec).countsHours], [true, false]);
+  const form = formOfActivity({ ...act, isRemedial: true, remedialFor: "old" }, spec);
+  assert.equal(form.remedialFor, "old");
+  assert.equal(copyOfForm(form, { semesterId: "2568-2", ownerIds: [] }).form.remedialFor, "old");
+  assert.equal(copyOfForm(form, { semesterId: "2569-1", ownerIds: [] }).form.remedialFor, "");
+});
+
 test("กลุ่มที่ถูกลบแล้ว ใช้ห้องและรายชื่อเดิมแทน กลุ่มที่ยังอยู่คงไว้", () => {
   assert.deepEqual(replaceMissingGroups(spec, act, ["g1", "g2"]), { spec, missing: [] });
   assert.deepEqual(replaceMissingGroups(spec, act, ["g1"]), {

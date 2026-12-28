@@ -46,11 +46,14 @@ export async function sendToUids(uids: string[], m: PushMessage): Promise<void> 
   const unique = [...new Set(uids)].filter(Boolean);
   if (unique.length === 0) return;
   const tokens: string[] = [];
-  for (let i = 0; i < unique.length; i += 30) {
-    const snap = await db.collection("fcmTokens").where("uid", "in", unique.slice(i, i + 30)).get();
-    snap.forEach((d) => tokens.push(d.id));
-  }
-  if (tokens.length === 0) return;
+  const found = await Promise.all(chunks(unique, 30).map((u) => db.collection("fcmTokens").where("uid", "in", u).get()));
+  for (const snap of found) snap.forEach((d) => tokens.push(d.id));
+  for (const part of chunks(tokens, 500)) await sendToTokens(part, m); // FCM รับได้ครั้งละไม่เกิน 500 เครื่อง
+}
+
+const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+async function sendToTokens(tokens: string[], m: PushMessage): Promise<void> {
   try {
     const res = await messaging().sendEachForMulticast({ tokens, ...webpush(m) });
     const stale: string[] = [];

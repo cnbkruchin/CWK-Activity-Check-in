@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attendancePoints, evaluateStudent, type EvalActivity } from "../../src/lib/evaluation";
+import { attendancePoints, evaluateStudent, onTimeStreakOf, type EvalActivity } from "../../src/lib/evaluation";
 
 const acts = (list: [string, string, number, boolean?, boolean?][]): EvalActivity[] =>
   list.map(([id, name, hours, ended = true, isRemedial = false]) => ({ id, name, hours, ended, isRemedial }));
@@ -151,5 +151,11 @@ describe("คะแนนเชิงบวก", () => {
     const r = attendancePoints({ basePoints: 5, onTime: false, previousStreak: 2, onTimeBonus: { enabled: true, points: 1 }, streakBonus: { enabled: true, streak: 3, points: 3 } });
     expect(r.newStreak).toBe(0);
     expect(r.entries).toHaveLength(1);
+  });
+  it("นับตรงเวลาต่อเนื่องใหม่จากประวัติที่เหลือ (หลังลบผลการเช็กอิน)", () => {
+    const r = (outAt: number, onTime = true, fraud = false) => ({ outAt, onTime, fraud });
+    expect(onTimeStreakOf([])).toBe(0);
+    expect(onTimeStreakOf([r(3), r(1, false), r(2)])).toBe(2);
+    expect(onTimeStreakOf([r(1), r(2), r(3, true, true)])).toBe(0);
   });
 });

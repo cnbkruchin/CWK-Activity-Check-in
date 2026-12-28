@@ -1,6 +1,11 @@
 <template>
   <main class="container">
-    <p v-if="!a" class="center"><span class="spinner dark"></span></p>
+    <section v-if="gone" class="card stack">
+      <h2>ไม่พบกิจกรรมนี้</h2>
+      <p class="muted">กิจกรรมอาจถูกลบไปแล้ว</p>
+      <div><RouterLink class="btn" to="/t/activities">กลับหน้ากิจกรรม</RouterLink></div>
+    </section>
+    <p v-else-if="!a" class="center"><span class="spinner dark"></span></p>
     <template v-else>
       <div class="row between">
         <div>
@@ -21,6 +26,8 @@
         <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busy" @click="run(reopenActivity)">เปิดอีกครั้ง</button>
         <RouterLink class="btn sm" :to="{ path: '/t/activities/new', query: { from: id } }">คัดลอกเป็นกิจกรรมใหม่</RouterLink>
         <button v-if="!isEnded(a)" class="btn sm ghost" type="button" :disabled="busy" @click="run(cancelActivity)">ยกเลิกกิจกรรม</button>
+        <button v-if="a.status !== 'draft'" class="btn sm ghost remove" type="button" :disabled="busy" @click="run(clearAttendance)">ล้างผลการเช็กอิน</button>
+        <button class="btn sm ghost remove" type="button" :disabled="busy" @click="remove">ลบกิจกรรม</button>
       </div>
       <p v-if="a.status === 'published' && a.reopenUntil && over" class="alert info">
         เปิดอีกครั้งเพื่อให้ครูแก้รายชื่อและเช็กอินแทน <strong>ถึง {{ thaiDateTime(a.reopenUntil) }}</strong> แล้วระบบจะปิดและคำนวณผลให้เอง ·
@@ -167,7 +174,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { collection, doc, documentId, getDoc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref, uploadBytes } from "firebase/storage";
 import { db } from "../../firebase";
@@ -179,13 +186,15 @@ import { ACTIVITY_STATUS_LABEL, classLabel, classSort, FLAG_LABEL, MODE_SHORT } 
 import { fmtNum, serverNow, thaiDateTime, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { windowTimes } from "../../lib/windows";
 import { isEnded } from "../../lib/activityForm";
-import { cancelActivity, reopenActivity, windowOver } from "../../lib/activityActions";
+import { cancelActivity, clearAttendance, deleteActivity, reopenActivity, windowOver } from "../../lib/activityActions";
 import { alertBox, askForm, askReason, confirmBox, reasonField } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
 const route = useRoute();
+const router = useRouter();
 const id = route.params.id;
 const a = ref(null);
+const gone = ref(false); // ถูกลบ (จากเครื่องนี้หรือเครื่องอื่น)
 const students = ref([]);
 const att = reactive({});
 const rejections = ref([]);
@@ -254,8 +263,12 @@ const online = (k) => k.stats?.lastSeen && serverNow() - toMs(k.stats.lastSeen) 
 
 async function run(action) {
   busy.value = true;
-  await action(a.value);
+  const ok = await action(a.value);
   busy.value = false;
+  return ok;
+}
+async function remove() {
+  if (await run(deleteActivity)) router.replace("/t/activities");
 }
 
 async function setStatus(action) {
@@ -397,6 +410,18 @@ watch(
   },
 );
 
+// รวมการเปลี่ยนแปลงที่มาติด ๆ กัน (เช็กอินพร้อมกันหลายคน หรือล้างผลทั้งกิจกรรม) แล้ววาดตารางครั้งเดียว
+const pending = new Map();
+let flushTimer = null;
+function flush() {
+  flushTimer = null;
+  for (const [sid, v] of pending) {
+    if (v) att[sid] = v;
+    else delete att[sid];
+  }
+  pending.clear();
+}
+
 onMounted(() => {
   const tick = setInterval(() => (now.value = serverNow()), 30_000);
   unsubs.push(() => clearInterval(tick));
@@ -404,6 +429,7 @@ onMounted(() => {
     onSnapshot(doc(db, `activities/${id}`), async (snap) => {
       const first = !a.value;
       a.value = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+      gone.value = !snap.exists() && !snap.metadata.fromCache;
       if (first && a.value) {
         override.value = a.value.kioskCountOverride ?? "";
         students.value = await targetStudents(a.value);
@@ -412,10 +438,8 @@ onMounted(() => {
   );
   unsubs.push(
     onSnapshot(collection(db, `activities/${id}/attendance`), (snap) => {
-      snap.docChanges().forEach((ch) => {
-        if (ch.type === "removed") delete att[ch.doc.id];
-        else att[ch.doc.id] = ch.doc.data();
-      });
+      snap.docChanges().forEach((ch) => pending.set(ch.doc.id, ch.type === "removed" ? null : ch.doc.data()));
+      flushTimer ??= setTimeout(flush, 150);
     }),
   );
   if (hasRole("affairs", "activity_owner")) {
@@ -429,6 +453,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => {
+  clearTimeout(flushTimer);
   unsubs.forEach((u) => u());
   kioskUnsub();
 });

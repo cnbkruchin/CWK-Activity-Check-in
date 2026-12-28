@@ -69,6 +69,7 @@ img { max-width: 100%; }
 .btn.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
 .btn.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--primary); }
+.btn.remove { color: var(--bad); }
 .btn.block { width: 100%; }
 .btn.xl { min-height: 64px; font-size: 1.25rem; border-radius: 16px; }
 .btn.sm { min-height: 36px; padding: 6px 12px; font-size: 0.9rem; border-radius: 10px; }

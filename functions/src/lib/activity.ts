@@ -54,6 +54,8 @@ export interface ActivityDoc {
   actual?: Record<string, unknown> | null;
   /** เปิดอีกครั้งหลังเลยเวลาแล้ว: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้วปิดอัตโนมัติ */
   reopenUntil?: Timestamp | null;
+  /** ล้างผลการเช็กอินทั้งกิจกรรมครั้งล่าสุด (รายการค้างใน iPad ที่บันทึกก่อนเวลานี้จะไม่ถูกนำเข้า) */
+  attendanceClearedAt?: Timestamp | null;
 }
 
 export async function loadActivity(id: string): Promise<ActivityDoc> {

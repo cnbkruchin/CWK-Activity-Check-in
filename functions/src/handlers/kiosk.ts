@@ -385,6 +385,7 @@ export const kioskSubmit = onCall(callOpts({ secrets: [QR_SECRET], memory: "512M
       if (s.status !== "active") fail("failed-precondition", "นักเรียนไม่อยู่ในสถานะใช้งาน");
       if (!isTargeted(a, item.studentId, s)) fail("failed-precondition", "นักเรียนไม่อยู่ในกลุ่มเป้าหมาย");
       if (item.offline && item.at > now + 60_000) fail("invalid-argument", "เวลาในรายการไม่ถูกต้อง");
+      if (item.offline && item.at <= (a.attendanceClearedAt?.toMillis() ?? 0)) fail("failed-precondition", "ผลการเช็กอินช่วงนี้ถูกล้างไปแล้ว");
       const times = timesOf(a, settings);
       const at = item.offline ? Math.min(item.at, now) : now;
       const flags: string[] = item.offline ? ["offline_sync"] : [];

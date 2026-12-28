@@ -8,6 +8,30 @@ import { round2 } from "./time";
 
 const EMA_ALPHA = 0.3;
 
+/** สถิติจริงของกิจกรรมจากผลการเช็กอินที่มีอยู่ */
+async function attendanceStats(id: string, a: ActivityDoc, records: AttendanceDoc[]) {
+  const came = records.filter((v) => v.checkInAt);
+  const count = (f: (v: AttendanceDoc) => boolean) => came.filter(f).length;
+  const kioskUsers = count((v) => v.mode === "D" || v.modeOut === "D");
+  return {
+    checkedIn: came.length,
+    checkedOut: count((v) => !!v.checkOutAt),
+    completed: count((v) => !!v.checkOutAt && (v.hoursEarned ?? 0) > 0),
+    onTime: count((v) => v.onTime),
+    late: count((v) => !v.onTime),
+    kioskUsers,
+    kioskSharePercent: came.length > 0 ? round2((kioskUsers / came.length) * 100) : null,
+    perClass: await activityPerClass(id, a, await classCounts()),
+  };
+}
+
+/** แก้การเข้าร่วมรายคนหลังปิดกิจกรรม: ปรับสถิติที่เก็บไว้ให้ตรง (สรุปทั้งภาคเรียนปรับในรอบกลางคืน) */
+export async function refreshActual(id: string, a: ActivityDoc): Promise<void> {
+  const att = await db.collection(`activities/${id}/attendance`).get();
+  const stats = await attendanceStats(id, a, att.docs.map((d) => d.data() as AttendanceDoc));
+  await db.doc(`activities/${id}`).update({ actual: { ...a.actual, ...stats } });
+}
+
 /**
  * ปิดกิจกรรม:
  *  - ติดธง no_checkout ให้ผู้ที่เช็กอินแต่ไม่เช็กเอาต์ (ไม่นับชั่วโมง)
@@ -21,24 +45,16 @@ export async function finalizeActivity(id: string): Promise<void> {
 
   let batch = db.batch();
   let ops = 0;
-  let checkedIn = 0, checkedOut = 0, completed = 0, onTime = 0, late = 0, kioskUsers = 0;
   const byKiosk = new Map<string, number[]>();
   for (const d of att.docs) {
     const v = d.data() as AttendanceDoc;
     if (!v.checkInAt) continue;
-    checkedIn++;
-    if (v.onTime) onTime++;
-    else late++;
-    if (v.mode === "D" || v.modeOut === "D") kioskUsers++;
     if (v.mode === "D" && v.kioskId) {
       const list = byKiosk.get(v.kioskId) ?? [];
       list.push(v.checkInAt.toMillis());
       byKiosk.set(v.kioskId, list);
     }
-    if (v.checkOutAt) {
-      checkedOut++;
-      if ((v.hoursEarned ?? 0) > 0) completed++;
-    } else if (!(v.flags ?? []).includes("no_checkout")) {
+    if (!v.checkOutAt && !(v.flags ?? []).includes("no_checkout")) {
       batch.update(d.ref, { flags: FieldValue.arrayUnion("no_checkout"), hoursEarned: 0, updatedAt: FieldValue.serverTimestamp() });
       if (++ops % 400 === 0) {
         await batch.commit();
@@ -72,20 +88,8 @@ export async function finalizeActivity(id: string): Promise<void> {
     }
   }
 
-  const perClass = await activityPerClass(id, a, await classCounts());
-  await ref.update({
-    actual: {
-      checkedIn,
-      checkedOut,
-      completed,
-      onTime,
-      late,
-      kioskUsers,
-      kioskSharePercent: checkedIn > 0 ? round2((kioskUsers / checkedIn) * 100) : null,
-      kioskRates: rates,
-      perClass,
-    },
-  });
+  const stats = await attendanceStats(id, a, att.docs.map((d) => d.data() as AttendanceDoc));
+  await ref.update({ actual: { ...stats, kioskRates: rates } });
 
   await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents });
   await rebuildSemesterSummary(a.semesterId);

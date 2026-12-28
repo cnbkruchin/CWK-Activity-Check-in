@@ -16,6 +16,17 @@
         </div>
         <span class="badge" :class="{ ok: a.status === 'published', bad: a.status === 'cancelled', info: a.status === 'draft' }">{{ ACTIVITY_STATUS_LABEL[a.status] }}</span>
       </div>
+      <div v-if="isAffairs" class="row manage">
+        <RouterLink class="btn sm" :to="`/t/activities/${id}/edit`">แก้ไขข้อมูล</RouterLink>
+        <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busy" @click="run(reopenActivity)">เปิดอีกครั้ง</button>
+        <RouterLink class="btn sm" :to="{ path: '/t/activities/new', query: { from: id } }">คัดลอกเป็นกิจกรรมใหม่</RouterLink>
+        <button v-if="!isEnded(a)" class="btn sm ghost" type="button" :disabled="busy" @click="run(cancelActivity)">ยกเลิกกิจกรรม</button>
+      </div>
+      <p v-if="a.status === 'published' && a.reopenUntil && over" class="alert info">
+        เปิดอีกครั้งเพื่อให้ครูแก้รายชื่อและเช็กอินแทน <strong>ถึง {{ thaiDateTime(a.reopenUntil) }}</strong> แล้วระบบจะปิดและคำนวณผลให้เอง ·
+        เลยเวลากิจกรรมแล้ว นักเรียนเช็กอินเองไม่ได้
+      </p>
+      <p v-else-if="a.status === 'cancelled'" class="alert bad">ยกเลิกกิจกรรม<template v-if="a.cancelReason"> · เหตุผล: {{ a.cancelReason }}</template></p>
 
       <div class="grid-3 kpis">
         <div class="kpi"><div class="v">{{ students.length || a.targetCount || 0 }}</div><div class="l">กลุ่มเป้าหมาย</div></div>
@@ -29,8 +40,8 @@
       <section v-if="canManage && a.status === 'published'" class="card">
         <h2>เครื่องมือหน้างาน</h2>
         <div class="row">
-          <RouterLink v-if="a.modes.includes('A')" class="btn primary" :to="`/t/activities/${id}/qr`">🖥 เปิดจอ QR หมุน</RouterLink>
-          <RouterLink v-if="a.modes.includes('C')" class="btn" :to="`/t/activities/${id}/scan`">📷 สแกนบัตรนักเรียน (C)</RouterLink>
+          <RouterLink v-if="a.modes.includes('A') && !over" class="btn primary" :to="`/t/activities/${id}/qr`">🖥 เปิดจอ QR หมุน</RouterLink>
+          <RouterLink v-if="a.modes.includes('C') && !over" class="btn" :to="`/t/activities/${id}/scan`">📷 สแกนบัตรนักเรียน (C)</RouterLink>
           <button class="btn" type="button" @click="showManual = !showManual">✍️ เช็กอินแทน</button>
           <button class="btn" type="button" @click="extend">⏱ ขยายเวลา</button>
           <button v-if="a.modes.includes('D')" class="btn" type="button" @click="showPin">🔑 PIN สำหรับ iPad</button>
@@ -45,9 +56,11 @@
           <div class="row">
             <label class="check"><input v-model="manualKind" type="radio" value="in" /> เช็กอิน</label>
             <label class="check"><input v-model="manualKind" type="radio" value="out" /> เช็กเอาต์</label>
+            <label v-if="over" class="check"><input v-model="manualKind" type="radio" value="both" /> ทั้งเข้าและออก</label>
           </div>
           <label class="field">เหตุผล (บังคับ)<input v-model="manualReason" required minlength="3" maxlength="300" placeholder="เช่น โทรศัพท์แบตหมด" /></label>
-          <button class="btn primary">บันทึก</button>
+          <p v-if="over" class="small muted">เลยเวลากิจกรรมแล้ว ระบบบันทึกเป็นเวลาเริ่มและเวลาจบของกิจกรรม พร้อมธง “บันทึกย้อนหลัง”</p>
+          <button class="btn primary" :disabled="busy">บันทึก</button>
         </form>
       </section>
 
@@ -163,8 +176,10 @@ import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { targetStudents } from "../../lib/data";
 import { ACTIVITY_STATUS_LABEL, classLabel, classSort, FLAG_LABEL, MODE_SHORT } from "../../lib/labels";
-import { fmtNum, serverNow, thaiTime, thaiWeekday, toMs } from "../../lib/time";
+import { fmtNum, serverNow, thaiDateTime, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { windowTimes } from "../../lib/windows";
+import { isEnded } from "../../lib/activityForm";
+import { cancelActivity, reopenActivity, windowOver } from "../../lib/activityActions";
 import { alertBox, askForm, askReason, confirmBox, reasonField } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
@@ -183,7 +198,12 @@ const manualQuery = ref("");
 const manualKind = ref("in");
 const manualReason = ref("");
 const override = ref("");
+const busy = ref(false);
+const now = ref(serverNow());
 const unsubs = [];
+
+const isAffairs = computed(() => hasRole("affairs"));
+const over = computed(() => !!a.value && windowOver(a.value, now.value));
 
 const canManage = computed(() => a.value && (hasRole("affairs") || (hasRole("activity_owner") && ownsActivity(a.value))));
 const t = computed(() => (a.value ? windowTimes(a.value, state.settings?.windows) : {}));
@@ -232,6 +252,12 @@ const shown = computed(() =>
 const nameOf = (sid) => students.value.find((s) => s.studentId === sid)?.fullName ?? sid;
 const online = (k) => k.stats?.lastSeen && serverNow() - toMs(k.stats.lastSeen) < 90_000;
 
+async function run(action) {
+  busy.value = true;
+  await action(a.value);
+  busy.value = false;
+}
+
 async function setStatus(action) {
   if (action === "close" && !(await confirmBox("ผู้ที่ไม่เช็กเอาต์จะไม่ได้ชั่วโมง และระบบจะประมวลผลการประเมินของกลุ่มเป้าหมาย", { title: "ปิดกิจกรรม?", okText: "ปิดกิจกรรม", danger: true }))) return;
   try {
@@ -273,13 +299,18 @@ async function showPin() {
 
 async function manualCheck() {
   const sid = manualQuery.value.trim().split(/\s/)[0];
+  const kinds = manualKind.value === "both" ? (att[sid]?.checkInAt ? ["out"] : ["in", "out"]) : [manualKind.value];
+  busy.value = true;
   try {
-    const r = await call("teacherCheckIn", { activityId: id, kind: manualKind.value, studentId: sid, reason: manualReason.value });
+    let r;
+    for (const kind of kinds) r = await call("teacherCheckIn", { activityId: id, kind, studentId: sid, reason: manualReason.value });
     toast(`${r.student.name}: ${r.message}`, "ok", 6000);
     manualQuery.value = "";
     manualReason.value = "";
   } catch (e) {
     toast(errorText(e), "bad", 7000);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -367,6 +398,8 @@ watch(
 );
 
 onMounted(() => {
+  const tick = setInterval(() => (now.value = serverNow()), 30_000);
+  unsubs.push(() => clearInterval(tick));
   unsubs.push(
     onSnapshot(doc(db, `activities/${id}`), async (snap) => {
       const first = !a.value;
@@ -403,6 +436,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .kpis { margin-bottom: 14px; }
+.manage { margin: 10px 0 14px; }
 .manual { margin-top: 12px; max-width: 520px; }
 .rej { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }

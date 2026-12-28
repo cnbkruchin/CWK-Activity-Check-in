@@ -165,7 +165,10 @@
 | isRemedial | boolean | กิจกรรมซ่อม |
 | photos | string[] | ตำแหน่งรูปใน Storage |
 | actual | map | สถิติหลังปิด: checkedIn, checkedOut, completed, onTime, late, kioskUsers, kioskSharePercent, kioskRates, perClass |
-| createdBy, createdAt, updatedBy, updatedAt, closedAt, closedBy, cancelReason | | |
+| createdBy, createdAt, updatedBy, updatedAt, closedAt, closedBy, cancelledAt, cancelReason | | ถูกลบเมื่อเปิดอีกครั้ง: closedAt, closedBy, cancelledAt, cancelReason |
+| reopenedAt, reopenedBy | Timestamp, teacherId | เปิดอีกครั้งล่าสุด (เหตุผลอยู่ใน `auditLogs`) |
+| reopenUntil | Timestamp \| null | เปิดอีกครั้งหลังเลยเวลา: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้ว `autoCloseActivities` ปิดให้ (null = ปิดตามเวลาปกติ) |
+| copiedFrom | activityId | กิจกรรมต้นฉบับ (เมื่อสร้างด้วยการคัดลอก) |
 
 #### `activities/{id}/attendance/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -181,7 +184,7 @@
 | hoursEarned, pointsEarned | number | |
 | recordedBy, recordedByOut | `self` \| teacherId \| `kiosk:<id>` | |
 | reason | string \| null | เหตุผล (เช็กอินแทน/คำร้อง) |
-| flags | string[] | `shared_device`, `manual`, `teacher_scan`, `no_checkout`, `fraud_confirmed`, `offline_sync`, `card_visual_check`, `face_1to1`, `appeal`, `hours_adjusted`, `kiosk_far_from_site` |
+| flags | string[] | `shared_device`, `manual`, `backdated` (ครูบันทึกหลังเลยเวลา ใช้เวลาเริ่ม/จบของกิจกรรม), `teacher_scan`, `no_checkout`, `fraud_confirmed`, `offline_sync`, `card_visual_check`, `face_1to1`, `appeal`, `hours_adjusted`, `kiosk_far_from_site` |
 | deviceId | string \| null | เครื่องที่ใช้ |
 | fraudReason | string \| null | |
 
@@ -241,10 +244,11 @@
 | studentId, classId, semesterId | |
 | activityId, activityName | null เมื่อปรับด้วยมือ |
 | points | คะแนน (ติดลบได้ เมื่อหักคืน) |
-| source | `attendance`, `ontime_bonus`, `streak_bonus`, `manual`, `reversal` |
+| source | `attendance`, `ontime_bonus`, `streak_bonus`, `manual`, `reversal`, `correction` (ส่วนต่างเมื่อแก้คะแนนกิจกรรมหลังส่งออกแล้ว) |
 | reason, createdAt, createdBy | ที่มา |
 | exportedBatchId, exportedAt | ชุดการส่งออกคะแนนพฤติกรรม (null = ยังไม่ส่ง) |
 | reversalOf | อ้างถึงรายการเดิมที่หักคืน |
+| revoked | true = รายการที่ส่งออกแล้วและถูกหักคืนไปแล้ว |
 
 รหัสเอกสารของคะแนนจากกิจกรรม: `<activityId>_<studentId>_<source>` (กันบันทึกซ้ำ)
 

@@ -32,6 +32,7 @@ export const POINT_SOURCE_LABEL = {
   streak_bonus: "โบนัสต่อเนื่อง",
   manual: "ครูปรับคะแนน",
   reversal: "หักคืน",
+  correction: "ปรับตามคะแนนกิจกรรมที่แก้ไข",
 };
 
 export const STATUS_LABEL = {
@@ -95,6 +96,7 @@ export const REQUEST_STATUS_LABEL = { pending: "รอพิจารณา", ap
 export const FLAG_LABEL = {
   shared_device: "เครื่องใช้ร่วมหลายรหัส",
   manual: "ครูบันทึกแทน",
+  backdated: "บันทึกย้อนหลัง",
   teacher_scan: "ครูสแกนบัตร",
   no_checkout: "ไม่เช็กเอาต์",
   fraud_confirmed: "ทุจริต (ยืนยันแล้ว)",

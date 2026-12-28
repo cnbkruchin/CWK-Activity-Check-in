@@ -681,6 +681,141 @@ describe("กลุ่มเป้าหมายและครูผู้ร�
   }, 120_000);
 });
 
+describe("แก้ไข เปิดอีกครั้ง และคัดลอกกิจกรรมที่ปิดแล้ว", () => {
+  const DAY = 86_400_000;
+  const iso = (ms) => new Date(ms).toISOString();
+  const get = async (path) => (await adb.doc(path).get()).data();
+  // ข้อมูลที่ฟอร์มส่งกลับมาทั้งชุด (เหมือนกดแก้ไขแล้วบันทึก)
+  const form = async (id, over = {}) => {
+    const a = await get(`activities/${id}`);
+    return {
+      id, name: a.name, type: a.type, description: a.description, semesterId: a.semesterId, start: iso(a.start.toMillis()), end: iso(a.end.toMillis()),
+      location: a.location, radiusM: a.radiusM, modes: a.modes, hours: a.hours, points: a.points, targetSpec: a.targetSpec ?? { classes: a.targets, students: a.targetStudents },
+      owners: a.owners ?? [a.owner], windows: a.windows, status: a.status, ...over,
+    };
+  };
+  const past = now - 3 * DAY;
+  let S;
+
+  beforeAll(async () => {
+    S = "2567-1";
+    await adb.doc(`semesters/${S}`).set({ year: 2567, term: 1, label: "ภาคเรียนที่ 1/2567", startDate: "2024-05-01", endDate: "2024-10-31", requiredHours: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 }, passPercent: 80, riskMarginHours: 1, status: "active" });
+    await adb.doc("classes/m4-1").set({ gradeLevel: 4, room: 1, studentCount: 4, advisors: [] });
+    for (let i = 1; i <= 4; i++) await seedStudent(`4000${i}`, "m4-1", i);
+    await seedActivity("ed1", { start: past, end: past + 60 * MIN, targets: ["m4-1"], hours: 2, semesterId: S });
+    // 40001 อยู่ครบ · 40002 ไม่เช็กเอาต์ · 40003 อยู่ไม่ครบเกณฑ์ · 40004 ไม่มา
+    const put = (sid, out, hours, points) =>
+      adb.doc(`activities/ed1/attendance/${sid}`).set({ studentId: sid, studentName: sid, classId: "m4-1", number: 1, semesterId: S, checkInAt: Timestamp.fromMillis(past), checkOutAt: out ? Timestamp.fromMillis(past + 60 * MIN) : null, onTime: true, late: false, hoursEarned: hours, pointsEarned: points, flags: [] });
+    await put("40001", true, 2, 5);
+    await put("40002", false, 0, 0);
+    await put("40003", true, 0, 5);
+    const ledger = (sid, over = {}) => adb.doc(`pointsLedger/ed1_${sid}_attendance`).set({ studentId: sid, classId: "m4-1", semesterId: S, activityId: "ed1", activityName: "กิจกรรม ed1", points: 5, source: "attendance", reason: "เข้าร่วมกิจกรรม", createdAt: Timestamp.now(), createdBy: "self", exportedBatchId: null, ...over });
+    await ledger("40001");
+    await ledger("40003", { exportedBatchId: "batch-1" });
+    await affairs.call("setActivityStatus", { id: "ed1", action: "close" });
+  }, 60_000);
+
+  it("แก้ชั่วโมงและคะแนนของกิจกรรมที่ปิดแล้ว ผลของนักเรียนปรับตาม โดยกิจกรรมยังปิดอยู่", async () => {
+    expect((await get(`results/${S}_40001`)).earnedHours).toBe(2);
+    await expectError(affairs.call("upsertActivity", await form("ed1", { hours: 3 })), /ระบุเหตุผล/);
+    await expectError(owner.call("upsertActivity", await form("ed1", { hours: 3, reason: "แก้ชั่วโมง" })), /ไม่มีสิทธิ์/);
+    await expectError(affairs.call("upsertActivity", await form("ed1", { status: "draft", reason: "แก้ชั่วโมง" })), /ฉบับร่างไม่ได้/);
+    const r = await affairs.call("upsertActivity", await form("ed1", { name: "อบรมคุณธรรม ม.4", hours: 3, points: 8, reason: "กรอกชั่วโมงผิด" }));
+    expect(r.recordsUpdated).toEqual({ hours: 1, points: 2 });
+    expect(await get("activities/ed1")).toMatchObject({ status: "closed", name: "อบรมคุณธรรม ม.4", hours: 3, points: 8, targets: ["m4-1"] });
+    expect(await get("activities/ed1/attendance/40001")).toMatchObject({ hoursEarned: 3, pointsEarned: 8 });
+    expect(await get("activities/ed1/attendance/40002")).toMatchObject({ hoursEarned: 0, flags: ["no_checkout"] });
+    expect(await get("activities/ed1/attendance/40003")).toMatchObject({ hoursEarned: 0, pointsEarned: 8 });
+    // ยังไม่ส่งออก: แก้รายการเดิม · ส่งออกแล้ว: รายการเดิมคงอยู่ เพิ่มเฉพาะส่วนต่างให้ส่งรอบหน้า
+    expect(await get("pointsLedger/ed1_40001_attendance")).toMatchObject({ points: 8, activityName: "อบรมคุณธรรม ม.4" });
+    expect(await get("pointsLedger/ed1_40003_attendance")).toMatchObject({ points: 5, exportedBatchId: "batch-1" });
+    const fix = await adb.collection("pointsLedger").where("studentId", "==", "40003").where("source", "==", "correction").get();
+    expect(fix.docs.map((d) => [d.get("points"), d.get("exportedBatchId")])).toEqual([[3, null]]);
+    expect(await get(`results/${S}_40001`)).toMatchObject({ earnedHours: 3, points: 8, status: "pass" });
+    expect((await get(`results/${S}_40003`)).points).toBe(8);
+    const logs = await adb.collection("auditLogs").where("target", "==", "activities/ed1").where("action", "==", "update_activity").get();
+    expect(logs.docs.map((d) => [d.get("reason"), d.get("before.hours"), d.get("after.hours")])).toEqual([["กรอกชั่วโมงผิด", 2, 3]]);
+  }, 60_000);
+
+  it("เปิดอีกครั้งหลังเลยเวลา: ครูบันทึกย้อนหลังได้ชั่วโมงครบ แล้วปิดใหม่", async () => {
+    await expectError(owner.call("setActivityStatus", { id: "ed1", action: "reopen", reason: "ลืมเช็กเอาต์", keepOpenDays: 1 }), /เฉพาะฝ่ายกิจการนักเรียน/);
+    await expectError(affairs.call("setActivityStatus", { id: "ed1", action: "reopen", keepOpenDays: 1 }), /ระบุเหตุผล/);
+    await expectError(affairs.call("setActivityStatus", { id: "ed1", action: "reopen", reason: "ลืมเช็กเอาต์" }), /เลยเวลาเช็กเอาต์.*เปลี่ยนวันเวลา/);
+    const r = await affairs.call("setActivityStatus", { id: "ed1", action: "reopen", reason: "ลืมเช็กเอาต์", keepOpenDays: 1 });
+    expect(r.reopenUntil).toBeGreaterThan(Date.now() + DAY - 1);
+    const a = await get("activities/ed1");
+    expect(a).toMatchObject({ status: "published", reopenedBy: "t-affairs" });
+    expect(a.closedAt).toBeUndefined();
+    expect(a.reopenUntil.toMillis()).toBe(r.reopenUntil);
+    expect((await get("activities/ed1/attendance/40002")).flags).toEqual([]);
+    // ครูผู้รับผิดชอบบันทึกแทนได้ เวลาที่บันทึกคือเวลาของกิจกรรม
+    await owner.call("teacherCheckIn", { activityId: "ed1", kind: "out", studentId: "40002", reason: "มือถือแบตหมด" });
+    expect(await get("activities/ed1/attendance/40002")).toMatchObject({ hoursEarned: 3, presencePercent: 100, flags: ["manual", "backdated"] });
+    await owner.call("teacherCheckIn", { activityId: "ed1", kind: "in", studentId: "40004", reason: "ลงชื่อในกระดาษ" });
+    await owner.call("teacherCheckIn", { activityId: "ed1", kind: "out", studentId: "40004", reason: "ลงชื่อในกระดาษ" });
+    const d4 = await get("activities/ed1/attendance/40004");
+    expect(d4).toMatchObject({ onTime: true, hoursEarned: 3 });
+    expect([d4.checkInAt.toMillis(), d4.checkOutAt.toMillis()]).toEqual([past, past + 60 * MIN]);
+    // ลบเช็กเอาต์ของคนที่ส่งออกคะแนนไปแล้ว หักคืนครั้งเดียว แล้วบันทึกใหม่ได้คะแนนครบ
+    await owner.call("editAttendance", { activityId: "ed1", studentId: "40003", action: "clear_out", reason: "บันทึกผิด" });
+    await owner.call("editAttendance", { activityId: "ed1", studentId: "40003", action: "clear_out", reason: "บันทึกผิด" });
+    expect((await get(`results/${S}_40003`)).points).toBe(0);
+    await owner.call("teacherCheckIn", { activityId: "ed1", kind: "out", studentId: "40003", reason: "ตรวจแล้วอยู่ครบ" });
+    const earned = await get("activities/ed1/attendance/40003");
+    expect(earned.hoursEarned).toBe(3);
+    await owner.call("setActivityStatus", { id: "ed1", action: "close" });
+    expect(await get("activities/ed1")).toMatchObject({ status: "closed", reopenUntil: null, actual: { checkedIn: 4, checkedOut: 4, completed: 4 } });
+    expect(await get(`results/${S}_40003`)).toMatchObject({ earnedHours: 3, points: earned.pointsEarned });
+  }, 60_000);
+
+  it("แก้แล้วเปิดอีกครั้งเป็นวันใหม่ และคงรายชื่อเดิมเมื่อแก้โดยไม่เปิด", async () => {
+    await adb.doc("activities/ed1").update({ "windows.extendOutMin": 60, targetGroupNames: { gone: "กลุ่มที่ลบแล้ว" }, targetSpec: { all: false, grades: [], classes: ["m4-1"], students: [], groups: ["gone"] }, owners: ["t-left"], ownerNames: ["ครูย้าย"], owner: "t-left" });
+    // กลุ่มถูกลบและครูย้ายไปแล้ว แต่ยังแก้ข้อมูลย้อนหลังได้
+    await affairs.call("upsertActivity", await form("ed1", { description: "เพิ่มรายละเอียด", reason: "เพิ่มรายละเอียด" }));
+    expect(await get("activities/ed1")).toMatchObject({ status: "closed", description: "เพิ่มรายละเอียด", targets: ["m4-1"], ownerNames: ["ครูย้าย"] });
+    const next = { status: "published", targetSpec: { classes: ["m4-1"] }, owners: ["t-owner"], reason: "จัดรอบเก็บตก" };
+    await expectError(affairs.call("upsertActivity", await form("ed1", { ...next, owners: ["t-left"] })), /ไม่พบครูผู้รับผิดชอบ ครูย้าย/);
+    await expectError(affairs.call("upsertActivity", await form("ed1", next)), /เลยเวลาเช็กเอาต์/);
+    const start = now + 2 * DAY;
+    await affairs.call("upsertActivity", await form("ed1", { ...next, start: iso(start), end: iso(start + 60 * MIN) }));
+    const a = await get("activities/ed1");
+    expect(a).toMatchObject({ status: "published", reopenUntil: null, owners: ["t-owner"], windows: { extendOutMin: 0 } });
+    expect(a.windowEnd.toMillis()).toBe(start + 90 * MIN);
+    expect((await get("activities/ed1/attendance/40001")).hoursEarned).toBe(3); // คนที่เข้าร่วมแล้วยังนับอยู่
+    const logs = await adb.collection("auditLogs").where("target", "==", "activities/ed1").where("action", "==", "activity_reopen").get();
+    expect(logs.size).toBe(2);
+  }, 60_000);
+
+  it("ย้ายภาคเรียนของกิจกรรมที่ปิดแล้ว ชั่วโมงย้ายตามไปด้วย", async () => {
+    await affairs.call("setActivityStatus", { id: "ed1", action: "close" });
+    await affairs.call("upsertActivity", await form("ed1", { semesterId: SEM, reason: "เลือกภาคเรียนผิด" }));
+    expect((await get(`results/${S}_40001`)).earnedHours).toBe(0);
+    expect(await get(`results/${SEM}_40001`)).toMatchObject({ earnedHours: 3, points: 8 });
+    expect((await get("activities/ed1/attendance/40001")).semesterId).toBe(SEM);
+  }, 60_000);
+
+  it("ยกเลิกแล้วเปิดอีกครั้ง และคัดลอกเป็นกิจกรรมใหม่ที่ไม่มีข้อมูลเดิมติดมา", async () => {
+    await expectError(affairs.call("setActivityStatus", { id: "ed1", action: "cancel", reason: "ฝนตก" }), /ยังไม่ปิด/);
+    const start = now + 3 * DAY;
+    const copy = await form("ed1", { id: undefined, start: iso(start), end: iso(start + 60 * MIN), status: "draft", copiedFrom: "ed1" });
+    const r = await affairs.call("upsertActivity", copy);
+    expect(r.id).not.toBe("ed1");
+    const a = await get(`activities/${r.id}`);
+    expect(a).toMatchObject({ status: "draft", copiedFrom: "ed1", photos: [], hours: 3, points: 8, targets: ["m4-1"] });
+    expect(a.actual).toBeUndefined();
+    expect((await adb.collection(`activities/${r.id}/attendance`).get()).size).toBe(0);
+    expect((await get(`activities/${r.id}/private/secrets`)).kioskPin).toMatch(/^\d{6}$/);
+
+    await affairs.call("setActivityStatus", { id: r.id, action: "publish" });
+    await affairs.call("setActivityStatus", { id: r.id, action: "cancel", reason: "ฝนตก" });
+    expect(await get(`activities/${r.id}`)).toMatchObject({ status: "cancelled", cancelReason: "ฝนตก" });
+    expect(await affairs.call("setActivityStatus", { id: r.id, action: "reopen", reason: "ฝนหยุดแล้ว" })).toEqual({ ok: true, reopenUntil: null });
+    const b = await get(`activities/${r.id}`);
+    expect(b.status).toBe("published");
+    expect(b.cancelReason).toBeUndefined();
+  }, 60_000);
+});
+
 describe("เกียรติบัตรและหนังสือขออนุญาตผู้ปกครอง", () => {
   const template = (o = {}) => ({
     name: "แบบมาตรฐาน",

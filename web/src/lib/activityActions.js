@@ -1,4 +1,4 @@
-// เปิดอีกครั้ง / ยกเลิกกิจกรรม (ใช้ร่วมกันในหน้ารายการและหน้าติดตามกิจกรรม)
+// เปิดอีกครั้ง / ยกเลิก / ลบกิจกรรม และล้างผลการเช็กอิน (ใช้ร่วมกันในหน้ารายการและหน้าติดตามกิจกรรม)
 import { call, errorText } from "./api";
 import { askForm, askReason, reasonField } from "./dialog";
 import { state } from "./state";
@@ -6,6 +6,7 @@ import { serverNow, thaiDateTime, thaiTime } from "./time";
 import { toast } from "./toast";
 import { windowTimes } from "./windows";
 import { keepOpenOptions } from "./activityForm";
+import { hasRecords, purgeFields, purgeMessage, purgeReason } from "./activityPurge";
 
 /** เลยเวลาเช็กอินและเช็กเอาต์ของกิจกรรมแล้ว */
 export function windowOver(a, now = serverNow()) {
@@ -50,3 +51,28 @@ export async function cancelActivity(a) {
     return false;
   }
 }
+
+async function purge(a, what, { title, okText, doneText }) {
+  try {
+    const found = await call("purgeActivity", { id: a.id, what, preview: true });
+    if (what === "attendance" && !hasRecords(found)) {
+      toast("กิจกรรมนี้ยังไม่มีผลการเช็กอิน", "warn");
+      return false;
+    }
+    const v = await askForm(purgeMessage(what, a, found), purgeFields(found), { title, okText, danger: true });
+    if (!v) return false;
+    toast("กำลังลบและคำนวณผลใหม่ กรุณารอสักครู่", "info", 6000);
+    await call("purgeActivity", { id: a.id, what, reason: purgeReason(v), checkedIn: found.checkedIn }, { timeout: 540_000 });
+    toast(doneText, "ok", 6000);
+    return true;
+  } catch (e) {
+    toast(errorText(e), "bad", 8000);
+    return false;
+  }
+}
+
+/** ลบกิจกรรมพร้อมข้อมูลที่ผูกอยู่ทั้งหมด (ทดสอบ/ลงซ้ำ) → true เมื่อสำเร็จ */
+export const deleteActivity = (a) => purge(a, "activity", { title: "ลบกิจกรรมนี้?", okText: "ลบกิจกรรม", doneText: "ลบกิจกรรมแล้ว" });
+
+/** ล้างผลการเช็กอินทั้งกิจกรรม โดยกิจกรรมยังอยู่ → true เมื่อสำเร็จ */
+export const clearAttendance = (a) => purge(a, "attendance", { title: "ล้างผลการเช็กอินทั้งกิจกรรม?", okText: "ล้างผลการเช็กอิน", doneText: "ล้างผลการเช็กอินแล้ว" });

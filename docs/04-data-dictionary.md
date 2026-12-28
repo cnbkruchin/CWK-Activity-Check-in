@@ -129,7 +129,7 @@
 | status | `active` \| `closed` | ปัจจุบัน / ปิดภาคแล้ว |
 | finalizedAt, finalizedBy | Timestamp, teacherId | ประมวลผลปลายภาค |
 
-### `activities/{activityId}` (CF: `upsertActivity`, `setActivityStatus`, `extendActivity`, `setKioskOverride`)
+### `activities/{activityId}` (CF: `upsertActivity`, `setActivityStatus`, `extendActivity`, `setKioskOverride`, `purgeActivity`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
 | name, type, description | string | |
@@ -169,6 +169,9 @@
 | reopenedAt, reopenedBy | Timestamp, teacherId | เปิดอีกครั้งล่าสุด (เหตุผลอยู่ใน `auditLogs`) |
 | reopenUntil | Timestamp \| null | เปิดอีกครั้งหลังเลยเวลา: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้ว `autoCloseActivities` ปิดให้ (null = ปิดตามเวลาปกติ) |
 | copiedFrom | activityId | กิจกรรมต้นฉบับ (เมื่อสร้างด้วยการคัดลอก) |
+| attendanceClearedAt | Timestamp | ล้างผลการเช็กอินทั้งกิจกรรมครั้งล่าสุด (รายการออฟไลน์ของ iPad ที่บันทึกก่อนเวลานี้ไม่ถูกนำเข้า) |
+
+`purgeActivity` ลบเอกสารกิจกรรมพร้อม subcollection ทั้งหมด `leaves`, `appeals`, `pointsLedger` ของกิจกรรม และไฟล์รูป/ไฟล์แนบ · คะแนนที่ส่งออกแล้วคงรายการเดิม (`revoked`) คู่กับรายการ `reversal` · จำนวนที่ลบอยู่ใน `auditLogs` (`delete_activity`, `clear_attendance`)
 
 #### `activities/{id}/attendance/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ชนิด | ความหมาย |

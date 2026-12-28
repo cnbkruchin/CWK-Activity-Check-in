@@ -15,6 +15,8 @@ import { isTargeted, loadActivity, requireActivityManager, timesOf } from "../li
 import { logRejection, recordAttendance, revokeActivityPoints, type AttendanceDoc } from "../lib/attendance";
 import { writeAudit } from "../lib/audit";
 import { recomputeResults } from "../lib/results";
+import { rebuildStreaks } from "../lib/activityPurge";
+import { refreshActual } from "../lib/finalize";
 
 /** ข้อมูลประกอบการเช็กอิน: เวลาเซิร์ฟเวอร์ สถานะช่วงเวลา และสถานะของนักเรียน */
 export const getCheckInContext = onCall(callOpts(), async (req) => {
@@ -274,6 +276,8 @@ export const editAttendance = onCall(callOpts(), async (req) => {
     before: { checkInAt: before.checkInAt?.toMillis() ?? null, checkOutAt: before.checkOutAt?.toMillis() ?? null, hoursEarned: before.hoursEarned, flags: before.flags },
     after: action === "set_hours" ? { hoursEarned: d.hours } : { action },
   });
+  if (action === "clear_in" || action === "clear_out") await rebuildStreaks([studentId]);
+  if (a.status === "closed") await refreshActual(activityId, a);
   await recomputeResults(a.semesterId, { studentIds: [studentId] });
   return { ok: true };
 });

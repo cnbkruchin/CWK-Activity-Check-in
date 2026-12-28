@@ -1,4 +1,5 @@
 import { webcrypto } from "node:crypto";
+import { getStorage } from "firebase-admin/storage";
 import { beforeAll, describe, expect, it } from "vitest";
 import releases from "../../web/src/releases.json";
 import {
@@ -410,6 +411,14 @@ describe("iPad ส่วนกลาง (รูปแบบ D)", () => {
     const forged = await kiosk.call("kioskSubmit", { items: [{ ...item, id: "item-0002-bbbb", sig }] });
     expect(forged.results[0].code).toBe("bad_signature");
 
+    // ล้างผลการเช็กอินแล้ว: รายการออฟไลน์ที่ค้างในเครื่องจากก่อนล้าง ต้องไม่กลับเข้ามา
+    const late = { ...item, id: "item-0003-cccc", at: Date.now() - MIN, offline: true };
+    const lateSig = Buffer.from(await webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, new TextEncoder().encode([late.id, late.activityId, late.studentId, late.kind, late.method, late.descriptor, late.cardToken, late.at, 1].join("|")))).toString("base64url");
+    await adb.doc("activities/act-out").update({ attendanceClearedAt: Timestamp.now() });
+    const stale = await kiosk.call("kioskSubmit", { items: [{ ...late, sig: lateSig }] });
+    expect(stale.results[0]).toMatchObject({ ok: false, code: "failed-precondition", message: "ผลการเช็กอินช่วงนี้ถูกล้างไปแล้ว" });
+    await adb.doc("activities/act-out").update({ attendanceClearedAt: null });
+
     await affairs.call("revokeKiosk", { kioskId: created.kioskId, reason: "ทดสอบยกเลิก" });
     await expectError(kiosk.call("kioskOpenActivity", { activityId: "act-out", pin: "246810" }), /ถูกยกเลิก/);
   });
@@ -814,6 +823,113 @@ describe("แก้ไข เปิดอีกครั้ง และคั�
     const b = await get(`activities/${r.id}`);
     expect(b.status).toBe("published");
     expect(b.cancelReason).toBeUndefined();
+  }, 60_000);
+});
+
+describe("ลบกิจกรรม และล้างผลการเช็กอินทั้งกิจกรรม", () => {
+  const S = "2566-1";
+  const DAY = 86_400_000;
+  const past = now - 5 * DAY;
+  const get = async (path) => (await adb.doc(path).get()).data();
+  const ledgerOf = async (id) => (await adb.collection("pointsLedger").where("activityId", "==", id).get()).docs.map((d) => d.data());
+  const file = (path) => getStorage().bucket().file(path);
+  const put = async (id, sid, { exported = null, onTime = true, daysAgo = 5 } = {}) => {
+    const out = now - daysAgo * DAY + 60 * MIN;
+    await adb.doc(`activities/${id}/attendance/${sid}`).set({ studentId: sid, studentName: sid, classId: "m5-1", number: 1, semesterId: S, checkInAt: Timestamp.fromMillis(out - 60 * MIN), checkOutAt: Timestamp.fromMillis(out), mode: "D", modeOut: "D", onTime, late: !onTime, hoursEarned: 2, pointsEarned: 5, flags: [] });
+    await adb.doc(`pointsLedger/${id}_${sid}_attendance`).set({ studentId: sid, classId: "m5-1", semesterId: S, activityId: id, activityName: `กิจกรรม ${id}`, points: 5, source: "attendance", reason: "เข้าร่วมกิจกรรม", createdAt: Timestamp.now(), createdBy: "self", exportedBatchId: exported });
+  };
+
+  beforeAll(async () => {
+    await adb.doc(`semesters/${S}`).set({ year: 2566, term: 1, label: "ภาคเรียนที่ 1/2566", startDate: "2023-05-01", endDate: "2023-10-31", requiredHours: { 5: 3 }, passPercent: 80, riskMarginHours: 1, status: "active" });
+    await adb.doc("classes/m5-1").set({ gradeLevel: 5, room: 1, studentCount: 3, advisors: [] });
+    for (let i = 1; i <= 3; i++) await seedStudent(`5000${i}`, "m5-1", i);
+    const opts = { start: past, end: past + 60 * MIN, targets: ["m5-1"], semesterId: S };
+    for (const id of ["real", "dup"]) await seedActivity(id, opts);
+    await adb.doc("activities/dup").update({ name: "กิจกรรม real" }); // ลงซ้ำ: ชื่อและวันเดียวกัน
+    await put("real", "50001");
+    await put("dup", "50001", { daysAgo: 4 });
+    await put("dup", "50002", { exported: "batch-9", daysAgo: 4 });
+    await adb.doc("students/50001").update({ onTimeStreak: 2 });
+    await file("activities/dup/photos/a.jpg").save("x");
+    await file("leaves/50003/note.jpg").save("x");
+    await file("leaves/50001/other.jpg").save("x");
+    await adb.doc("activities/dup").update({ photos: ["activities/dup/photos/a.jpg"] });
+    const req = { studentId: "50003", classId: "m5-1", activityId: "dup", activityName: "กิจกรรม real", semesterId: S, createdAt: Timestamp.now() };
+    await adb.doc("leaves/lv-dup").set({ ...req, status: "approved", attachmentPath: "leaves/50003/note.jpg" });
+    await adb.doc("leaves/lv-real").set({ ...req, activityId: "real", status: "pending", attachmentPath: null });
+    // หลักฐานอ้างไฟล์ของคนอื่น: ลบคำร้องได้ แต่ห้ามลบไฟล์นั้น
+    await adb.doc("appeals/ap-dup").set({ ...req, status: "pending", evidencePath: "leaves/50001/other.jpg" });
+    for (const id of ["real", "dup"]) await affairs.call("setActivityStatus", { id, action: "close" });
+  }, 60_000);
+
+  it("ดูก่อนลบ: บอกจำนวนข้อมูลและกิจกรรมที่ลงซ้ำ โดยยังไม่ลบอะไร และลบได้เฉพาะฝ่ายกิจการฯ/ผู้ดูแลระบบ", async () => {
+    for (const what of ["activity", "attendance"]) await expectError(owner.call("purgeActivity", { id: "dup", what, preview: true }), /ไม่มีสิทธิ์/);
+    await expectError(student.call("purgeActivity", { id: "dup", what: "activity", checkedIn: 2, reason: "ทดสอบ" }), /./);
+    const r = await affairs.call("purgeActivity", { id: "dup", what: "activity", preview: true });
+    expect(r).toEqual({ checkedIn: 2, scored: 2, exported: 1, leaves: 1, appeals: 1, photos: 1, twins: [{ start: past, status: "closed", checkedIn: 1 }] });
+    await expectError(affairs.call("purgeActivity", { id: "dup", what: "activity", checkedIn: 2 }), /เหตุผล/);
+    await expectError(affairs.call("purgeActivity", { id: "dup", what: "activity", checkedIn: 1, reason: "ลงกิจกรรมซ้ำ" }), /ตอนนี้มีคนเช็กอิน 2 คน/);
+    await expectError(affairs.call("purgeActivity", { id: "dup", what: "all", checkedIn: 2, reason: "ลงกิจกรรมซ้ำ" }), /คำสั่ง/);
+    expect((await get("activities/dup")).status).toBe("closed");
+    expect((await get(`results/${S}_50001`))).toMatchObject({ earnedHours: 4, points: 10 });
+  }, 60_000);
+
+  it("ลบกิจกรรมที่ลงซ้ำ: ข้อมูลที่ผูกอยู่หายครบ ผลของนักเรียนคำนวณใหม่ กิจกรรมจริงไม่ถูกแตะ", async () => {
+    await affairs.call("purgeActivity", { id: "dup", what: "activity", checkedIn: 2, reason: "ลงกิจกรรมซ้ำ" });
+    expect(await get("activities/dup")).toBeUndefined();
+    for (const sub of ["attendance", "private", "rejections"]) expect((await adb.collection(`activities/dup/${sub}`).get()).size).toBe(0);
+    expect(await get("leaves/lv-dup")).toBeUndefined();
+    expect(await get("appeals/ap-dup")).toBeUndefined();
+    const exists = async (p) => (await file(p).exists())[0];
+    expect([await exists("activities/dup/photos/a.jpg"), await exists("leaves/50003/note.jpg"), await exists("leaves/50001/other.jpg")]).toEqual([false, false, true]);
+    // ยังไม่ส่งออก: หายไปเลย · ส่งออกแล้ว: เหลือรายการเดิมคู่กับรายการหักคืนที่รอส่งรอบหน้า
+    const left = await ledgerOf("dup");
+    expect(left.map((l) => [l.studentId, l.points, l.source, l.exportedBatchId]).sort((x, y) => x[1] - y[1])).toEqual([["50002", -5, "reversal", null], ["50002", 5, "attendance", "batch-9"]]);
+    expect(await get(`results/${S}_50001`)).toMatchObject({ earnedHours: 2, points: 5 });
+    expect(await get(`results/${S}_50002`)).toMatchObject({ earnedHours: 0, points: 0 });
+    expect((await get("students/50001")).onTimeStreak).toBe(1);
+    // กิจกรรมจริงอยู่ครบ และหน้าสรุปไม่นับรายการที่ลบ
+    expect(await get("activities/real/attendance/50001")).toMatchObject({ hoursEarned: 2 });
+    expect(await ledgerOf("real")).toHaveLength(1);
+    expect(await get("leaves/lv-real")).toBeDefined();
+    expect((await get(`summaries/sem_${S}`)).activities.map((x) => x.id)).toEqual(["real"]);
+    const log = (await adb.collection("auditLogs").where("action", "==", "delete_activity").get()).docs.map((d) => d.data());
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ target: "activities/dup", reason: "ลงกิจกรรมซ้ำ", before: { name: "กิจกรรม real", status: "closed", checkedIn: 2, exported: 1 } });
+    await expectError(affairs.call("purgeActivity", { id: "dup", what: "activity", checkedIn: 0, reason: "ลงกิจกรรมซ้ำ" }), /ไม่พบกิจกรรม/);
+  }, 60_000);
+
+  it("ล้างผลการเช็กอิน: กิจกรรมยังอยู่ สถิติเป็นศูนย์ แล้วบันทึกใหม่ได้คะแนนครบ", async () => {
+    await put("real", "50002");
+    await affairs.call("editAttendance", { activityId: "real", studentId: "50002", action: "clear_in", reason: "บันทึกผิดคน" });
+    expect((await get("activities/real")).actual).toMatchObject({ checkedIn: 1, perClass: { "m5-1": { e: 3, a: 1 } } }); // ลบรายคนหลังปิด สถิติปรับตาม
+    await affairs.call("purgeActivity", { id: "real", what: "attendance", checkedIn: 1, reason: "ทดสอบระบบ" });
+    const a = await get("activities/real");
+    expect(a).toMatchObject({ status: "closed", actual: { checkedIn: 0, completed: 0 } });
+    expect(Math.abs(a.attendanceClearedAt.toMillis() - Date.now())).toBeLessThan(MIN);
+    expect((await adb.collection("activities/real/attendance").get()).size).toBe(0);
+    expect(await ledgerOf("real")).toEqual([]);
+    expect(await get("leaves/lv-real")).toBeDefined();
+    expect((await get("activities/real/private/secrets")).kioskPin).toBe("246810");
+    expect(await get(`results/${S}_50001`)).toMatchObject({ earnedHours: 0, points: 0 });
+    expect((await get("students/50001")).onTimeStreak).toBe(0);
+    await affairs.call("setActivityStatus", { id: "real", action: "reopen", reason: "เช็กอินจริง", keepOpenDays: 1 });
+    for (const kind of ["in", "out"]) await affairs.call("teacherCheckIn", { activityId: "real", kind, studentId: "50001", reason: "ลงชื่อในกระดาษ" });
+    expect(await get("activities/real/attendance/50001")).toMatchObject({ hoursEarned: 2 });
+    expect((await ledgerOf("real")).map((l) => l.source)).toContain("attendance");
+  }, 60_000);
+
+  it("ลบไม่เสร็จแล้วสั่งลบซ้ำ ทำต่อจนครบ และลบฉบับร่างได้", async () => {
+    // จำลองการหยุดกลางทาง: ลบการเข้าร่วมไปแล้ว แต่คะแนนยังค้าง
+    await adb.recursiveDelete(adb.collection("activities/real/attendance"));
+    await adb.doc("activities/real").update({ status: "cancelled" });
+    await affairs.call("purgeActivity", { id: "real", what: "activity", checkedIn: 0, reason: "ทดสอบระบบ" });
+    expect(await get("activities/real")).toBeUndefined();
+    expect(await ledgerOf("real")).toEqual([]);
+    expect(await get(`results/${S}_50001`)).toMatchObject({ earnedHours: 0, points: 0 });
+    await seedActivity("draft1", { start: now + DAY, end: now + DAY + 60 * MIN, status: "draft", targets: ["m5-1"], semesterId: S });
+    await affairs.call("purgeActivity", { id: "draft1", what: "activity", checkedIn: 0, reason: "ทดสอบระบบ" });
+    expect(await get("activities/draft1")).toBeUndefined();
   }, 60_000);
 });
 

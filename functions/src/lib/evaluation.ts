@@ -246,3 +246,13 @@ export function attendancePoints(opts: {
   }
   return { entries, newStreak };
 }
+
+/** จำนวนครั้งที่ตรงเวลาต่อเนื่อง นับใหม่จากประวัติการเช็กเอาต์ที่เหลืออยู่ (ใช้หลังลบผลการเช็กอิน) */
+export function onTimeStreakOf(records: { outAt: number; onTime: boolean; fraud: boolean }[]): number {
+  let n = 0;
+  for (const r of [...records].sort((x, y) => y.outAt - x.outAt)) {
+    if (!r.onTime || r.fraud) break;
+    n++;
+  }
+  return n;
+}

@@ -170,6 +170,7 @@ let syncTimer = null;
 let beatTimer = null;
 let clock = null;
 let unsubs = [];
+let stopActivity = () => {};
 let gallery = [];
 let liveness = null;
 let lastDescriptor = null;
@@ -296,6 +297,7 @@ async function openActivity() {
 
 // ---------- หน้างาน ----------
 async function enterRun(p) {
+  let clearedAt = p.serverNow ?? 0;
   pkg.value = p;
   gallery = [];
   for (const s of p.students) for (const d of s.d) gallery.push({ sid: s.sid, vec: fromBase64(d) });
@@ -306,11 +308,23 @@ async function enterRun(p) {
   } catch {
     /* ไม่รองรับ */
   }
+  stopActivity(); // กิจกรรมก่อนหน้าถูกปิดหรือลบภายหลัง ต้องไม่ทำให้กิจกรรมนี้หลุด
   unsubs.push(
-    onSnapshot(doc(db, `activities/${p.activity.id}`), (snap) => {
+    (stopActivity = onSnapshot(doc(db, `activities/${p.activity.id}`), (snap) => {
+      if (!snap.exists()) {
+        // ออฟไลน์และไม่มีข้อมูลในเครื่อง ไม่ได้แปลว่าถูกลบ
+        if (!snap.metadata.fromCache) leaveRun("กิจกรรมนี้ถูกลบแล้ว ลบข้อมูลใบหน้าออกจากเครื่องเรียบร้อย");
+        return;
+      }
+      // ล้างผลการเช็กอินแล้ว: ให้คนที่เคยเช็กอินที่เครื่องนี้เช็กอินใหม่ได้
+      const cleared = snap.get("attendanceClearedAt")?.toMillis() ?? 0;
+      if (cleared > clearedAt) {
+        clearedAt = cleared;
+        done.clear();
+      }
       const st = snap.get("status");
       if (st === "closed" || st === "cancelled") leaveRun("กิจกรรมถูกปิดแล้ว ลบข้อมูลใบหน้าออกจากเครื่องเรียบร้อย");
-    }),
+    })),
   );
   await loadFaceModels();
   stream = await openCamera(video.value, "user");
@@ -318,6 +332,7 @@ async function enterRun(p) {
 }
 
 async function leaveRun(message) {
+  stopActivity();
   stopCamera(stream);
   stream = null;
   clearTimeout(loopTimer);

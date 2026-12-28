@@ -12,7 +12,7 @@ import { dateKey } from "./time";
 type Edited = Pick<ActivityDoc, "name" | "semesterId" | "hours" | "points">;
 
 /** เขียนหลายรายการเป็นชุด ชุดละไม่เกิน 400 */
-function writer() {
+export function writer() {
   let batch = db.batch();
   let n = 0;
   return {

@@ -106,7 +106,7 @@ onMounted(async () => {
   rememberVersion();
   await Promise.all([
     fetchLatest().then((v) => (latest.value = v)),
-    call("serverTime", {}, { timeout: 15_000 }).then((r) => (serverVersion.value = r.version ?? null), () => undefined),
+    call("serverTime", {}, { timeout: 10_000 }).then((r) => (serverVersion.value = r.version ?? null), () => undefined),
   ]);
   checking.value = false;
 });

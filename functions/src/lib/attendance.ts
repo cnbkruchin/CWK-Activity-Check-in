@@ -1,4 +1,4 @@
-import type { Timestamp } from "firebase-admin/firestore";
+import type { DocumentSnapshot, Timestamp, WriteBatch } from "firebase-admin/firestore";
 import { db, FieldValue, Timestamp as Ts } from "./firebase";
 import { fail } from "./errors";
 import type { ActivityDoc } from "./activity";
@@ -91,7 +91,9 @@ export async function recordAttendance(r: RecordInput): Promise<RecordResult> {
   const basePoints = r.activity.points ?? r.settings.points.perActivity;
 
   return db.runTransaction(async (tx) => {
-    const [attSnap, stuSnap] = await Promise.all([tx.get(attRef), tx.get(stuRef)]);
+    const [attSnap, stuSnap, actSnap] = await Promise.all([tx.get(attRef), tx.get(stuRef), tx.get(db.doc(`activities/${r.activityId}`))]);
+    // กิจกรรมอาจถูกยกเลิกหรือกำลังถูกลบหลังจากเริ่มคำสั่งนี้
+    if (!actSnap.exists || actSnap.get("status") === "cancelled") fail("failed-precondition", "กิจกรรมนี้ถูกยกเลิกหรือลบไปแล้ว");
     const att = attSnap.exists ? (attSnap.data() as AttendanceDoc) : null;
 
     if (r.kind === "in") {
@@ -223,10 +225,30 @@ export async function logRejection(
 }
 
 /**
- * ลบ/ย้อนคะแนนของกิจกรรม
+ * ย้อนคะแนน 1 รายการ
  * ถ้าส่งออกไประบบพฤติกรรมแล้ว ให้เก็บรายการเดิมไว้ (revoked) และเพิ่มรายการหักคืนแทน
  * รายการเดิมย้ายไปรหัสใหม่ เพื่อให้เช็กเอาต์ใหม่ได้คะแนนครบ และหักคืนซ้ำไม่ได้
  */
+export function revokeRow(batch: WriteBatch, snap: DocumentSnapshot, actor: string, reason: string): void {
+  if (snap.get("exportedBatchId")) {
+    const col = db.collection("pointsLedger");
+    const kept = col.doc();
+    batch.set(kept, { ...snap.data(), revoked: true });
+    batch.set(col.doc(), {
+      ...snap.data(),
+      points: -((snap.get("points") as number) ?? 0),
+      source: "reversal",
+      reason: `หักคืน: ${reason}`,
+      reversalOf: kept.id,
+      createdAt: FieldValue.serverTimestamp(),
+      createdBy: actor,
+      exportedBatchId: null,
+    });
+  }
+  batch.delete(snap.ref);
+}
+
+/** ลบ/ย้อนคะแนนของนักเรียน 1 คนในกิจกรรม */
 export async function revokeActivityPoints(
   activityId: string,
   studentId: string,
@@ -239,23 +261,8 @@ export async function revokeActivityPoints(
   const batch = db.batch();
   let revoked = 0;
   for (const snap of [...main.filter((x) => x.exists), ...fixes.docs.filter((x) => x.get("revoked") !== true)]) {
-    const pts = (snap.get("points") as number) ?? 0;
-    revoked += pts;
-    if (snap.get("exportedBatchId")) {
-      const kept = col.doc();
-      batch.set(kept, { ...snap.data(), revoked: true });
-      batch.set(col.doc(), {
-        ...snap.data(),
-        points: -pts,
-        source: "reversal",
-        reason: `หักคืน: ${reason}`,
-        reversalOf: kept.id,
-        createdAt: FieldValue.serverTimestamp(),
-        createdBy: actor,
-        exportedBatchId: null,
-      });
-    }
-    batch.delete(snap.ref);
+    revoked += (snap.get("points") as number) ?? 0;
+    revokeRow(batch, snap, actor, reason);
   }
   await batch.commit();
   return revoked;

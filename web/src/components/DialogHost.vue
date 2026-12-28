@@ -65,7 +65,7 @@ function trap(e) {
 </script>
 
 <style scoped>
-.dialog { width: min(94vw, 440px); gap: 12px; }
+.dialog { width: min(100%, 440px); gap: 12px; }
 .dialog h2 { margin: 0; }
 .message { margin: 0; white-space: pre-line; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }

@@ -63,6 +63,7 @@ const routes = [
   { path: "/t/admin/settings", component: () => import("./views/admin/Settings.vue"), meta: { roles: ADMIN, title: "ตั้งค่าระบบ", busy: true } },
   { path: "/t/admin/sessions", component: () => import("./views/admin/Sessions.vue"), meta: { roles: ADMIN, title: "เครื่องที่เข้าสู่ระบบ" } },
   { path: "/t/admin/audit", component: () => import("./views/admin/Audit.vue"), meta: { roles: ADMIN, title: "ประวัติการใช้งานระบบ" } },
+  { path: "/t/admin/activities", component: () => import("./views/admin/ActivityData.vue"), meta: { roles: ADMIN, title: "ข้อมูลกิจกรรม" } },
   { path: "/t/admin/export", component: () => import("./views/admin/BehaviorExport.vue"), meta: { roles: ADMIN, title: "ส่งออกคะแนนพฤติกรรม" } },
 
   { path: "/:pathMatch(.*)*", redirect: "/" },

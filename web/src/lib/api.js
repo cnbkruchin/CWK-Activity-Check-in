@@ -27,13 +27,19 @@ function thaiMessage(e) {
   return GENERIC[code] ?? "ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 }
 
-/** เรียก Callable Function */
+/** เรียก Callable Function · timeout นับรวมขั้นตรวจความปลอดภัย (App Check) ที่ SDK ไม่จับเวลาให้ */
 export async function call(name, data = {}, { timeout = 120_000 } = {}) {
+  let timer;
+  const tooLong = new Promise((_, reject) => {
+    timer = setTimeout(() => reject({ code: "functions/deadline-exceeded" }), timeout);
+  });
   try {
-    const res = await httpsCallable(functions, name, { timeout })(data);
+    const res = await Promise.race([httpsCallable(functions, name, { timeout })(data), tooLong]);
     return res.data;
   } catch (e) {
     throw new ApiError(thaiMessage(e), e?.code ?? "unknown", e?.details);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

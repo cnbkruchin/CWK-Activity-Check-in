@@ -23,6 +23,7 @@
     <article v-for="a in filtered" :key="a.id" class="card">
       <div class="row between">
         <h3><RouterLink :to="`/t/activities/${a.id}`">{{ a.name }}</RouterLink></h3>
+        <span v-if="isAffairs && dups.has(a.id)" class="badge warn dup">อาจลงซ้ำ</span>
         <span class="badge" :class="{ ok: a.status === 'published', info: a.status === 'draft', bad: a.status === 'cancelled' }">{{ ACTIVITY_STATUS_LABEL[a.status] }}</span>
       </div>
       <p class="small muted">
@@ -35,8 +36,9 @@
         <RouterLink v-if="a.status === 'published' && a.modes?.includes('A') && canManage(a)" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
         <template v-if="isAffairs">
           <RouterLink class="btn sm" :to="`/t/activities/${a.id}/edit`">แก้ไข</RouterLink>
-          <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busyId === a.id" @click="reopen(a)">เปิดอีกครั้ง</button>
+          <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busyId === a.id" @click="act(a, reopenActivity)">เปิดอีกครั้ง</button>
           <RouterLink class="btn sm" :to="{ path: '/t/activities/new', query: { from: a.id } }">คัดลอก</RouterLink>
+          <button class="btn sm ghost remove" type="button" :disabled="busyId === a.id" :aria-label="`ลบกิจกรรม ${a.name}`" @click="act(a, deleteActivity)">ลบ</button>
         </template>
       </div>
     </article>
@@ -54,7 +56,8 @@ import { allSemesters } from "../../lib/semester";
 import { ACTIVITY_STATUS_LABEL, classLabel } from "../../lib/labels";
 import { fmtNum, thaiTime, thaiWeekday } from "../../lib/time";
 import { isEnded } from "../../lib/activityForm";
-import { reopenActivity } from "../../lib/activityActions";
+import { deleteActivity, reopenActivity } from "../../lib/activityActions";
+import { duplicateIds } from "../../lib/activityPurge";
 
 const isAffairs = computed(() => hasRole("affairs"));
 const seesAll = computed(() => hasRole("affairs", "executive"));
@@ -78,6 +81,8 @@ const filtered = computed(() =>
   list.value.filter((a) => (!status.value || a.status === status.value) && (!mineOnly.value || ownsActivity(a))),
 );
 
+const dups = computed(() => duplicateIds(list.value));
+
 async function load() {
   if (!semesterId.value) return;
   loading.value = true;
@@ -90,9 +95,9 @@ async function load() {
   loading.value = false;
 }
 
-async function reopen(a) {
+async function act(a, action) {
   busyId.value = a.id;
-  if (await reopenActivity(a)) await load();
+  if (await action(a)) await load();
   busyId.value = "";
 }
 

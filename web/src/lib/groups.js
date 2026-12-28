@@ -54,7 +54,7 @@ export const GROUPS = {
     home: "/t/admin",
     icon: "shield",
     desc: "จัดการบัญชีผู้ใช้และตั้งค่าระบบ",
-    duties: ["จัดการบัญชีครู นักเรียน และ iPad", "ตั้งค่าระบบ ดูเครื่องที่เข้าสู่ระบบและประวัติการใช้งาน", "ส่งออกคะแนนพฤติกรรม"],
+    duties: ["จัดการบัญชีครู นักเรียน และ iPad", "ตั้งค่าระบบ ดูเครื่องที่เข้าสู่ระบบและประวัติการใช้งาน", "ส่งออกคะแนนพฤติกรรม และลบกิจกรรมทดสอบหรือที่ลงซ้ำ"],
   },
 };
 export const GROUP_IDS = Object.keys(GROUPS);
@@ -159,6 +159,7 @@ const NAV = {
     ["ระบบ", [
       item("/t/admin/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad" }),
       item("/t/admin/settings", "ตั้งค่าระบบ", "settings"),
+      item("/t/admin/activities", "ข้อมูลกิจกรรม", "calendar"),
       item("/t/admin/audit", "ประวัติการใช้งานระบบ", "history"),
       item("/t/admin/export", "ส่งออกคะแนนพฤติกรรม", "export"),
     ]],

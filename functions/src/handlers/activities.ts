@@ -1,22 +1,25 @@
 import { onCall } from "firebase-functions/v2/https";
 import { randomInt } from "node:crypto";
 import { APP_URL, callOpts, QR_SECRET } from "../config";
+import type { Transaction } from "firebase-admin/firestore";
 import { db, FieldValue, Timestamp } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
-import { getSettings, type WindowSettings } from "../lib/settings";
+import { getSettings, type AppSettings, type WindowSettings } from "../lib/settings";
 import { bool, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { isValidLatLng } from "../lib/geo";
 import { computeWindowTimes } from "../lib/windows";
 import { writeAudit } from "../lib/audit";
 import { sendToTopic } from "../lib/notify";
-import { loadActivity, requireActivityManager, type ActivityDoc, type CheckMode } from "../lib/activity";
-import { assignKiosks, availableKiosks, countTargets, planContext } from "../lib/kioskAssign";
+import { loadActivity, requireActivityManager, type ActivityDoc, type ActivityStatus, type CheckMode } from "../lib/activity";
+import { assignKiosks, availableKiosks, countTargets, planContext, type PlanContext } from "../lib/kioskAssign";
 import { currentSlot, signActivityToken } from "../lib/qr";
 import { finalizeActivity } from "../lib/finalize";
 import { thaiDateShort, thaiTime } from "../lib/time";
-import { isEmptySpec, MAX_SPEC_CLASSES, MAX_SPEC_STUDENTS, specFromLegacy } from "../lib/targetSpec";
-import { expandTargetSpec, readSpec, unknownStudentsMessage } from "../lib/targets";
+import { MAX_KEEP_OPEN_DAYS, planReopen, type ReopenPlan } from "../lib/activityEdit";
+import { clearNoCheckout, refreshAfterEdit, syncActivityRecords } from "../lib/activityRecords";
+import { describeSpec, isEmptySpec, MAX_SPEC_CLASSES, MAX_SPEC_STUDENTS, specFromLegacy } from "../lib/targetSpec";
+import { expandTargetSpec, readSpec, unknownStudentsMessage, type ExpandedTargets } from "../lib/targets";
 
 /** ครูผู้รับผิดชอบต่อกิจกรรมได้สูงสุด */
 const MAX_OWNERS = 10;
@@ -50,7 +53,7 @@ function newPin(): string {
  * คำนวณจำนวน iPad อัตโนมัติ และจองเครื่องว่างไม่ให้ชนกับกิจกรรมที่เวลาทับกัน
  * dryRun = true ใช้แสดงตัวอย่างแผน iPad ในฟอร์มโดยไม่บันทึก
  */
-export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (req) => {
+export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "512MiB" }), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const settings = await getSettings();
@@ -60,9 +63,10 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   const prevSnap = id ? await db.doc(`activities/${id}`).get() : null;
   if (id && !prevSnap?.exists) fail("not-found", "ไม่พบกิจกรรมที่ต้องการแก้ไข");
   const prev = prevSnap?.data() as ActivityDoc | undefined;
-  if (prev && (prev.status === "closed" || prev.status === "cancelled") && !dryRun) {
-    fail("failed-precondition", "กิจกรรมนี้ปิดหรือยกเลิกแล้ว ต้องเปิดใหม่ก่อนแก้ไข");
-  }
+  // กิจกรรมที่ปิด/ยกเลิกแล้ว: แก้ข้อมูลโดยคงสถานะเดิม หรือแก้แล้วเปิดอีกครั้ง (ต้องระบุเหตุผลทั้งสองแบบ)
+  const ended = prev?.status === "closed" || prev?.status === "cancelled";
+  const reason = str(d.reason, "เหตุผล", { optional: true, max: 300 });
+  if (ended && !dryRun && reason.length < 3) fail("invalid-argument", "กิจกรรมนี้ปิดหรือยกเลิกแล้ว กรุณาระบุเหตุผลของการแก้ไข");
 
   const name = str(d.name, "ชื่อกิจกรรม", { max: 150 });
   const type = str(d.type, "ประเภทกิจกรรม", { max: 60 });
@@ -110,8 +114,13 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   const overrideRaw = num(d.kioskCountOverride, "จำนวน iPad", { optional: true, min: 0, max: 50, int: true });
   const kioskCountOverride = Number.isNaN(overrideRaw) ? null : overrideRaw;
   const isRemedial = bool(d.isRemedial);
-  const status = oneOf(d.status ?? prev?.status ?? "draft", ["draft", "published"] as const, "สถานะ");
-  const windows = parseWindows(d.windows, settings.windows, prev?.windows);
+  if (ended && d.status === "draft") fail("failed-precondition", "กิจกรรมที่ปิดหรือยกเลิกแล้วเปลี่ยนเป็นฉบับร่างไม่ได้ เลือกคงสถานะเดิมหรือเปิดอีกครั้ง");
+  const status = oneOf<ActivityStatus>(d.status ?? prev?.status ?? "draft", ended && prev ? [prev.status, "published"] : ["draft", "published"], "สถานะ");
+  const reopening = ended && status === "published";
+  const rescheduled = !!prev && (prev.start.toMillis() !== start || prev.end.toMillis() !== end);
+  // เปิดอีกครั้งด้วยวันเวลาใหม่ = รอบใหม่ เวลาที่เคยขยายไว้ของรอบเดิมไม่ตามมาด้วย
+  const windows = parseWindows(d.windows, settings.windows, reopening && rescheduled ? undefined : prev?.windows);
+  const copiedFrom = str(d.copiedFrom, "กิจกรรมต้นฉบับ", { optional: true, pattern: RE.docId });
 
   const [semSnap, ...ownerSnaps] = await Promise.all([
     db.doc(`semesters/${semesterId}`).get(),
@@ -119,8 +128,17 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   ]);
   if (!semSnap.exists) fail("invalid-argument", "ไม่พบภาคเรียนที่เลือก");
   const ownerNames: string[] = [];
+  const prevOwners = prev?.owners ?? (prev?.owner ? [prev.owner] : []);
   for (const os of ownerSnaps) {
-    if (!os.exists || os.get("active") !== true) fail("invalid-argument", "ไม่พบครูผู้รับผิดชอบ หรือบัญชีถูกปิดใช้งาน");
+    // แก้ข้อมูลย้อนหลังโดยไม่เปิดใหม่ ครูคนเดิมที่ย้ายหรือปิดบัญชีแล้วยังเป็นชื่อผู้รับผิดชอบได้
+    if (ended && !reopening && prevOwners.includes(os.id)) {
+      ownerNames.push((os.get("name") as string | undefined) ?? prev?.ownerNames?.[prevOwners.indexOf(os.id)] ?? os.id);
+      continue;
+    }
+    if (!os.exists || os.get("active") !== true) {
+      const name = (os.get("name") as string | undefined) ?? prev?.ownerNames?.[prevOwners.indexOf(os.id)];
+      fail("invalid-argument", `ไม่พบครูผู้รับผิดชอบ${name ? ` ${name}` : ""} หรือบัญชีถูกปิดใช้งาน`);
+    }
     const od = os.data() as TeacherDoc;
     if (!od.roles.some((r) => ["activity_owner", "affairs", "admin"].includes(r))) {
       fail("invalid-argument", `${od.name} ยังไม่มีบทบาท 'ครูผู้รับผิดชอบกิจกรรม' กรุณาให้ผู้ดูแลระบบเพิ่มบทบาทก่อน`);
@@ -129,7 +147,21 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   }
   const owner = owners[0];
 
-  const expanded = await expandTargetSpec(targetSpec);
+  const prevSpec = !prev ? null : prev.targetSpec ? readSpec(prev.targetSpec, { allowGroups: true }) : specFromLegacy(prev.targets, prev.targetStudents);
+  // แก้ย้อนหลังโดยไม่ได้แตะกลุ่มเป้าหมาย ให้คงรายชื่อห้องและนักเรียนของวันนั้นไว้ (กลุ่มหรือห้องอาจเปลี่ยนไปแล้ว)
+  const keepTargets = !!prev && ended && !reopening && JSON.stringify(prevSpec) === JSON.stringify(targetSpec);
+  const expanded: ExpandedTargets =
+    prev && keepTargets
+      ? {
+          targets: prev.targets ?? [],
+          targetStudents: prev.targetStudents ?? [],
+          targetGrades: prev.targetGrades ?? [],
+          targetLabel: prev.targetLabel ?? describeSpec(targetSpec),
+          groupNames: prev.targetGroupNames ?? {},
+          unknownStudents: [],
+          missingGroups: [],
+        }
+      : await expandTargetSpec(targetSpec);
   if (expanded.unknownStudents.length) fail("invalid-argument", unknownStudentsMessage(expanded.unknownStudents));
   if (expanded.missingGroups.length) fail("invalid-argument", "ไม่พบกลุ่มนักเรียนที่เลือก (อาจถูกลบไปแล้ว)");
   const { targets, targetStudents } = expanded;
@@ -143,7 +175,8 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   const times = computeWindowTimes(start, end, { ...settings.windows, ...windows });
   const windowStart = times.checkInOpen;
   const windowEnd = Math.max(times.checkOutClose, times.checkInClose);
-  const targetCount = await countTargets(targets, targetStudents);
+  const reopen = reopening && !dryRun ? requireReopenPlan(windowEnd, d.keepOpenDays) : null;
+  const targetCount = prev && keepTargets ? prev.targetCount : await countTargets(targets, targetStudents);
   const draft = {
     start: Timestamp.fromMillis(start),
     end: Timestamp.fromMillis(end),
@@ -164,8 +197,12 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
   }
 
   const ref = id ? db.doc(`activities/${id}`) : db.collection("activities").doc();
+  const changed =
+    prev && prev.status !== "draft" ? await syncActivityRecords(ref.id, prev, { name, semesterId, hours, points }, settings, t.id) : { hours: 0, points: 0 };
+  // คงปิด/ยกเลิกไว้ตามเดิม ไม่ต้องจอง iPad ใหม่
+  const booking = !ended || reopening;
   const out = await db.runTransaction(async (tx) => {
-    const avail = await availableKiosks(tx, windowStart, windowEnd, ref.id);
+    const avail = booking ? await availableKiosks(tx, windowStart, windowEnd, ref.id) : [];
     const { plan, assigned } = assignKiosks({
       ctx: pctx,
       targetCount,
@@ -208,15 +245,15 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
       noPhones,
       kioskMethod,
       kioskSpare,
-      kioskCountAuto: plan.total,
       kioskCountOverride,
-      assignedKiosks: assigned,
-      kioskPlan: plan,
+      ...(booking ? { kioskCountAuto: plan.total, assignedKiosks: assigned, kioskPlan: plan } : {}),
       isRemedial,
+      ...(reopen ? reopenFields(reopen, t.id) : rescheduled && prev?.reopenUntil ? { reopenUntil: null } : {}),
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: t.id,
     };
     if (!prev) {
+      if (copiedFrom) doc.copiedFrom = copiedFrom;
       doc.photos = [];
       doc.createdAt = FieldValue.serverTimestamp();
       doc.createdBy = t.id;
@@ -233,18 +270,63 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 120 }), async (r
     actorName: t.data.name,
     action: prev ? "update_activity" : "create_activity",
     target: `activities/${ref.id}`,
-    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, hours: prev.hours, targets: prev.targets, owners: prev.owners ?? [prev.owner] } : undefined,
-    after: { name, start, end, status, hours, targets, targetLabel: expanded.targetLabel, owners, kioskCount: out.assigned.length },
+    reason,
+    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, semesterId: prev.semesterId, hours: prev.hours, points: prev.points, targets: prev.targets, owners: prevOwners } : undefined,
+    after: { name, start, end, status, semesterId, hours, points, targets, targetLabel: expanded.targetLabel, owners, kioskCount: booking ? out.assigned.length : (prev?.assignedKiosks ?? []).length, ...(copiedFrom && !prev ? { copiedFrom } : {}), ...(changed.hours || changed.points ? { recordsUpdated: changed } : {}) },
   });
-  if (status === "published" && prev?.status !== "published") {
+  if (reopen && prev) {
+    await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "activity_reopen", target: `activities/${ref.id}`, reason, before: { status: prev.status }, after: { until: reopen.until } });
+    await clearNoCheckout(ref.id);
+  }
+  if (prev && (reopening || prev.status === "closed" || changed.hours || changed.points)) await refreshAfterEdit(ref.id, prev);
+  if (status === "published" && prev?.status !== "published" && (!reopen || reopen.live)) {
     await notifyTargets(targets, {
-      title: `กิจกรรมใหม่: ${name}`,
+      title: `${reopen ? "เปิดกิจกรรมอีกครั้ง" : "กิจกรรมใหม่"}: ${name}`,
       body: `${thaiDateShort(start)} เวลา ${thaiTime(start)} ณ ${locationName || "จุดกิจกรรม"}`,
       link: "/s",
     });
   }
-  return { id: ref.id, plan: out.plan, assigned: out.assigned, targetCount };
+  return { id: ref.id, plan: booking ? out.plan : (prev?.kioskPlan ?? null), assigned: booking ? out.assigned : (prev?.assignedKiosks ?? []), targetCount, recordsUpdated: changed, ...(reopen ? { reopenUntil: reopen.until } : {}) };
 });
+
+/** เปิดกิจกรรมอีกครั้งได้ไหม: เลยเวลาแล้วต้องบอกว่าจะเปิดไว้ให้ครูบันทึกแทนกี่วัน ไม่เช่นนั้นระบบจะปิดซ้ำเอง */
+function requireReopenPlan(windowEnd: number, keepOpenDays: unknown): ReopenPlan {
+  const days = num(keepOpenDays, "จำนวนวันที่เปิดไว้", { optional: true, min: 0, max: MAX_KEEP_OPEN_DAYS, int: true });
+  const plan = planReopen(windowEnd, Date.now(), Number.isNaN(days) ? null : days);
+  if (!plan) {
+    fail(
+      "failed-precondition",
+      `เลยเวลาเช็กเอาต์ของกิจกรรมนี้แล้ว (${thaiDateShort(windowEnd)} ${thaiTime(windowEnd)}) กรุณาเปลี่ยนวันเวลา หรือเลือกเปิดไว้ให้ครูบันทึกแทน`,
+    );
+  }
+  return plan;
+}
+
+const reopenFields = (p: ReopenPlan, by: string) => ({
+  reopenedAt: FieldValue.serverTimestamp(),
+  reopenedBy: by,
+  reopenUntil: p.until === null ? null : Timestamp.fromMillis(p.until),
+  closedAt: FieldValue.delete(),
+  closedBy: FieldValue.delete(),
+  cancelledAt: FieldValue.delete(),
+  cancelReason: FieldValue.delete(),
+});
+
+/** จัดเครื่อง iPad ให้กิจกรรมที่มีอยู่แล้ว (ปรับจำนวนเครื่อง / เปิดอีกครั้ง) */
+async function kioskFields(tx: Transaction, id: string, a: ActivityDoc, pctx: PlanContext, settings: AppSettings, override: number | null) {
+  const r = assignKiosks({
+    ctx: pctx,
+    targetCount: a.targetCount,
+    settings,
+    method: a.kioskMethod,
+    spare: a.kioskSpare,
+    override,
+    enabled: a.modes.includes("D"),
+    available: await availableKiosks(tx, a.windowStart.toMillis(), a.windowEnd.toMillis(), id),
+    current: a.assignedKiosks ?? [],
+  });
+  return { ...r, fields: { kioskCountOverride: override, kioskCountAuto: r.plan.total, assignedKiosks: r.assigned, kioskPlan: r.plan } };
+}
 
 async function notifyTargets(classIds: string[], m: { title: string; body: string; link: string }) {
   await Promise.all(classIds.map((c) => sendToTopic(`class_${c}`, m)));
@@ -261,6 +343,7 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
   const t = await requireActivityManager(ctx, a);
   const isAffairs = t.roles.includes("affairs") || t.roles.includes("admin");
   const ref = db.doc(`activities/${id}`);
+  let reopenUntil: number | null | undefined;
 
   if (action === "publish") {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
@@ -276,18 +359,37 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
     });
   } else if (action === "close") {
     if (a.status !== "published") fail("failed-precondition", "ปิดได้เฉพาะกิจกรรมที่เผยแพร่อยู่");
-    await ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: t.id });
+    await ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: t.id, reopenUntil: null });
     await finalizeActivity(id);
   } else if (action === "cancel") {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
+    if (a.status !== "draft" && a.status !== "published") fail("failed-precondition", "ยกเลิกได้เฉพาะกิจกรรมที่ยังไม่ปิด");
     if (!reason) fail("invalid-argument", "กรุณาระบุเหตุผลการยกเลิก");
-    await ref.update({ status: "cancelled", assignedKiosks: [], cancelledAt: FieldValue.serverTimestamp(), cancelReason: reason });
-    await notifyTargets(a.targets, { title: `ยกเลิกกิจกรรม: ${a.name}`, body: reason, link: "/s" });
+    await ref.update({ status: "cancelled", assignedKiosks: [], cancelledAt: FieldValue.serverTimestamp(), cancelReason: reason, reopenUntil: null });
+    // ฉบับร่างนักเรียนยังไม่เคยเห็น ไม่ต้องแจ้ง
+    if (a.status === "published") await notifyTargets(a.targets, { title: `ยกเลิกกิจกรรม: ${a.name}`, body: reason, link: "/s" });
   } else {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
     if (a.status !== "closed" && a.status !== "cancelled") fail("failed-precondition", "เปิดใหม่ได้เฉพาะกิจกรรมที่ปิดหรือยกเลิกแล้ว");
     if (!reason) fail("invalid-argument", "กรุณาระบุเหตุผลการเปิดกิจกรรมใหม่");
-    await ref.update({ status: "published", reopenedAt: FieldValue.serverTimestamp() });
+    if (!(a.targets ?? []).length && !(a.targetStudents ?? []).length) fail("failed-precondition", "กิจกรรมนี้ยังไม่มีนักเรียนกลุ่มเป้าหมาย กรุณาแก้ไขกลุ่มเป้าหมายก่อนเปิดอีกครั้ง");
+    const plan = requireReopenPlan(a.windowEnd.toMillis(), d.keepOpenDays);
+    const settings = await getSettings();
+    const pctx = await planContext(a, settings);
+    await db.runTransaction(async (tx) => {
+      const k = await kioskFields(tx, id, a, pctx, settings, a.kioskCountOverride ?? null);
+      tx.update(ref, { status: "published", ...reopenFields(plan, t.id), ...k.fields, updatedAt: FieldValue.serverTimestamp(), updatedBy: t.id });
+    });
+    reopenUntil = plan.until;
+    await clearNoCheckout(id);
+    await refreshAfterEdit(id, a);
+    if (plan.live) {
+      await notifyTargets(a.targets, {
+        title: `เปิดกิจกรรมอีกครั้ง: ${a.name}`,
+        body: `${thaiDateShort(a.start.toMillis())} เวลา ${thaiTime(a.start.toMillis())}`,
+        link: "/s",
+      });
+    }
   }
   await writeAudit({
     actorUid: ctx.uid,
@@ -296,8 +398,9 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
     target: `activities/${id}`,
     reason,
     before: { status: a.status },
+    ...(reopenUntil === undefined ? {} : { after: { until: reopenUntil } }),
   });
-  return { ok: true };
+  return { ok: true, ...(reopenUntil === undefined ? {} : { reopenUntil }) };
 });
 
 /** ขยายเวลาปิดเช็กอิน/เช็กเอาต์ (ครูผู้รับผิดชอบ) */
@@ -354,25 +457,8 @@ export const setKioskOverride = onCall(callOpts(), async (req) => {
   const settings = await getSettings();
   const pctx = await planContext(a, settings);
   const out = await db.runTransaction(async (tx) => {
-    const avail = await availableKiosks(tx, a.windowStart.toMillis(), a.windowEnd.toMillis(), id);
-    const r = assignKiosks({
-      ctx: pctx,
-      targetCount: a.targetCount,
-      settings,
-      method: a.kioskMethod,
-      spare: a.kioskSpare,
-      override,
-      enabled: a.modes.includes("D"),
-      available: avail,
-      current: a.assignedKiosks ?? [],
-    });
-    tx.update(db.doc(`activities/${id}`), {
-      kioskCountOverride: override,
-      kioskCountAuto: r.plan.total,
-      assignedKiosks: r.assigned,
-      kioskPlan: r.plan,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    const r = await kioskFields(tx, id, a, pctx, settings, override);
+    tx.update(db.doc(`activities/${id}`), { ...r.fields, updatedAt: FieldValue.serverTimestamp() });
     return r;
   });
   await writeAudit({

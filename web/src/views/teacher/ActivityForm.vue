@@ -1,6 +1,17 @@
 <template>
   <main class="container narrow">
-    <h1>{{ id ? "แก้ไขกิจกรรม" : "สร้างกิจกรรม" }}</h1>
+    <h1>{{ id ? "แก้ไขกิจกรรม" : from ? "คัดลอกกิจกรรม" : "สร้างกิจกรรม" }}</h1>
+    <div v-if="ready && from" class="alert info">
+      คัดลอกจาก <strong>{{ source.name }}</strong> ({{ thaiDateShort(source.start) }}) · <strong>เลือกวันที่ใหม่</strong> แล้วตรวจข้อมูลก่อนบันทึก
+      <br /><span class="small">ไม่คัดลอกรายชื่อผู้เข้าร่วม รูป และ PIN ของ iPad · กิจกรรมเดิมไม่เปลี่ยน</span>
+    </div>
+    <div v-else-if="ready && ended" class="alert warn">
+      กิจกรรมนี้<strong>{{ ACTIVITY_STATUS_LABEL[source.status] }}</strong><template v-if="source.actual?.checkedIn"> มีนักเรียนเช็กอินแล้ว {{ source.actual.checkedIn }} คน</template>
+      <br /><span class="small">แก้ชั่วโมงหรือคะแนน ระบบปรับให้คนที่เข้าร่วมครบแล้วและคำนวณผลใหม่ · แก้วันเวลาไม่เปลี่ยนเวลาเช็กอินที่บันทึกไว้</span>
+    </div>
+    <p v-if="ready && notes.length" class="alert warn">
+      <template v-for="(n, i) in notes" :key="n"><br v-if="i" />{{ n }}</template>
+    </p>
     <div v-if="!ready" class="card"><div class="skeleton tall"></div></div>
     <form v-show="ready" class="stack" @submit.prevent="save">
       <section class="card stack">
@@ -59,6 +70,10 @@
         <TargetPicker v-model="f.spec" :classes="classes" :groups="groups" />
         <div class="alert" :class="targetSummaryClass">
           <template v-if="isEmptySpec(f.spec)">ยังไม่ได้เลือกกลุ่มเป้าหมาย</template>
+          <template v-else-if="keepsTargets">
+            <strong>{{ describeSpec(f.spec, groupNames) }}</strong><br />
+            <span class="small">คงรายชื่อเดิมของกิจกรรม <strong>{{ source.targetCount ?? 0 }}</strong> คน (ไม่เปลี่ยนตามการย้ายห้องหรือแก้กลุ่มภายหลัง)</span>
+          </template>
           <template v-else>
             <strong>{{ describeSpec(f.spec, groupNames) }}</strong><br />
             <span v-if="previewing" class="small">กำลังนับจำนวนนักเรียน…</span>
@@ -112,12 +127,27 @@
       </section>
 
       <section class="card stack">
-        <label class="field">สถานะ
+        <template v-if="ended">
+          <h2>หลังบันทึก</h2>
+          <label class="check"><input v-model="f.status" type="radio" :value="source.status" /> คงสถานะ “{{ ACTIVITY_STATUS_LABEL[source.status] }}” ไว้ (แก้ข้อมูลอย่างเดียว)</label>
+          <label class="check"><input v-model="f.status" type="radio" value="published" /> เปิดกิจกรรมอีกครั้ง</label>
+          <template v-if="reopening">
+            <div v-if="over" class="alert info stack">
+              <span>วันเวลาที่ตั้งไว้เลยมาแล้ว: ครูเช็กอินแทนและแก้รายชื่อได้ แต่นักเรียนเช็กอินเองไม่ได้ ถ้าจะให้นักเรียนเช็กอินอีก ให้เปลี่ยนวันที่และเวลาด้านบน</span>
+              <label class="field">เปิดไว้ถึง
+                <select v-model="f.keepOpenDays"><option v-for="o in keepOptions" :key="o.value" :value="o.value">{{ o.label }}</option></select>
+              </label>
+            </div>
+            <p v-else class="alert info">นักเรียนกลุ่มเป้าหมายได้รับแจ้งเตือน และเช็กอินได้ตามวันเวลาที่ตั้งไว้<template v-if="source.actual?.checkedIn"> · คนที่เช็กอินไปแล้วยังนับอยู่และเช็กอินซ้ำไม่ได้ ถ้าจัดใหม่ให้ทุกคน ใช้ <RouterLink :to="{ path: '/t/activities/new', query: { from: id } }">คัดลอกเป็นกิจกรรมใหม่</RouterLink></template></p>
+          </template>
+          <label class="field">เหตุผลของการแก้ไข (บันทึกในประวัติการใช้งานระบบ)<textarea v-model="f.reason" rows="2" required minlength="3" maxlength="300" placeholder="เช่น กรอกชั่วโมงผิด"></textarea></label>
+        </template>
+        <label v-else class="field">สถานะ
           <select v-model="f.status"><option value="draft">ฉบับร่าง (ยังไม่แสดงให้นักเรียน)</option><option value="published">เผยแพร่</option></select>
         </label>
         <p v-if="err" class="alert bad">{{ err }}</p>
-        <button class="btn primary xl block" :disabled="busy">บันทึกกิจกรรม</button>
-        <RouterLink class="btn ghost block" :to="id ? `/t/activities/${id}` : '/t/activities'">ยกเลิก</RouterLink>
+        <button class="btn primary xl block" :disabled="busy">{{ !ended ? "บันทึกกิจกรรม" : reopening ? "บันทึกและเปิดอีกครั้ง" : "บันทึกการแก้ไข" }}</button>
+        <RouterLink class="btn ghost block" :to="id || from ? `/t/activities/${id || from}` : '/t/activities'">ยกเลิก</RouterLink>
       </section>
     </form>
   </main>
@@ -134,15 +164,20 @@ import { call, errorText } from "../../lib/api";
 import { state } from "../../lib/state";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, loadTeachers } from "../../lib/data";
-import { ACTIVITY_TYPES, MODE_LABEL } from "../../lib/labels";
+import { ACTIVITY_STATUS_LABEL, ACTIVITY_TYPES, MODE_LABEL } from "../../lib/labels";
 import { describeSpec, emptySpec, isEmptySpec, loadGroups, specOfActivity, useTargetPreview } from "../../lib/targets";
-import { bangkokIso, dateKey, splitBangkok } from "../../lib/time";
+import { bangkokIso, dateKey, serverNow, thaiDateShort, toMs } from "../../lib/time";
 import { DEFAULT_WINDOWS } from "../../lib/windows";
+import { copyOfForm, formOfActivity, isEnded, keepOpenOptions, replaceMissingGroups } from "../../lib/activityForm";
+import { windowOver } from "../../lib/activityActions";
 import { toast } from "../../lib/toast";
 
 const route = useRoute();
 const router = useRouter();
 const id = route.params.id ?? "";
+const from = id ? "" : String(route.query.from ?? ""); // คัดลอกจากกิจกรรมนี้
+const source = ref(null); // กิจกรรมเดิมที่กำลังแก้ไขหรือคัดลอก
+const notes = ref([]);
 const semesters = ref([]);
 const classes = ref([]);
 const owners = ref([]);
@@ -184,15 +219,30 @@ const f = reactive({
   kioskSpare: "",
   kioskCountOverride: "",
   status: "draft",
+  reason: "",
+  keepOpenDays: "1",
 });
 
+const ended = computed(() => !!id && isEnded(source.value));
+const reopening = computed(() => ended.value && f.status === "published");
+const keepOptions = keepOpenOptions(serverNow());
+const rescheduled = computed(() => !!f.date && (Date.parse(bangkokIso(f.date, f.startTime || "00:00")) !== toMs(source.value?.start) || Date.parse(bangkokIso(f.date, f.endTime || "00:00")) !== toMs(source.value?.end)));
+const over = computed(() => {
+  if (!f.date || !f.startTime || !f.endTime) return false;
+  const windows = { ...f.windows, ...(rescheduled.value ? { extendInMin: 0, extendOutMin: 0 } : {}) };
+  return windowOver({ start: bangkokIso(f.date, f.startTime), end: bangkokIso(f.date, f.endTime), windows });
+});
+// แก้ข้อมูลโดยไม่เปิดใหม่และไม่ได้แตะกลุ่มเป้าหมาย เซิร์ฟเวอร์คงรายชื่อของวันนั้นไว้
+const keepsTargets = computed(() => ended.value && !reopening.value && JSON.stringify(f.spec) === JSON.stringify(specOfActivity(source.value)));
+
 const { preview: targetPreview, previewing, previewErr } = useTargetPreview(() => f.spec);
-const groupNames = computed(() => Object.fromEntries(groups.value.map((g) => [g.id, g.name])));
+const groupNames = computed(() => ({ ...(source.value?.targetGroupNames ?? {}), ...Object.fromEntries(groups.value.map((g) => [g.id, g.name])) }));
 const targetSummaryClass = computed(() => {
+  if (keepsTargets.value) return "info";
   if (isEmptySpec(f.spec) || previewErr.value || targetPreview.value?.unknownStudents?.length) return "warn";
   return targetPreview.value && targetPreview.value.targetCount === 0 ? "warn" : "info";
 });
-const teacherName = (id) => teachers.value.find((t) => t.id === id)?.name ?? id;
+const teacherName = (tid) => teachers.value.find((t) => t.id === tid)?.name ?? source.value?.ownerNames?.[(source.value.owners ?? []).indexOf(tid)] ?? tid;
 const ownerChoices = computed(() => owners.value.filter((t) => !f.owners.includes(t.id)));
 function addOwner(id) {
   if (id && !f.owners.includes(id)) f.owners = [...f.owners, id];
@@ -215,7 +265,7 @@ function payload(dryRun = false) {
     modes: f.modes,
     hours: f.hours,
     points: num(f.points),
-    targetSpec: f.spec,
+    targetSpec: reopening.value ? replaceMissingGroups(f.spec, source.value, groupIds()).spec : f.spec,
     owners: f.owners,
     windows: f.windows,
     noPhones: f.noPhones,
@@ -225,15 +275,18 @@ function payload(dryRun = false) {
     kioskCountOverride: num(f.kioskCountOverride),
     isRemedial: f.isRemedial,
     status: f.status,
+    ...(ended.value ? { reason: f.reason, keepOpenDays: reopening.value && over.value ? Number(f.keepOpenDays) : undefined } : {}),
+    ...(from ? { copiedFrom: from } : {}),
   };
 }
+const groupIds = () => groups.value.map((g) => g.id);
 
 let timer = null;
 watch(
-  () => [f.date, f.startTime, f.endTime, JSON.stringify(f.spec), f.owners.join(), f.modes.join(), JSON.stringify(f.windows), f.noPhones, f.kioskMethod, f.kioskShare, f.kioskSpare, f.kioskCountOverride],
+  () => [f.date, f.startTime, f.endTime, JSON.stringify(f.spec), f.owners.join(), f.modes.join(), JSON.stringify(f.windows), f.noPhones, f.kioskMethod, f.kioskShare, f.kioskSpare, f.kioskCountOverride, reopening.value],
   () => {
     clearTimeout(timer);
-    if (!f.modes.includes("D")) return;
+    if (!f.modes.includes("D") || (ended.value && !reopening.value)) return;
     timer = setTimeout(preview, 600);
   },
 );
@@ -259,6 +312,7 @@ async function preview() {
 
 function missingParts() {
   const m = [];
+  if (!f.date || !f.startTime || !f.endTime) m.push("วันที่และเวลา");
   if (!f.semesterId) m.push("ภาคเรียน");
   if (f.lat == null) m.push("จุดกิจกรรม (ปักหมุดบนแผนที่)");
   if (isEmptySpec(f.spec)) m.push("กลุ่มเป้าหมาย");
@@ -275,9 +329,11 @@ async function save() {
   }
   busy.value = true;
   try {
-    const r = await call("upsertActivity", payload(false));
-    if (r.plan?.shortage) toast(r.plan.message, "warn", 9000);
-    toast("บันทึกกิจกรรมแล้ว", "ok");
+    const r = await call("upsertActivity", payload(false), { timeout: 300_000 });
+    // แก้ย้อนหลังหรือเปิดให้ครูบันทึกแทน ไม่ได้ใช้ iPad แล้ว
+    if (r.plan?.shortage && (!ended.value || (reopening.value && !over.value))) toast(r.plan.message, "warn", 9000);
+    const n = r.recordsUpdated;
+    toast(`${reopening.value ? "บันทึกและเปิดกิจกรรมอีกครั้งแล้ว" : "บันทึกกิจกรรมแล้ว"}${n?.hours || n?.points ? ` · ปรับชั่วโมง ${n.hours} คน คะแนน ${n.points} คน` : ""}`, "ok", 6000);
     router.replace(`/t/activities/${r.id}`);
   } catch (e) {
     err.value = errorText(e);
@@ -290,46 +346,30 @@ const ready = ref(false); // แก้ไขกิจกรรม: แสดง�
 onMounted(async () => {
   [semesters.value, classes.value, teachers.value, groups.value] = await Promise.all([allSemesters(), loadClasses(), loadTeachers(), loadGroups().catch(() => [])]);
   owners.value = teachers.value.filter((t) => t.active && t.roles?.some((r) => ["activity_owner", "affairs", "admin"].includes(r)));
-  if (!id) f.owners = f.owners.filter((o) => owners.value.some((t) => t.id === o));
+  if (!id && !from) f.owners = f.owners.filter((o) => owners.value.some((t) => t.id === o));
   f.semesterId = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
-  if (id) {
-    const snap = await getDoc(doc(db, `activities/${id}`));
-    if (!snap.exists()) {
-      toast("ไม่พบกิจกรรมนี้", "warn");
+  if (id || from) {
+    const snap = await getDoc(doc(db, `activities/${id || from}`)).catch(() => null);
+    if (!snap?.exists()) {
+      toast(from ? "ไม่พบกิจกรรมที่ต้องการคัดลอก" : "ไม่พบกิจกรรมนี้", "warn");
       router.replace("/t/activities");
       return;
     }
-    const a = snap.data();
-    const s = splitBangkok(a.start);
-    Object.assign(f, {
-      name: a.name,
-      type: a.type,
-      description: a.description ?? "",
-      semesterId: a.semesterId,
-      date: s.date,
-      startTime: s.time,
-      endTime: splitBangkok(a.end).time,
-      hours: a.hours,
-      points: a.points ?? "",
-      owners: a.owners?.length ? [...a.owners] : a.owner ? [a.owner] : [],
-      locationName: a.location?.name ?? "",
-      lat: a.location?.lat ?? null,
-      lng: a.location?.lng ?? null,
-      radiusM: a.radiusM,
-      spec: specOfActivity(a),
-      isRemedial: !!a.isRemedial,
-      modes: a.modes ?? [],
-      windows: { ...f.windows, ...(a.windows ?? {}) },
-      noPhones: !!a.noPhones,
-      kioskMethod: a.kioskMethod ?? "face",
-      kioskShare: a.kioskShare ?? "",
-      kioskSpare: a.kioskSpare ?? "",
-      kioskCountOverride: a.kioskCountOverride ?? "",
-      status: a.status === "published" ? "published" : "draft",
-    });
-    plan.value = a.kioskPlan ?? null;
-    assigned.value = a.assignedKiosks ?? [];
-    targetCount.value = a.targetCount ?? 0;
+    const a = { id: snap.id, ...snap.data() };
+    source.value = a;
+    const form = formOfActivity(a, specOfActivity(a), { windows: f.windows });
+    const live = replaceMissingGroups(form.spec, a, groupIds());
+    if (live.missing.length) notes.value.push(`กลุ่มนักเรียนถูกลบไปแล้ว: ${live.missing.join(", ")} · ${from ? "ใช้รายชื่อเดิมของกิจกรรมแทน" : "ถ้าเปิดอีกครั้ง ระบบใช้รายชื่อเดิมของกิจกรรมแทน"}`);
+    if (from) {
+      const copy = copyOfForm({ ...form, spec: live.spec }, { semesterId: f.semesterId, ownerIds: owners.value.map((t) => t.id) });
+      if (copy.droppedOwners.length) notes.value.push(`นำครูที่ปิดบัญชีหรือไม่มีหน้าที่นี้แล้วออก: ${copy.droppedOwners.map(teacherName).join(", ")}`);
+      Object.assign(f, copy.form);
+    } else {
+      Object.assign(f, form);
+      plan.value = a.kioskPlan ?? null;
+      assigned.value = a.assignedKiosks ?? [];
+      targetCount.value = a.targetCount ?? 0;
+    }
   }
   ready.value = true;
 });

@@ -222,34 +222,41 @@ export async function logRejection(
   });
 }
 
-/** ลบ/ย้อนคะแนนของกิจกรรม (ถ้าส่งออกไประบบพฤติกรรมแล้ว ให้บันทึกรายการหักคืนแทน) */
+/**
+ * ลบ/ย้อนคะแนนของกิจกรรม
+ * ถ้าส่งออกไประบบพฤติกรรมแล้ว ให้เก็บรายการเดิมไว้ (revoked) และเพิ่มรายการหักคืนแทน
+ * รายการเดิมย้ายไปรหัสใหม่ เพื่อให้เช็กเอาต์ใหม่ได้คะแนนครบ และหักคืนซ้ำไม่ได้
+ */
 export async function revokeActivityPoints(
   activityId: string,
   studentId: string,
   actor: string,
   reason: string,
 ): Promise<number> {
+  const col = db.collection("pointsLedger");
+  const main = await db.getAll(...["attendance", "ontime_bonus", "streak_bonus"].map((x) => col.doc(ledgerId(activityId, studentId, x))));
+  const fixes = await col.where("activityId", "==", activityId).where("studentId", "==", studentId).where("source", "==", "correction").get();
+  const batch = db.batch();
   let revoked = 0;
-  for (const source of ["attendance", "ontime_bonus", "streak_bonus"]) {
-    const ref = db.doc(`pointsLedger/${ledgerId(activityId, studentId, source)}`);
-    const snap = await ref.get();
-    if (!snap.exists) continue;
+  for (const snap of [...main.filter((x) => x.exists), ...fixes.docs.filter((x) => x.get("revoked") !== true)]) {
     const pts = (snap.get("points") as number) ?? 0;
     revoked += pts;
     if (snap.get("exportedBatchId")) {
-      await db.collection("pointsLedger").add({
+      const kept = col.doc();
+      batch.set(kept, { ...snap.data(), revoked: true });
+      batch.set(col.doc(), {
         ...snap.data(),
         points: -pts,
         source: "reversal",
         reason: `หักคืน: ${reason}`,
-        reversalOf: ref.id,
+        reversalOf: kept.id,
         createdAt: FieldValue.serverTimestamp(),
         createdBy: actor,
         exportedBatchId: null,
       });
-    } else {
-      await ref.delete();
     }
+    batch.delete(snap.ref);
   }
+  await batch.commit();
   return revoked;
 }

@@ -20,7 +20,7 @@ export const alertBox = (message, { title = "แจ้งให้ทราบ" 
 
 /**
  * ฟอร์มสั้นในกล่องเดียว → { key: ค่า } หรือ null เมื่อยกเลิก
- * fields: [{ key, label, value, type, inputmode, placeholder, multiline, hint, validate(v) → ข้อความผิดพลาดหรือค่าว่าง }]
+ * fields: [{ key, label, value, type, inputmode, placeholder, multiline, options: [{ value, label }], hint, validate(v) → ข้อความผิดพลาดหรือค่าว่าง }]
  */
 export const askForm = (message, fields, { title = "กรอกข้อมูล", okText = "บันทึก", cancelText = "ยกเลิก", danger = false } = {}) => open({ kind: "form", title, message, fields, okText, cancelText, danger });
 

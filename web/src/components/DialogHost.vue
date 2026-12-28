@@ -6,6 +6,7 @@
       <template v-if="d.kind === 'form'">
         <label v-for="f in d.fields" :key="f.key" class="field">{{ f.label }}
           <textarea v-if="f.multiline" v-model="values[f.key]" rows="3" maxlength="500" :placeholder="f.placeholder"></textarea>
+          <select v-else-if="f.options" v-model="values[f.key]"><option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option></select>
           <input v-else v-model="values[f.key]" :type="f.type ?? 'text'" :inputmode="f.inputmode" :placeholder="f.placeholder" autocomplete="off" maxlength="500" />
           <span v-if="f.hint" class="small muted">{{ f.hint }}</span>
           <span v-if="errors[f.key]" class="err small" role="alert">{{ errors[f.key] }}</span>
@@ -41,7 +42,7 @@ watch(
     errors.value = {};
     await nextTick();
     // รายการที่ลบหรือแก้กลับไม่ได้ ให้ปุ่มยกเลิกเป็นปุ่มแรกที่ถูกเลือก กันการกด Enter พลาด
-    const el = box.value?.querySelector("input, textarea") ?? box.value?.querySelector(d.value.danger ? ".actions .btn" : "[data-ok]");
+    const el = box.value?.querySelector("input, textarea, select") ?? box.value?.querySelector(d.value.danger ? ".actions .btn" : "[data-ok]");
     el?.focus();
   },
   { immediate: true },
@@ -55,7 +56,7 @@ function ok() {
   if (!Object.keys(errors.value).length) closeDialog(d.value, out);
 }
 function trap(e) {
-  const list = [...box.value.querySelectorAll("input, textarea, button")];
+  const list = [...box.value.querySelectorAll("input, textarea, select, button")];
   const edge = e.shiftKey ? list[0] : list.at(-1);
   if (document.activeElement !== edge) return;
   e.preventDefault();

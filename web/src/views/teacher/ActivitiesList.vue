@@ -31,9 +31,13 @@
         <span v-if="a.modes?.includes('D')"> · iPad {{ a.assignedKiosks?.length ?? 0 }}/{{ a.kioskCountOverride ?? a.kioskCountAuto }} เครื่อง</span>
       </p>
       <div class="row">
-        <RouterLink class="btn sm" :to="`/t/activities/${a.id}`">ติดตามสด</RouterLink>
+        <RouterLink class="btn sm" :to="`/t/activities/${a.id}`">{{ isEnded(a) ? "ดูรายละเอียด" : "ติดตามสด" }}</RouterLink>
         <RouterLink v-if="a.status === 'published' && a.modes?.includes('A') && canManage(a)" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
-        <RouterLink v-if="isAffairs && a.status !== 'closed' && a.status !== 'cancelled'" class="btn sm" :to="`/t/activities/${a.id}/edit`">แก้ไข</RouterLink>
+        <template v-if="isAffairs">
+          <RouterLink class="btn sm" :to="`/t/activities/${a.id}/edit`">แก้ไข</RouterLink>
+          <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busyId === a.id" @click="reopen(a)">เปิดอีกครั้ง</button>
+          <RouterLink class="btn sm" :to="{ path: '/t/activities/new', query: { from: a.id } }">คัดลอก</RouterLink>
+        </template>
       </div>
     </article>
     <p v-if="!loading && !filtered.length" class="muted">ไม่มีกิจกรรม</p>
@@ -49,6 +53,8 @@ import { activitiesOwnedBy } from "../../lib/data";
 import { allSemesters } from "../../lib/semester";
 import { ACTIVITY_STATUS_LABEL, classLabel } from "../../lib/labels";
 import { fmtNum, thaiTime, thaiWeekday } from "../../lib/time";
+import { isEnded } from "../../lib/activityForm";
+import { reopenActivity } from "../../lib/activityActions";
 
 const isAffairs = computed(() => hasRole("affairs"));
 const seesAll = computed(() => hasRole("affairs", "executive"));
@@ -58,6 +64,7 @@ const status = ref("");
 const mineOnly = ref(!seesAll.value);
 const list = ref([]);
 const loading = ref(true);
+const busyId = ref("");
 
 const canManage = (a) => isAffairs.value || (hasRole("activity_owner") && ownsActivity(a));
 const targetsText = (a) => {
@@ -81,6 +88,12 @@ async function load() {
   if (sem !== semesterId.value) return; // เปลี่ยนภาคเรียนระหว่างโหลด
   list.value = all;
   loading.value = false;
+}
+
+async function reopen(a) {
+  busyId.value = a.id;
+  if (await reopenActivity(a)) await load();
+  busyId.value = "";
 }
 
 onMounted(async () => {

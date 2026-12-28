@@ -193,6 +193,9 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
 
   const settings = await getSettings();
   const now = Date.now();
+  const times = timesOf(a, settings);
+  // บันทึกแทนหลังกิจกรรมจบ (เช่น เปิดกิจกรรมที่ปิดแล้วอีกครั้ง): ใช้เวลาเริ่ม/จบของกิจกรรม ไม่ใช่เวลาที่กดบันทึก
+  const backdated = mode === "M" && now > times.checkOutClose;
   const res = await recordAttendance({
     activityId,
     activity: a,
@@ -200,13 +203,13 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
     student: s,
     kind,
     mode,
-    at: now,
-    times: timesOf(a, settings),
+    at: backdated ? (kind === "in" ? times.start : times.end) : now,
+    times,
     settings,
     recordedBy: t.id,
     enforceWindow: mode === "C",
     reason: reason || null,
-    flags: mode === "M" ? ["manual"] : ["teacher_scan"],
+    flags: mode === "M" ? ["manual", ...(backdated ? ["backdated"] : [])] : ["teacher_scan"],
   });
   if (mode === "M") {
     await writeAudit({

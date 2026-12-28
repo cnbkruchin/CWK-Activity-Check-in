@@ -36,6 +36,7 @@ export interface ActivityDoc {
   /** กลุ่มเป้าหมายที่ผู้สร้างเลือก (ก่อนแตกเป็น targets/targetStudents) */
   targetSpec?: TargetSpec;
   targetLabel?: string;
+  targetGroupNames?: Record<string, string>;
   status: ActivityStatus;
   windows: WindowSettings;
   windowStart: Timestamp;
@@ -51,6 +52,8 @@ export interface ActivityDoc {
   isRemedial: boolean;
   photos: string[];
   actual?: Record<string, unknown> | null;
+  /** เปิดอีกครั้งหลังเลยเวลาแล้ว: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้วปิดอัตโนมัติ */
+  reopenUntil?: Timestamp | null;
 }
 
 export async function loadActivity(id: string): Promise<ActivityDoc> {

@@ -50,12 +50,14 @@ export async function finalizeActivity(id: string): Promise<void> {
 
   // ความเร็วจริงต่อเครื่อง (คน/นาที) วัดจากช่วงที่มีคนใช้งานต่อเนื่อง
   const rates: Record<string, number> = {};
+  const prevRates = (a.actual?.kioskRates ?? {}) as Record<string, number>;
   for (const [kioskId, times] of byKiosk) {
     if (times.length < 10) continue;
     times.sort((x, y) => x - y);
     const minutes = Math.max(1, (times[times.length - 1] - times[0]) / 60_000);
     const rate = round2(times.length / minutes);
     rates[kioskId] = rate;
+    if (prevRates[kioskId] === rate) continue; // ปิดซ้ำ/แก้ย้อนหลัง ข้อมูลชุดเดิม ไม่นับความเร็วซ้ำ
     const kRef = db.doc(`kiosks/${kioskId}`);
     try {
       await db.runTransaction(async (tx) => {

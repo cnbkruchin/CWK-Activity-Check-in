@@ -4,6 +4,7 @@ import { REGION } from "../config";
 import { auth, db, FieldValue, rtdb, Timestamp } from "../lib/firebase";
 import { getSettings } from "../lib/settings";
 import { isActiveSession, type SessionRec } from "../lib/sessions";
+import { canAutoClose } from "../lib/activityEdit";
 import { finalizeActivity } from "../lib/finalize";
 import { activeSemesterId, recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
@@ -18,8 +19,10 @@ export const autoCloseActivities = onSchedule(
     const cutoff = Timestamp.fromMillis(Date.now() - 30 * 60_000);
     const snap = await db.collection("activities").where("status", "==", "published").where("windowEnd", "<", cutoff).get();
     for (const d of snap.docs) {
+      const until = (d.get("reopenUntil") as Timestamp | null | undefined)?.toMillis() ?? null;
+      if (!canAutoClose((d.get("windowEnd") as Timestamp).toMillis(), until, Date.now())) continue;
       try {
-        await d.ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: "system" });
+        await d.ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: "system", reopenUntil: null });
         await finalizeActivity(d.id);
         logger.info("ปิดกิจกรรมอัตโนมัติ", { id: d.id });
       } catch (e) {

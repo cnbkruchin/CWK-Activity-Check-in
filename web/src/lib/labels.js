@@ -19,6 +19,7 @@ export const ROLE_DESC = {
 /** สถานะรายกิจกรรมในตารางการเข้าร่วม (สัญลักษณ์สั้น + สี) */
 export const ACTIVITY_STATE_MARK = {
   attended: { mark: "✓", cls: "ok" },
+  remedied: { mark: "ซ", cls: "ok" },
   partial: { mark: "◐", cls: "warn" },
   no_checkout: { mark: "!", cls: "warn" },
   absent: { mark: "✗", cls: "bad" },
@@ -40,7 +41,7 @@ export const STATUS_LABEL = {
   pass_remedial: "ผ่าน (ซ่อม)",
   at_risk: "เสี่ยง",
   fail: "ไม่ผ่าน",
-  in_progress: "อยู่ระหว่างสะสมชั่วโมง",
+  in_progress: "ยังไม่มีผล",
 };
 export const STATUS_CLASS = {
   pass: "ok",
@@ -51,7 +52,8 @@ export const STATUS_CLASS = {
 };
 
 export const ACTIVITY_STATE_LABEL = {
-  attended: "เข้าร่วมครบ",
+  attended: "ผ่าน",
+  remedied: "ผ่าน (ซ่อม)",
   partial: "อยู่ไม่ครบตามเกณฑ์",
   no_checkout: "ไม่เช็กเอาต์",
   absent: "ขาด",

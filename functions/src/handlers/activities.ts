@@ -114,6 +114,9 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   const overrideRaw = num(d.kioskCountOverride, "จำนวน iPad", { optional: true, min: 0, max: 50, int: true });
   const kioskCountOverride = Number.isNaN(overrideRaw) ? null : overrideRaw;
   const isRemedial = bool(d.isRemedial);
+  // กิจกรรมซ่อมใช้คิดชั่วโมงเสมอ (ชดเชยชั่วโมงที่ขาด)
+  const countsHours = isRemedial || bool(d.countsHours ?? prev?.countsHours, true);
+  const remedialFor = isRemedial ? str(d.remedialFor === undefined ? prev?.remedialFor : d.remedialFor, "กิจกรรมที่ซ่อมให้", { optional: true, pattern: RE.docId }) || null : null;
   if (ended && d.status === "draft") fail("failed-precondition", "กิจกรรมที่ปิดหรือยกเลิกแล้วเปลี่ยนเป็นฉบับร่างไม่ได้ เลือกคงสถานะเดิมหรือเปิดอีกครั้ง");
   const status = oneOf<ActivityStatus>(d.status ?? prev?.status ?? "draft", ended && prev ? [prev.status, "published"] : ["draft", "published"], "สถานะ");
   const reopening = ended && status === "published";
@@ -122,11 +125,13 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   const windows = parseWindows(d.windows, settings.windows, reopening && rescheduled ? undefined : prev?.windows);
   const copiedFrom = str(d.copiedFrom, "กิจกรรมต้นฉบับ", { optional: true, pattern: RE.docId });
 
-  const [semSnap, ...ownerSnaps] = await Promise.all([
+  const [semSnap, original, ...ownerSnaps] = await Promise.all([
     db.doc(`semesters/${semesterId}`).get(),
+    remedialFor ? db.doc(`activities/${remedialFor}`).get() : null,
     ...owners.map((o) => db.doc(`teachers/${o}`).get()),
   ]);
   if (!semSnap.exists) fail("invalid-argument", "ไม่พบภาคเรียนที่เลือก");
+  if (original) checkOriginal(original.data() as ActivityDoc | undefined, original.id === id, semesterId);
   const ownerNames: string[] = [];
   const prevOwners = prev?.owners ?? (prev?.owner ? [prev.owner] : []);
   for (const os of ownerSnaps) {
@@ -248,6 +253,8 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
       kioskCountOverride,
       ...(booking ? { kioskCountAuto: plan.total, assignedKiosks: assigned, kioskPlan: plan } : {}),
       isRemedial,
+      countsHours,
+      remedialFor,
       ...(reopen ? reopenFields(reopen, t.id) : rescheduled && prev?.reopenUntil ? { reopenUntil: null } : {}),
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: t.id,
@@ -271,14 +278,15 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
     action: prev ? "update_activity" : "create_activity",
     target: `activities/${ref.id}`,
     reason,
-    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, semesterId: prev.semesterId, hours: prev.hours, points: prev.points, targets: prev.targets, owners: prevOwners } : undefined,
-    after: { name, start, end, status, semesterId, hours, points, targets, targetLabel: expanded.targetLabel, owners, kioskCount: booking ? out.assigned.length : (prev?.assignedKiosks ?? []).length, ...(copiedFrom && !prev ? { copiedFrom } : {}), ...(changed.hours || changed.points ? { recordsUpdated: changed } : {}) },
+    before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, semesterId: prev.semesterId, hours: prev.hours, points: prev.points, countsHours: prev.countsHours !== false, targets: prev.targets, owners: prevOwners } : undefined,
+    after: { name, start, end, status, semesterId, hours, points, countsHours, ...(remedialFor ? { remedialFor } : {}), targets, targetLabel: expanded.targetLabel, owners, kioskCount: booking ? out.assigned.length : (prev?.assignedKiosks ?? []).length, ...(copiedFrom && !prev ? { copiedFrom } : {}), ...(changed.hours || changed.points ? { recordsUpdated: changed } : {}) },
   });
   if (reopen && prev) {
     await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "activity_reopen", target: `activities/${ref.id}`, reason, before: { status: prev.status }, after: { until: reopen.until } });
     await clearNoCheckout(ref.id);
   }
-  if (prev && (reopening || prev.status === "closed" || changed.hours || changed.points)) await refreshAfterEdit(ref.id, prev);
+  const recount = !!prev && prev.status === "published" && ((prev.countsHours !== false) !== countsHours || (prev.remedialFor ?? null) !== remedialFor || !!prev.isRemedial !== isRemedial);
+  if (prev && (reopening || prev.status === "closed" || changed.hours || changed.points || recount)) await refreshAfterEdit(ref.id, prev);
   if (status === "published" && prev?.status !== "published" && (!reopen || reopen.live)) {
     await notifyTargets(targets, {
       title: `${reopen ? "เปิดกิจกรรมอีกครั้ง" : "กิจกรรมใหม่"}: ${name}`,
@@ -288,6 +296,13 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   }
   return { id: ref.id, plan: booking ? out.plan : (prev?.kioskPlan ?? null), assigned: booking ? out.assigned : (prev?.assignedKiosks ?? []), targetCount, recordsUpdated: changed, ...(reopen ? { reopenUntil: reopen.until } : {}) };
 });
+
+/** กิจกรรมซ่อมต้องซ่อมให้กิจกรรมปกติของภาคเรียนเดียวกัน */
+function checkOriginal(o: ActivityDoc | undefined, isSelf: boolean, semesterId: string): void {
+  if (!o || isSelf) fail("invalid-argument", "ไม่พบกิจกรรมที่เลือกซ่อม (อาจถูกลบไปแล้ว) กรุณาเลือกใหม่");
+  if (o.isRemedial) fail("invalid-argument", `“${o.name}” เป็นกิจกรรมซ่อมอยู่แล้ว กรุณาเลือกกิจกรรมเดิมที่นักเรียนไม่ผ่าน`);
+  if (o.semesterId !== semesterId) fail("invalid-argument", `“${o.name}” อยู่คนละภาคเรียนกับกิจกรรมซ่อมนี้`);
+}
 
 /** เปิดกิจกรรมอีกครั้งได้ไหม: เลยเวลาแล้วต้องบอกว่าจะเปิดไว้ให้ครูบันทึกแทนกี่วัน ไม่เช่นนั้นระบบจะปิดซ้ำเอง */
 function requireReopenPlan(windowEnd: number, keepOpenDays: unknown): ReopenPlan {
@@ -360,7 +375,7 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
   } else if (action === "close") {
     if (a.status !== "published") fail("failed-precondition", "ปิดได้เฉพาะกิจกรรมที่เผยแพร่อยู่");
     await ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: t.id, reopenUntil: null });
-    await finalizeActivity(id);
+    await finalizeActivity(id, "close");
   } else if (action === "cancel") {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
     if (a.status !== "draft" && a.status !== "published") fail("failed-precondition", "ยกเลิกได้เฉพาะกิจกรรมที่ยังไม่ปิด");

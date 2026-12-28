@@ -22,13 +22,20 @@
     <section v-if="result" class="card">
       <div class="row between">
         <h2>ชั่วโมงสาธารณประโยชน์ {{ semester?.label }}</h2>
-        <span class="badge" :class="STATUS_CLASS[result.status]">{{ STATUS_LABEL[result.status] }}</span>
+        <span class="badge" :class="STATUS_CLASS[result.status]">{{ statusText(result) }}</span>
       </div>
-      <p class="big">{{ fmtNum(result.earnedHours) }} / {{ fmtNum(result.baseHours) }} ชม.
-        <small class="muted">(เกณฑ์ผ่าน {{ fmtNum(result.thresholdHours) }} ชม.)</small>
+      <p class="big">{{ fmtNum(awardedHours(result)) }} / {{ fmtNum(requiredHours(result)) }} ชม.
+        <small v-if="!result.finalized" class="muted">(ผลถึงตอนนี้)</small>
       </p>
       <div class="progress"><span :style="{ width: `${Math.min(100, result.percent)}%` }"></span></div>
-      <p class="row between small"><span>คะแนนเชิงบวก <strong>{{ result.points }}</strong> คะแนน</span><span>ร้อยละ {{ result.percent }}</span></p>
+      <template v-if="isShare(result)">
+        <p class="small">
+          <template v-if="result.baseHours > 0">ผ่านอบรม <strong>{{ trainingText(result) }} ชม.</strong> ({{ result.percent }}%) · เกณฑ์ {{ semester?.passPercent ?? 80 }}%</template>
+          <template v-else>ยังไม่มีกิจกรรมที่ใช้คิดชั่วโมง</template>
+          <template v-if="!result.finalized"><br /><span class="muted">ชั่วโมงจริงสรุปตอนท้ายภาคเรียน และเปลี่ยนได้ตามกิจกรรมที่จะมีเพิ่ม</span></template>
+        </p>
+      </template>
+      <p class="small">คะแนนเชิงบวก <strong>{{ result.points }}</strong> คะแนน</p>
       <ul v-if="result.reasons?.length" class="small reasons">
         <li v-for="r in result.reasons" :key="r.code"><strong>{{ r.code }}</strong> {{ r.text }}</li>
       </ul>
@@ -44,7 +51,7 @@
       </div>
       <p class="small muted">
         {{ thaiWeekday(a.start) }} · {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }}<br />
-        📍 {{ a.location?.name || "จุดกิจกรรม" }} · {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ a.ownerNames?.length ? a.ownerNames.join(", ") : a.ownerName }}
+        📍 {{ a.location?.name || "จุดกิจกรรม" }} · {{ fmtNum(a.hours) }} ชม.<template v-if="a.countsHours === false"> (ไม่ใช้คิดชั่วโมงสาธารณประโยชน์)</template> · ผู้รับผิดชอบ {{ a.ownerNames?.length ? a.ownerNames.join(", ") : a.ownerName }}
       </p>
       <p v-if="att[a.id]?.checkInAt" class="ok-text small">
         ✔ เช็กอิน {{ thaiTime(att[a.id].checkInAt) }} {{ att[a.id].onTime ? "ตรงเวลา" : "สาย" }}
@@ -61,13 +68,13 @@
     <div class="card" v-if="past.length">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>วันที่</th><th>กิจกรรม</th><th>สถานะ</th><th class="right">ชม.</th></tr></thead>
+          <thead><tr><th>วันที่</th><th>กิจกรรม</th><th>ผล</th><th class="right">ชม.</th></tr></thead>
           <tbody>
             <tr v-for="a in past" :key="a.id">
               <td>{{ thaiDateShort(a.start) }}</td>
               <td>{{ a.name }}</td>
-              <td>{{ pastState(a) }}</td>
-              <td class="right">{{ fmtNum(att[a.id]?.hoursEarned ?? 0) }}</td>
+              <td><span class="badge" :class="outcome(a).cls">{{ outcome(a).label }}</span><div v-if="outcome(a).note" class="small muted">{{ outcome(a).note }}</div></td>
+              <td class="right">{{ fmtNum(rowOf(a)?.earned ?? att[a.id]?.hoursEarned ?? 0) }}</td>
             </tr>
           </tbody>
         </table>
@@ -85,7 +92,8 @@ import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, quer
 import { db } from "../../firebase";
 import { state } from "../../lib/state";
 import { activeSemester } from "../../lib/semester";
-import { STATUS_CLASS, STATUS_LABEL } from "../../lib/labels";
+import { activityResult, awardedHours, isShare, requiredHours, stateOfAttendance, statusText, trainingText } from "../../lib/hours";
+import { STATUS_CLASS } from "../../lib/labels";
 import { fmtNum, serverNow, thaiDateShort, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { checkInState, checkOutState, windowTimes } from "../../lib/windows";
 import InstallHint from "../../components/InstallHint.vue";
@@ -151,14 +159,14 @@ const upcoming = computed(() =>
 );
 const actionable = computed(() => upcoming.value.filter((a) => canIn(a) || canOut(a)));
 const later = computed(() => upcoming.value.filter((a) => !actionable.value.includes(a)));
-const past = computed(() => activities.value.filter((a) => !upcoming.value.includes(a) && a.status !== "cancelled"));
+const past = computed(() => activities.value.filter((a) => !upcoming.value.includes(a) && a.status !== "cancelled").sort((x, y) => toMs(y.start) - toMs(x.start)));
 
-function pastState(a) {
-  const r = att[a.id];
-  if (!r?.checkInAt) return "ขาด";
-  if (!r.checkOutAt) return "ไม่เช็กเอาต์";
-  if (!(r.hoursEarned > 0)) return "อยู่ไม่ครบตามเกณฑ์";
-  return r.onTime ? "เข้าร่วม (ตรงเวลา)" : "เข้าร่วม (สาย)";
+/** ผลรายกิจกรรมจากผลประเมิน · กิจกรรมที่จบแล้วแต่ยังไม่ปิด = รอสรุปผล */
+const rowOf = (a) => result.value?.activities?.find((x) => x.id === a.id);
+function outcome(a) {
+  if (a.status !== "closed") return activityResult({});
+  const row = rowOf(a);
+  return row ? activityResult(row) : activityResult({ state: stateOfAttendance(att[a.id]), presence: att[a.id]?.presencePercent, remedial: a.isRemedial }, { old: true });
 }
 
 async function loadResult(sid) {

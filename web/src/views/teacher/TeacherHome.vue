@@ -16,7 +16,7 @@
         </div>
         <div v-if="loading" class="skeleton"></div>
         <template v-else-if="stats(c)">
-          <div class="meter" role="img" :aria-label="`ผ่าน ${passOf(c)} ระหว่างสะสม ${stats(c).in_progress} เสี่ยง ${stats(c).at_risk} ไม่ผ่าน ${stats(c).fail}`">
+          <div class="meter" role="img" :aria-label="`ผ่าน ${passOf(c)} ยังไม่มีผล ${stats(c).in_progress} เสี่ยง ${stats(c).at_risk} ไม่ผ่าน ${stats(c).fail}`">
             <span v-for="p in parts(c)" :key="p.key" :class="p.key" :style="{ flexGrow: p.n }"></span>
           </div>
           <dl>
@@ -66,7 +66,7 @@ const stats = (c) => summary.value?.byClass?.[c] ?? null;
 const passOf = (c) => (stats(c).pass ?? 0) + (stats(c).pass_remedial ?? 0);
 const PARTS = [
   { key: "pass", label: "ผ่าน", of: (s) => (s.pass ?? 0) + (s.pass_remedial ?? 0) },
-  { key: "wait", label: "ระหว่างสะสม", of: (s) => s.in_progress ?? 0 },
+  { key: "wait", label: "ยังไม่มีผล", of: (s) => s.in_progress ?? 0 },
   { key: "risk", label: "เสี่ยง", of: (s) => s.at_risk ?? 0 },
   { key: "fail", label: "ไม่ผ่าน", of: (s) => s.fail ?? 0 },
 ];

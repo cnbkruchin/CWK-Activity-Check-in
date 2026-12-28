@@ -23,28 +23,28 @@
         <div class="grid-3 kpis">
           <div class="kpi"><div class="v">{{ students.length }}</div><div class="l">นักเรียน (คำนวณผลแล้ว {{ summary.computed }})</div></div>
           <div class="kpi"><div class="v ok-text">{{ summary.pass }}</div><div class="l">ผ่าน</div></div>
-          <div class="kpi"><div class="v">{{ summary.inProgress }}</div><div class="l">อยู่ระหว่างสะสมชั่วโมง</div></div>
+          <div class="kpi"><div class="v">{{ summary.inProgress }}</div><div class="l">{{ STATUS_LABEL.in_progress }}</div></div>
           <div class="kpi"><div class="v warn-text">{{ summary.atRisk }}</div><div class="l">เสี่ยง</div></div>
           <div class="kpi"><div class="v err">{{ summary.fail }}</div><div class="l">ไม่ผ่าน</div></div>
           <div class="kpi"><div class="v">{{ summary.rate == null ? "-" : `${summary.rate}%` }}</div><div class="l">อัตราการเข้าร่วม (ไม่นับลา)</div></div>
-          <div class="kpi"><div class="v">{{ fmtNum(summary.avgHours) }}</div><div class="l">ชั่วโมงเฉลี่ยต่อคน</div></div>
+          <div class="kpi"><div class="v">{{ fmtNum(summary.avgHours) }}</div><div class="l">ชั่วโมงสาธารณประโยชน์เฉลี่ยต่อคน (ถึงตอนนี้)</div></div>
           <div class="kpi"><div class="v">{{ summary.points }}</div><div class="l">คะแนนการเข้าร่วมรวมทั้งห้อง (เฉลี่ย {{ fmtNum(summary.avgPoints) }})</div></div>
         </div>
 
         <section class="card">
           <h2>นักเรียนที่ต้องติดตาม ({{ watchList.length }})</h2>
-          <p v-if="!watchList.length" class="muted">ไม่มีนักเรียนที่เสี่ยง ไม่ผ่าน หรือขาดกิจกรรม</p>
+          <p v-if="!watchList.length" class="muted">ไม่มีนักเรียนที่เสี่ยง ไม่ผ่าน หรือต้องซ่อมกิจกรรม</p>
           <div v-else class="table-wrap">
             <table>
-              <thead><tr><th>เลขที่</th><th>ชื่อ</th><th>สถานะ</th><th>ขาด/ไม่เช็กเอาต์</th><th class="right">ยังขาด (ชม.)</th></tr></thead>
+              <thead><tr><th>เลขที่</th><th>ชื่อ</th><th>สถานะ</th><th>กิจกรรมที่ไม่ผ่าน</th><th class="right">ต้องซ่อมอีก (ชม.)</th></tr></thead>
               <tbody>
                 <tr v-for="w in watchList" :key="w.s.studentId">
                   <td>{{ w.s.number }}</td>
                   <td><button class="link" type="button" @click="openDetail(w.s)">{{ w.s.fullName }}</button>
                     <div v-if="w.r?.reasons?.length" class="small err">{{ w.r.reasons.map((r) => `${r.code} ${r.text}`).join(" · ") }}</div></td>
-                  <td><span v-if="w.r" class="badge" :class="STATUS_CLASS[w.r.status]">{{ STATUS_LABEL[w.r.status] }}</span></td>
+                  <td><span v-if="w.r" class="badge" :class="STATUS_CLASS[w.r.status]">{{ statusText(w.r) }}</span></td>
                   <td class="small">{{ w.missed.map((x) => x.name).join(", ") || "-" }}</td>
-                  <td class="right">{{ w.r?.remainingHours > 0 ? fmtNum(w.r.remainingHours) : "-" }}</td>
+                  <td class="right">{{ needHours(w.r) > 0 ? fmtNum(needHours(w.r)) : "-" }}</td>
                 </tr>
               </tbody>
             </table>
@@ -59,7 +59,7 @@
               <tbody>
                 <tr v-for="c in matrixCols" :key="c.id">
                   <td class="nowrap">{{ thaiDateShort(c.start) }}</td>
-                  <td>{{ c.name }}</td>
+                  <td>{{ c.name }} <span v-if="c.remedial" class="badge info">ซ่อม</span><span v-else-if="c.counts === false" class="badge">ไม่ใช้คิดชั่วโมง</span></td>
                   <td class="right">{{ fmtNum(c.hours ?? 0) }}</td>
                   <td class="right">{{ colStats[c.id].joined }}</td>
                   <td class="right">{{ colStats[c.id].leave }}</td>
@@ -99,10 +99,10 @@
           <thead>
             <tr>
               <th class="sticky">เลขที่ / ชื่อ</th>
-              <th v-for="c in matrixCols" :key="c.id" class="act" :title="`${c.name} · ${thaiDateShort(c.start)} · ${fmtNum(c.hours ?? 0)} ชม.`">
+              <th v-for="c in matrixCols" :key="c.id" class="act" :title="`${c.name} · ${thaiDateShort(c.start)} · ${fmtNum(c.hours ?? 0)} ชม.${c.counts === false ? ' · ไม่ใช้คิดชั่วโมง' : ''}`">
                 <span class="d">{{ c.start ? thaiDateShort(c.start).replace(/ \d{2,4}$/, "") : "" }}</span><span class="n">{{ c.name }}</span>
               </th>
-              <th class="right">ชม.</th><th>สถานะ</th><th class="right">คะแนน</th>
+              <th class="right" title="ชั่วโมงสาธารณประโยชน์ที่ได้รับ/ที่กำหนด">ชม.</th><th>สถานะ</th><th class="right">คะแนน</th>
             </tr>
           </thead>
           <tbody>
@@ -110,11 +110,11 @@
               <td class="sticky nowrap"><button class="link" type="button" @click="openDetail(s)">{{ s.number }}. {{ s.fullName }}</button></td>
               <td v-for="c in matrixCols" :key="c.id" class="center">
                 <span v-if="cells[s.studentId]?.[c.id]" class="cell" :class="ACTIVITY_STATE_MARK[cells[s.studentId][c.id].state]?.cls"
-                  :title="`${ACTIVITY_STATE_LABEL[cells[s.studentId][c.id].state] ?? ''} · ได้ ${fmtNum(cells[s.studentId][c.id].earned ?? 0)}/${fmtNum(cells[s.studentId][c.id].hours ?? 0)} ชม.`">{{ ACTIVITY_STATE_MARK[cells[s.studentId][c.id].state]?.mark ?? "?" }}</span>
+                  :title="`${ACTIVITY_STATE_LABEL[cells[s.studentId][c.id].state] ?? ''}${cells[s.studentId][c.id].presence == null ? '' : ` · อยู่ร่วม ${fmtNum(cells[s.studentId][c.id].presence)}%`} · ได้ ${fmtNum(cells[s.studentId][c.id].earned ?? 0)}/${fmtNum(cells[s.studentId][c.id].hours ?? 0)} ชม.`">{{ ACTIVITY_STATE_MARK[cells[s.studentId][c.id].state]?.mark ?? "?" }}</span>
                 <span v-else class="muted">–</span>
               </td>
-              <td class="right nowrap">{{ results[s.studentId] ? `${fmtNum(results[s.studentId].earnedHours)}/${fmtNum(results[s.studentId].baseHours)}` : "-" }}</td>
-              <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ STATUS_LABEL[results[s.studentId].status] }}</span></td>
+              <td class="right nowrap">{{ hoursText(results[s.studentId]) }}</td>
+              <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ statusText(results[s.studentId]) }}</span></td>
               <td class="right">{{ results[s.studentId]?.points ?? 0 }}</td>
             </tr>
           </tbody>
@@ -147,8 +147,8 @@
             <tr v-for="s in students" :key="s.studentId">
               <td>{{ s.number }}</td>
               <td><button class="link" type="button" @click="openDetail(s)">{{ s.fullName }}</button><div v-if="results[s.studentId]?.reasons?.length" class="small err">{{ results[s.studentId].reasons.map((r) => `${r.code} ${r.text}`).join(" · ") }}</div></td>
-              <td>{{ results[s.studentId] ? `${fmtNum(results[s.studentId].earnedHours)}/${fmtNum(results[s.studentId].baseHours)}` : "-" }}</td>
-              <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ STATUS_LABEL[results[s.studentId].status] }}</span></td>
+              <td>{{ hoursText(results[s.studentId]) }}<div v-if="isShare(results[s.studentId])" class="small muted">อบรม {{ trainingText(results[s.studentId]) }}</div></td>
+              <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ statusText(results[s.studentId]) }}</span></td>
               <td>{{ results[s.studentId]?.points ?? 0 }}</td>
               <td><span class="badge" :class="{ ok: s.faceStatus === 'approved', warn: s.faceStatus === 'pending', bad: s.faceStatus === 'rejected' }">{{ FACE_STATUS_LABEL[s.faceStatus] }}</span></td>
               <td>{{ s.boundDeviceId ? "ผูกแล้ว" : "-" }}</td>
@@ -274,6 +274,7 @@ import {
   STATUS_LABEL,
 } from "../../lib/labels";
 import { fmtNum, thaiDateShort, thaiDateTime, toMs } from "../../lib/time";
+import { awardedHours, hoursText, isShare, needHours, needsRepair, requiredHours, statusText, trainingText } from "../../lib/hours";
 import { askReason, askText } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 import StudentDetail from "../../components/StudentDetail.vue";
@@ -297,7 +298,7 @@ const tab = ref(typeof route.query.tab === "string" && tabs[route.query.tab] ? r
 /** ผลประเมินเก่ากว่านี้จะคำนวณใหม่อัตโนมัติเมื่อเปิดหน้า */
 const STALE_MS = 30 * 60_000;
 const JOINED = ["attended", "partial", "no_checkout"];
-const MISSED = ["absent", "no_checkout", "fraud"];
+const isMissed = (x) => needsRepair(x) || (x.state === "fraud" && x.counts !== false);
 const students = ref([]);
 const results = reactive({});
 const semester = ref(null);
@@ -321,10 +322,10 @@ const advisorNames = computed(() => (classDoc.value?.advisors ?? []).map((a) => 
 const matrixCols = computed(() => {
   const m = new Map();
   for (const a of activities.value) {
-    if (a.status === "published" || a.status === "closed") m.set(a.id, { id: a.id, name: a.name, start: a.start, hours: a.hours });
+    if (a.status === "published" || a.status === "closed") m.set(a.id, { id: a.id, name: a.name, start: a.start, hours: a.hours, remedial: !!a.isRemedial, counts: a.countsHours });
   }
   for (const r of Object.values(results)) {
-    for (const x of r.activities ?? []) if (!m.has(x.id)) m.set(x.id, { id: x.id, name: x.name, start: null, hours: x.hours });
+    for (const x of r.activities ?? []) if (!m.has(x.id)) m.set(x.id, { id: x.id, name: x.name, start: x.start ?? null, hours: x.hours, remedial: x.remedial, counts: x.counts });
   }
   return [...m.values()].sort((a, b) => (toMs(a.start) ?? Number.MAX_SAFE_INTEGER) - (toMs(b.start) ?? Number.MAX_SAFE_INTEGER));
 });
@@ -341,9 +342,10 @@ const colStats = computed(() => {
     for (const s of students.value) {
       const x = cells.value[s.studentId]?.[c.id];
       if (!x) continue;
-      if (JOINED.includes(x.state)) st.joined++;
-      else if (x.state === "leave") st.leave++;
-      else if (x.state === "upcoming") st.upcoming++;
+      const was = x.was ?? x.state; // ผ่านซ่อมแล้ว อัตราเข้าร่วมยังนับตามที่มาจริงในวันนั้น
+      if (JOINED.includes(was)) st.joined++;
+      else if (was === "leave") st.leave++;
+      else if (was === "upcoming") st.upcoming++;
       else st.absent++;
     }
     const denom = st.joined + st.absent;
@@ -369,7 +371,7 @@ const summary = computed(() => {
     fail: n("fail"),
     inProgress: n("in_progress"),
     rate: denom ? Math.round((joined / denom) * 100) : null,
-    avgHours: list.length ? list.reduce((a, r) => a + (r.earnedHours ?? 0), 0) / list.length : 0,
+    avgHours: list.length ? list.reduce((a, r) => a + awardedHours(r), 0) / list.length : 0,
     points,
     avgPoints: list.length ? points / list.length : 0,
   };
@@ -379,7 +381,7 @@ const watchList = computed(() =>
   students.value
     .map((s) => {
       const r = results[s.studentId];
-      return { s, r, missed: (r?.activities ?? []).filter((x) => MISSED.includes(x.state)) };
+      return { s, r, missed: (r?.activities ?? []).filter(isMissed) };
     })
     .filter((w) => w.r && (w.r.status === "fail" || w.r.status === "at_risk" || w.missed.length))
     .sort((a, b) => (SEVERITY[a.r.status] ?? 2) - (SEVERITY[b.r.status] ?? 2) || b.missed.length - a.missed.length || a.s.number - b.s.number),
@@ -533,7 +535,7 @@ function openDetail(s) {
   detail.value = s;
 }
 
-const EXPORT_STATE = { attended: "เข้าร่วม", partial: "ไม่ครบเวลา", no_checkout: "ไม่เช็กเอาต์", absent: "ขาด", leave: "ลา", fraud: "ทุจริต", upcoming: "" };
+const EXPORT_STATE = { attended: "ผ่าน", remedied: "ผ่าน(ซ่อม)", partial: "ไม่ครบเวลา", no_checkout: "ไม่เช็กเอาต์", absent: "ขาด", leave: "ลา", fraud: "ทุจริต", upcoming: "" };
 async function exportMatrix() {
   try {
     const { saveXlsx } = await import("../../lib/reports");
@@ -543,19 +545,21 @@ async function exportMatrix() {
       [
         {
           name: `การเข้าร่วม ${label}`,
-          widths: [6, 30, ...cols.map(() => 12), 10, 10, 8, 16, 8],
+          widths: [6, 30, ...cols.map(() => 12), 10, 10, 10, 10, 8, 16, 8],
           rows: [
-            ["เลขที่", "ชื่อ-สกุล", ...cols.map((c) => `${c.start ? thaiDateShort(c.start) : ""} ${c.name}`.trim()), "ชม.ที่ได้", "ชม.ที่ต้องเข้า", "ร้อยละ", "สถานะ", "คะแนน"],
+            ["เลขที่", "ชื่อ-สกุล", ...cols.map((c) => `${c.start ? thaiDateShort(c.start) : ""} ${c.name}`.trim()), "ชม.สาธารณประโยชน์ที่ได้", "ชม.ที่กำหนด", "ชม.อบรมที่ผ่าน", "ชม.อบรมที่ใช้คิด", "ร้อยละ", "สถานะ", "คะแนน"],
             ...students.value.map((s) => {
               const r = results[s.studentId];
               return [
                 s.number,
                 s.fullName,
                 ...cols.map((c) => EXPORT_STATE[cells.value[s.studentId]?.[c.id]?.state] ?? ""),
+                r ? Number(fmtNum(awardedHours(r))) : "",
+                r ? Number(fmtNum(requiredHours(r))) : "",
                 r ? Number(fmtNum(r.earnedHours)) : "",
                 r ? Number(fmtNum(r.baseHours)) : "",
                 r ? Math.round(r.percent ?? 0) : "",
-                r ? STATUS_LABEL[r.status] : "",
+                statusText(r),
                 r?.points ?? 0,
               ];
             }),

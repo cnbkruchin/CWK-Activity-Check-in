@@ -31,7 +31,7 @@
         <div class="kpi"><div class="l">อัตราตรงเวลา</div><div class="v">{{ kpi.onTime }}%</div><div class="l">ของผู้เข้าร่วม</div></div>
         <div class="kpi"><div class="l">✅ ผ่าน</div><div class="v">{{ kpi.pass }}</div><div class="l">จาก {{ kpi.students }} คน</div></div>
         <div class="kpi"><div class="l">⚠️ เสี่ยง</div><div class="v">{{ kpi.risk }}</div><div class="l">ต้องติดตาม</div></div>
-        <div class="kpi"><div class="l">⛔ ไม่ผ่าน</div><div class="v">{{ kpi.fail }}</div><div class="l">ระหว่างสะสม {{ kpi.progress }}</div></div>
+        <div class="kpi"><div class="l">⛔ ไม่ผ่าน</div><div class="v">{{ kpi.fail }}</div><div class="l">ยังไม่มีผล {{ kpi.progress }}</div></div>
         <div class="kpi"><div class="l">กิจกรรมวันนี้</div><div class="v">{{ today?.activities?.length ?? 0 }}</div><div class="l">เข้าร่วม {{ today?.participationRate ?? 0 }}%</div></div>
       </div>
 
@@ -280,7 +280,7 @@ function drawGrades() {
     type: "bar",
     data: {
       labels: data.map((d) => d.label),
-      datasets: [ds("ผ่าน", "pass", STATUS.pass), ds("เสี่ยง", "risk", STATUS.risk), ds("ไม่ผ่าน", "fail", STATUS.fail), ds("ระหว่างสะสม", "progress", STATUS.progress)],
+      datasets: [ds("ผ่าน", "pass", STATUS.pass), ds("เสี่ยง", "risk", STATUS.risk), ds("ไม่ผ่าน", "fail", STATUS.fail), ds("ยังไม่มีผล", "progress", STATUS.progress)],
     },
     options: {
       ...baseOpts,

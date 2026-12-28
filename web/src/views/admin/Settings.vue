@@ -35,7 +35,7 @@
           <label class="field">สายถึง + (ปิดเช็กอิน)<input v-model.number="s.windows.lateUntilMin" type="number" min="0" max="240" /></label>
           <label class="field">เปิดเช็กเอาต์ก่อนจบ<input v-model.number="s.windows.checkoutBeforeEndMin" type="number" min="0" max="240" /></label>
           <label class="field">ปิดเช็กเอาต์หลังจบ<input v-model.number="s.windows.checkoutAfterEndMin" type="number" min="0" max="240" /></label>
-          <label class="field">ต้องอยู่ร่วมอย่างน้อย (%)<input v-model.number="s.presence.minPercent" type="number" min="1" max="100" /></label>
+          <label class="field">ผ่านกิจกรรมเมื่ออยู่ร่วมอย่างน้อย (%)<input v-model.number="s.presence.minPercent" type="number" min="1" max="100" /></label>
         </div>
         <label class="check"><input v-model="s.presence.checkoutWindowCountsAsEnd" type="checkbox" /> เช็กเอาต์ในช่วงเวลาเช็กเอาต์ ถือว่าอยู่จนจบกิจกรรม</label>
       </section>
@@ -44,8 +44,7 @@
         <h2>เกณฑ์และคะแนน</h2>
         <div class="grid-3">
           <label v-for="g in 6" :key="g" class="field">ชั่วโมงเริ่มต้น ม.{{ g }}<input v-model.number="s.hoursByGrade[g]" type="number" min="0" max="200" step="0.5" /></label>
-          <label class="field">passPercent (%)<input v-model.number="s.passPercent" type="number" min="1" max="100" /></label>
-          <label class="field">ช่วงเสี่ยง (ชม.)<input v-model.number="s.riskMarginHours" type="number" min="0" max="50" step="0.5" /></label>
+          <label class="field">เกณฑ์ผ่านปลายภาค (% ของชั่วโมงอบรม)<input v-model.number="s.passPercent" type="number" min="1" max="100" /></label>
           <label class="field">คะแนนต่อกิจกรรม<input v-model.number="s.points.perActivity" type="number" min="0" max="100" /></label>
         </div>
         <div class="grid-2">

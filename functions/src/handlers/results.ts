@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { bool, num, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
-import { recomputeResults } from "../lib/results";
+import { hoursRuleOf, loadSemester, recomputeResults } from "../lib/results";
 import { rebuildSemesterSummary } from "../lib/summaries";
 import { getSettings } from "../lib/settings";
 
@@ -33,7 +33,7 @@ export const upsertSemester = onCall(callOpts(), async (req) => {
     const others = await db.collection("semesters").where("status", "==", "active").get();
     const batch = db.batch();
     others.forEach((o) => {
-      if (o.id !== id) batch.update(o.ref, { status: "closed" });
+      if (o.id !== id) batch.update(o.ref, { status: "closed", hoursRule: hoursRuleOf(o.data()) });
     });
     await batch.commit();
   }
@@ -48,6 +48,7 @@ export const upsertSemester = onCall(callOpts(), async (req) => {
       passPercent,
       riskMarginHours,
       status: active ? "active" : prev.get("status") ?? "closed",
+      hoursRule: prev.exists ? hoursRuleOf(prev.data() ?? {}) : "share",
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },
@@ -63,7 +64,8 @@ export const processSemester = onCall(callOpts({ timeoutSeconds: 540, memory: "1
   const d = obj(req.data);
   const semesterId = str(d.semesterId, "ภาคเรียน", { pattern: RE.docId });
   const finalize = bool(d.finalize);
-  if (finalize) await db.doc(`semesters/${semesterId}`).update({ status: "closed", finalizedAt: FieldValue.serverTimestamp(), finalizedBy: t.id });
+  const hoursRule = hoursRuleOf(await loadSemester(semesterId)); // จดไว้ก่อนปิด ปิดแล้วจะได้คิดด้วยสูตรเดิมตลอด
+  if (finalize) await db.doc(`semesters/${semesterId}`).update({ status: "closed", hoursRule, finalizedAt: FieldValue.serverTimestamp(), finalizedBy: t.id });
   const res = await recomputeResults(semesterId, { finalize });
   await rebuildSemesterSummary(semesterId);
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: finalize ? "finalize_semester" : "process_semester", target: `semesters/${semesterId}`, after: res });

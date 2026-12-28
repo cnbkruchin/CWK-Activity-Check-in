@@ -79,7 +79,7 @@ const tiles = computed(() => {
   return [
     { label: "นักเรียน", value: n.toLocaleString("th-TH"), note: `${classes.value.length} ห้อง`, to: canManage.value ? "/t/classes" : undefined },
     { label: "อัตราเข้าร่วม", value: summary.value ? `${fmtNum(summary.value.participationRate)}%` : "-", note: `ตรงเวลา ${fmtNum(summary.value?.onTimeRate ?? 0)}%`, to: "/t/dashboard" },
-    { label: "ผ่านเกณฑ์", dot: "#0aac23", value: show((t.pass ?? 0) + (t.pass_remedial ?? 0)), note: `ระหว่างสะสม ${show(t.in_progress)}` },
+    { label: "ผ่านเกณฑ์", dot: "#0aac23", value: show((t.pass ?? 0) + (t.pass_remedial ?? 0)), note: `${summary.value?.finalized === false ? "ถึงตอนนี้ · " : ""}ยังไม่มีผล ${show(t.in_progress)}` },
     { label: "เสี่ยง", dot: "#fbb315", value: show(t.at_risk), note: "ต้องติดตาม" },
     { label: "ไม่ผ่าน", dot: "#dc3c3d", value: show(t.fail), note: "ต้องซ่อมกิจกรรม" },
   ];

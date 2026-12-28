@@ -3,8 +3,9 @@ import { db, FieldValue } from "./firebase";
 import { fail } from "./errors";
 import { getSettings } from "./settings";
 import type { StudentDoc } from "./ctx";
-import { activityEnded, type ActivityDoc } from "./activity";
-import { evaluateStudent, STATUS_LABEL, type EvalActivity, type EvalAttendance } from "./evaluation";
+import { activityEnded, timesOf, type ActivityDoc } from "./activity";
+import { evaluateStudent, statusLabel, type EvalActivity, type EvalActivityRow, type EvalAttendance, type HoursRule } from "./evaluation";
+import { evaluateShare } from "./shareHours";
 import { classLabel } from "./validate";
 import { round2 } from "./time";
 
@@ -18,8 +19,16 @@ export interface SemesterDoc {
   passPercent: number;
   riskMarginHours: number;
   status: "active" | "closed";
+  /** วิธีคิดชั่วโมงสาธารณประโยชน์ บันทึกไว้เมื่อสร้างหรือปิดภาคเรียน */
+  hoursRule?: HoursRule;
   finalizedAt?: unknown;
 }
+
+/** ภาคเรียนที่ปิดไปก่อนมีสูตรสัดส่วนคงผลเดิม ที่เหลือคิดตามสัดส่วน */
+export const hoursRuleOf = (s: Partial<Pick<SemesterDoc, "status" | "hoursRule">>): HoursRule => s.hoursRule ?? (s.status === "closed" ? "sum" : "share");
+
+/** ผลรายกิจกรรมของนักเรียนแต่ละคน (original = กิจกรรมเดิมที่กิจกรรมซ่อมนี้ซ่อมให้) */
+export type ActivityRows = Map<string, { row: EvalActivityRow; original?: EvalActivityRow }>;
 
 export async function loadSemester(id: string): Promise<SemesterDoc> {
   const snap = await db.doc(`semesters/${id}`).get();
@@ -50,14 +59,17 @@ async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }
 /**
  * คำนวณผลผ่าน/ไม่ผ่านของนักเรียนในภาคเรียน แล้วบันทึกที่ results/{semesterId}_{studentId}
  * ไม่ระบุ classIds/studentIds = ประมวลผลทั้งโรงเรียน
+ * activityId = ขอผลรายคนของกิจกรรมนี้กลับไปด้วย (ใช้แจ้งนักเรียนเมื่อปิดกิจกรรม)
  */
 export async function recomputeResults(
   semesterId: string,
-  opts: { classIds?: string[]; studentIds?: string[]; finalize?: boolean } = {},
-): Promise<{ count: number; byStatus: Record<string, number> }> {
+  opts: { classIds?: string[]; studentIds?: string[]; finalize?: boolean; activityId?: string } = {},
+): Promise<{ count: number; byStatus: Record<string, number>; rows?: ActivityRows }> {
   const settings = await getSettings();
   const sem = await loadSemester(semesterId);
   const finalized = opts.finalize ?? sem.status === "closed";
+  const rule = hoursRuleOf(sem);
+  const rows: ActivityRows | undefined = opts.activityId && rule === "share" ? new Map() : undefined;
   const now = Date.now();
   const students = await loadStudents(opts);
   const byStatus: Record<string, number> = {};
@@ -73,14 +85,20 @@ export async function recomputeResults(
   const attendance = new Map<string, Record<string, EvalAttendance>>();
   const ids = [...students.keys()];
   for (const a of activities) {
+    const times = timesOf(a, settings);
     const put = (d: DocumentSnapshot) => {
       if (!d.exists) return;
       const v = d.data() as Record<string, unknown>;
       const rec = attendance.get(d.id) ?? {};
+      const checkOutAt = (v.checkOutAt as { toMillis(): number } | null)?.toMillis() ?? null;
+      const presence = (v.presencePercent as number | null | undefined) ?? null;
       rec[a.id] = {
         checkInAt: (v.checkInAt as { toMillis(): number } | null)?.toMillis() ?? null,
-        checkOutAt: (v.checkOutAt as { toMillis(): number } | null)?.toMillis() ?? null,
+        checkOutAt,
         hoursEarned: (v.hoursEarned as number) ?? 0,
+        presencePercent: presence,
+        // มาในช่วงตรงเวลาแล้วอยู่จนเช็กเอาต์ ถือว่าครบ แม้เข้าหลังเวลาเริ่มไม่กี่นาที
+        full: presence === null || presence >= 100 || (v.onTime === true && checkOutAt !== null && checkOutAt >= times.checkOutOpen),
         flags: (v.flags as string[]) ?? [],
       };
       attendance.set(d.id, rec);
@@ -120,8 +138,17 @@ export async function recomputeResults(
   for (const [sid, s] of students) {
     const mine: EvalActivity[] = activities
       .filter((a) => (a.targets ?? []).includes(s.classId) || (a.targetStudents ?? []).includes(sid))
-      .map((a) => ({ id: a.id, name: a.name, hours: a.hours, isRemedial: !!a.isRemedial, ended: activityEnded(a, settings, now) }));
-    const r = evaluateStudent({
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        start: a.start.toMillis(),
+        hours: a.hours,
+        isRemedial: !!a.isRemedial,
+        counts: a.countsHours !== false,
+        remedialFor: a.remedialFor ?? null,
+        ended: activityEnded(a, settings, now),
+      }));
+    const r = (rule === "share" ? evaluateShare : evaluateStudent)({
       requiredHours: sem.requiredHours[String(s.gradeLevel)] ?? settings.hoursByGrade[String(s.gradeLevel)] ?? 3,
       passPercent: sem.passPercent ?? settings.passPercent,
       riskMarginHours: sem.riskMarginHours ?? settings.riskMarginHours,
@@ -131,9 +158,11 @@ export async function recomputeResults(
       finalized,
     });
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
+    const row = rows && r.activities.find((x) => x.id === opts.activityId);
+    if (row) rows.set(sid, { row, original: row.remedialFor ? r.activities.find((x) => x.id === row.remedialFor) : undefined });
     batch.set(db.doc(`results/${semesterId}_${sid}`), {
       ...r,
-      statusLabel: STATUS_LABEL[r.status],
+      statusLabel: statusLabel(r, finalized),
       semesterId,
       studentId: sid,
       studentName: s.fullName,
@@ -151,7 +180,7 @@ export async function recomputeResults(
     }
   }
   await batch.commit();
-  return { count: n, byStatus };
+  return { count: n, byStatus, ...(rows ? { rows } : {}) };
 }
 
 /** หาภาคเรียนที่ใช้งานอยู่ */

@@ -14,6 +14,8 @@
             {{ thaiWeekday(a.start) }} {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }} · 📍 {{ a.location?.name || "จุดกิจกรรม" }} (รัศมี {{ a.radiusM }} ม.) ·
             {{ fmtNum(a.hours) }} ชม. · ผู้รับผิดชอบ {{ ownerNamesOf(a) }}
           </p>
+          <p v-if="a.isRemedial" class="small"><span class="badge info">กิจกรรมซ่อม</span> <template v-if="original">ซ่อมให้ <RouterLink :to="`/t/activities/${a.remedialFor}`">{{ original }}</RouterLink></template></p>
+          <p v-else-if="a.countsHours === false" class="small"><span class="badge">ไม่ใช้คิดชั่วโมงสาธารณประโยชน์</span></p>
           <p class="small">
             เปิดเช็กอิน {{ thaiTime(t.checkInOpen) }} · ตรงเวลาถึง {{ thaiTime(t.onTimeUntil) }} · ปิดเช็กอิน {{ thaiTime(t.checkInClose) }} ·
             เช็กเอาต์ {{ thaiTime(t.checkOutOpen) }}–{{ thaiTime(t.checkOutClose) }}
@@ -214,6 +216,12 @@ const unsubs = [];
 const isAffairs = computed(() => hasRole("affairs"));
 const over = computed(() => !!a.value && windowOver(a.value, now.value));
 
+/** ชื่อกิจกรรมเดิมที่กิจกรรมซ่อมนี้ซ่อมให้ */
+const original = ref("");
+watch(
+  () => a.value?.remedialFor,
+  async (oid) => (original.value = oid ? ((await getDoc(doc(db, `activities/${oid}`)).catch(() => null))?.get("name") ?? "") : ""),
+);
 const canManage = computed(() => a.value && (hasRole("affairs") || (hasRole("activity_owner") && ownsActivity(a.value))));
 const t = computed(() => (a.value ? windowTimes(a.value, state.settings?.windows) : {}));
 const pct = (x, n) => (n ? `${Math.round((x / n) * 100)}%` : "0%");
@@ -272,10 +280,10 @@ async function remove() {
 }
 
 async function setStatus(action) {
-  if (action === "close" && !(await confirmBox("ผู้ที่ไม่เช็กเอาต์จะไม่ได้ชั่วโมง และระบบจะประมวลผลการประเมินของกลุ่มเป้าหมาย", { title: "ปิดกิจกรรม?", okText: "ปิดกิจกรรม", danger: true }))) return;
+  if (action === "close" && !(await confirmBox("ผู้ที่ไม่เช็กเอาต์จะไม่ผ่านกิจกรรมนี้ ระบบสรุปผลและแจ้งนักเรียนรายคนว่าผ่านหรือไม่ และต้องซ่อมหรือไม่", { title: "ปิดกิจกรรม?", okText: "ปิดกิจกรรม", danger: true }))) return;
   try {
     await call("setActivityStatus", { id, action }, { timeout: 300_000 });
-    toast("ปิดกิจกรรมและประมวลผลแล้ว", "ok");
+    toast("ปิดกิจกรรม สรุปผล และแจ้งนักเรียนแล้ว", "ok");
   } catch (e) {
     toast(errorText(e), "bad");
   }

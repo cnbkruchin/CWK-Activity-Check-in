@@ -1,13 +1,14 @@
 // แบบเกียรติบัตร: ภาพฟอร์มสำเร็จรูป ค่าเริ่มต้น และการวางข้อความลงหน้ากระดาษ
 import { A4, addText, fitSize, LINE, thaiDigits } from "./paper.js";
 import { classLabelFull, formalName } from "./labels.js";
+import { awardedHours } from "./hours.js";
 import { fmtNum, thaiDateFormal } from "./time.js";
 
 export const VARIABLES = {
   ชื่อ: "ชื่อ-สกุลนักเรียน",
   ชั้น: "ชั้นแบบเต็ม เช่น มัธยมศึกษาปีที่ 1/3",
   เลขที่: "เลขที่ในห้อง",
-  ชั่วโมง: "จำนวนชั่วโมงที่ได้",
+  ชั่วโมง: "ชั่วโมงสาธารณประโยชน์ที่ได้รับ",
   ภาคเรียน: "ภาคเรียนและปีการศึกษา",
   วันที่: "วันที่มอบ เช่น 27 ธันวาคม พ.ศ. 2569",
   โรงเรียน: "ชื่อโรงเรียน",
@@ -97,7 +98,7 @@ export function defaultBlocks(orientation = "landscape") {
     block("lead", "เกียรติบัตรฉบับนี้ให้ไว้เพื่อแสดงว่า", at(166, 236), 22, body),
     block("name", "{ชื่อ}", at(198, 282), at(46, 42), { ...body, bold: true, fit: true, color: "#5b2a86" }),
     block("class", "นักเรียนชั้น{ชั้น}", at(262, 348), 22, body),
-    block("body", "ได้เข้าร่วมกิจกรรมพัฒนาผู้เรียนและบำเพ็ญประโยชน์ ครบ {ชั่วโมง} ชั่วโมง\nผ่านเกณฑ์ชั่วโมงสาธารณประโยชน์ {ภาคเรียน}", at(296, 392), at(22, 21), body),
+    block("body", "ได้เข้าร่วมกิจกรรมพัฒนาผู้เรียนและบำเพ็ญประโยชน์ รวม {ชั่วโมง} ชั่วโมง\nผ่านเกณฑ์ชั่วโมงสาธารณประโยชน์ {ภาคเรียน}", at(296, 392), at(22, 21), body),
     block("date", "ให้ไว้ ณ วันที่ {วันที่}", at(370, 520), 20, body),
     block("sign1", "........................................\nหัวหน้างานกิจการนักเรียน", signY, 18, { x: w * at(0.31, 0.28) - sign / 2, w: sign }),
     block("sign2", "........................................\nผู้อำนวยการโรงเรียน", signY, 18, { x: w * at(0.69, 0.72) - sign / 2, w: sign }),
@@ -136,14 +137,14 @@ export function certificateData(result, semester, date, schoolName) {
     ชื่อ: formalName(result.studentName),
     ชั้น: classLabelFull(result.classId),
     เลขที่: String(result.number ?? ""),
-    ชั่วโมง: fmtNum(result.earnedHours ?? 0),
+    ชั่วโมง: fmtNum(awardedHours(result)),
     ภาคเรียน: semester?.label ?? "",
     วันที่: thaiDateFormal(date, { withEra: true }),
     โรงเรียน: schoolName,
   };
 }
 
-export const sampleResult = (long = false) => ({ studentName: long ? "เด็กหญิงกมลวรรณพรรษา ศรีสุวรรณรุ่งเรืองกิจเจริญ" : "เด็กหญิงตัวอย่าง รักเรียน", classId: "m1-3", number: 12, earnedHours: 12 });
+export const sampleResult = (long = false) => ({ studentName: long ? "เด็กหญิงกมลวรรณพรรษา ศรีสุวรรณรุ่งเรืองกิจเจริญ" : "เด็กหญิงตัวอย่าง รักเรียน", classId: "m1-3", number: 12, awardedHours: 2.7 });
 
 export const fillText = (text, data) => String(text).replace(/\{([^{}]+)\}/g, (m, k) => data[k.trim()] ?? m);
 

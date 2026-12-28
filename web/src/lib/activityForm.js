@@ -25,6 +25,8 @@ export function formOfActivity(a, spec, defaults = {}) {
     radiusM: a.radiusM,
     spec,
     isRemedial: !!a.isRemedial,
+    countsHours: a.countsHours !== false,
+    remedialFor: a.remedialFor ?? "",
     modes: [...(a.modes ?? [])],
     windows: { ...(defaults.windows ?? {}), ...(a.windows ?? {}) },
     noPhones: !!a.noPhones,
@@ -53,8 +55,10 @@ export function replaceMissingGroups(spec, a, groupIds) {
  */
 export function copyOfForm(form, { semesterId, ownerIds }) {
   const owners = form.owners.filter((o) => ownerIds.includes(o));
+  const semester = semesterId || form.semesterId;
   return {
-    form: { ...form, date: "", semesterId: semesterId || form.semesterId, owners, windows: { ...form.windows, extendInMin: 0, extendOutMin: 0 }, status: "draft" },
+    // กิจกรรมซ่อมซ่อมได้เฉพาะกิจกรรมในภาคเรียนเดียวกัน
+    form: { ...form, date: "", semesterId: semester, remedialFor: semester === form.semesterId ? form.remedialFor : "", owners, windows: { ...form.windows, extendInMin: 0, extendOutMin: 0 }, status: "draft" },
     droppedOwners: form.owners.filter((o) => !owners.includes(o)),
   };
 }

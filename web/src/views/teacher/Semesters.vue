@@ -16,8 +16,13 @@
         </div>
       </fieldset>
       <div class="grid-2">
-        <label class="field">เกณฑ์ผ่าน (% ของชั่วโมงที่กำหนด)<input v-model.number="f.passPercent" type="number" min="1" max="100" required /></label>
-        <label class="field">ช่วง “เสี่ยง” (ชม. ที่ขาดได้)<input v-model.number="f.riskMarginHours" type="number" min="0" max="50" step="0.5" required /></label>
+        <label class="field">เกณฑ์ผ่าน (% {{ legacy ? "ของชั่วโมงที่กำหนด" : "ของชั่วโมงอบรมที่ใช้คิด" }})<input v-model.number="f.passPercent" type="number" min="1" max="100" required /></label>
+        <label v-if="legacy" class="field">ช่วง “เสี่ยง” (ชม. ที่ขาดได้)<input v-model.number="f.riskMarginHours" type="number" min="0" max="50" step="0.5" required /></label>
+      </div>
+      <p v-if="legacy" class="alert info small">ภาคเรียนนี้ปิดก่อนเปลี่ยนวิธีคิดชั่วโมง ระบบคงผลตามวิธีเดิม</p>
+      <div v-else class="alert info small">
+        <strong>ชั่วโมงที่ได้รับ = ชั่วโมงของชั้น × ชั่วโมงอบรมที่ผ่าน ÷ ชั่วโมงอบรมทั้งหมดที่ใช้คิด</strong><br />
+        เช่น กำหนด 3 ชม. ผ่านอบรม 9 จาก 10 ชม. (90%) ได้ 2.7 ชม. · จัดกิจกรรมกี่รายการก็ได้ ไม่ต้องรู้จำนวนล่วงหน้า
       </div>
       <label class="check"><input v-model="f.active" type="checkbox" /> ตั้งเป็นภาคเรียนปัจจุบัน</label>
       <button class="btn primary" :disabled="busy">บันทึก</button>
@@ -52,6 +57,8 @@ import { toast } from "../../lib/toast";
 const list = ref([]);
 const busy = ref(false);
 const editing = ref("");
+/** ภาคเรียนที่ปิดก่อนเวอร์ชัน 1.10.0 คิดด้วยวิธีเดิม (ตรงกับ hoursRuleOf ในเซิร์ฟเวอร์) */
+const legacy = ref(false);
 const hours = state.settings?.hoursByGrade ?? { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 };
 const f = reactive({
   year: new Date().getFullYear() + 543,
@@ -66,6 +73,7 @@ const f = reactive({
 
 function edit(s) {
   editing.value = s.id;
+  legacy.value = (s.hoursRule ?? (s.status === "closed" ? "sum" : "share")) === "sum";
   Object.assign(f, { year: s.year, term: s.term, startDate: s.startDate, endDate: s.endDate, requiredHours: { ...s.requiredHours }, passPercent: s.passPercent, riskMarginHours: s.riskMarginHours, active: s.status === "active" });
 }
 
@@ -76,6 +84,7 @@ async function save() {
     clearSemesterCache();
     toast("บันทึกภาคเรียนแล้ว", "ok");
     editing.value = "";
+    legacy.value = false;
     list.value = await allSemesters();
   } catch (e) {
     toast(errorText(e), "bad");

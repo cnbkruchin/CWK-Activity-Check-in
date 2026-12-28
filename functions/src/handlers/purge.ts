@@ -51,7 +51,7 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
     const students = await removeAttendance(id, t.id, reason);
     await rebuildStreaks(students);
     await recomputeResults(a.semesterId, { studentIds: students });
-    if (a.status === "closed") await finalizeActivity(id); // รวมสรุปภาคเรียน
+    if (a.status === "closed") await finalizeActivity(id, "cleared"); // รวมสรุปภาคเรียน
     else await rebuildSemesterSummary(a.semesterId);
     await rebuildDaySummary(day);
     return { ok: true, ...found };

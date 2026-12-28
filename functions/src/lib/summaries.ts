@@ -107,6 +107,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
       start: a.start.toMillis(),
       hours: a.hours,
       isRemedial: !!a.isRemedial,
+      countsHours: a.countsHours !== false,
       status: a.status,
       totals: { e, a: at, o, c },
       perClass: per,
@@ -120,6 +121,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
   await db.doc(`summaries/sem_${semesterId}`).set({
     semesterId,
     label: semSnap.get("label") ?? semesterId,
+    finalized: semSnap.get("status") === "closed",
     totals,
     byGrade,
     byClass,

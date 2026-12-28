@@ -124,7 +124,7 @@ export async function clearNoCheckout(id: string): Promise<void> {
 export async function refreshAfterEdit(id: string, prev: ActivityDoc): Promise<void> {
   const a = (await db.doc(`activities/${id}`).get()).data() as ActivityDoc;
   if (a.status === "closed") {
-    await finalizeActivity(id);
+    await finalizeActivity(id, "refresh");
   } else {
     await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents });
     await rebuildSemesterSummary(a.semesterId);

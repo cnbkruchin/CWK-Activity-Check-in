@@ -50,10 +50,15 @@ export interface ActivityDoc {
   assignedKiosks: string[];
   kioskPlan?: KioskPlan | null;
   isRemedial: boolean;
+  /** ใช้คิดชั่วโมงสาธารณประโยชน์ปลายภาค (กิจกรรมเดิมที่ไม่มีค่านี้ = ใช้) */
+  countsHours?: boolean;
+  /** กิจกรรมซ่อมนี้ซ่อมให้กิจกรรมใด */
+  remedialFor?: string | null;
   photos: string[];
   actual?: Record<string, unknown> | null;
   /** เปิดอีกครั้งหลังเลยเวลาแล้ว: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้วปิดอัตโนมัติ */
   reopenUntil?: Timestamp | null;
+  reopenedAt?: unknown;
   /** ล้างผลการเช็กอินทั้งกิจกรรมครั้งล่าสุด (รายการค้างใน iPad ที่บันทึกก่อนเวลานี้จะไม่ถูกนำเข้า) */
   attendanceClearedAt?: Timestamp | null;
 }

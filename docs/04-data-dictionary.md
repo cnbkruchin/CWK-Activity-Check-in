@@ -42,7 +42,7 @@
 | presence.minPercent | number | 80 | ร้อยละเวลาที่ต้องอยู่ร่วม |
 | presence.checkoutWindowCountsAsEnd | boolean | true | เช็กเอาต์ในช่วงเช็กเอาต์ถือว่าอยู่จนจบ |
 | hoursByGrade | map "1"…"6" → number | 3 ทุกชั้น | ชั่วโมงเริ่มต้นเมื่อสร้างภาคเรียน |
-| passPercent / riskMarginHours | number | 80 / 1 | เกณฑ์ผ่าน (%) และช่วงเสี่ยง (ชม.) |
+| passPercent / riskMarginHours | number | 80 / 1 | เกณฑ์ผ่านปลายภาค (% ของชั่วโมงอบรมที่ใช้คิด) · ช่วงเสี่ยงใช้เฉพาะภาคเรียนที่คิดแบบ `sum` |
 | points.perActivity | number | 5 | คะแนนต่อการเข้าร่วม 1 ครั้ง |
 | points.onTimeBonus {enabled, points} | map | false, 1 | โบนัสตรงเวลา |
 | points.streakBonus {enabled, streak, points} | map | false, 3, 3 | โบนัสตรงเวลาต่อเนื่อง |
@@ -126,6 +126,7 @@
 | startDate, endDate | string YYYY-MM-DD | |
 | requiredHours | map "1"…"6" → number | ชั่วโมงที่กำหนดต่อระดับชั้น |
 | passPercent, riskMarginHours | number | |
+| hoursRule | `share` \| `sum` | วิธีคิดชั่วโมงสาธารณประโยชน์: `share` ตามสัดส่วนชั่วโมงอบรม · `sum` รวมชั่วโมงตรง ๆ (วิธีเดิมก่อนเวอร์ชัน 1.10.0) · ไม่มีค่านี้: ภาคเรียนที่ปิดแล้ว = `sum` นอกนั้น = `share` |
 | status | `active` \| `closed` | ปัจจุบัน / ปิดภาคแล้ว |
 | finalizedAt, finalizedBy | Timestamp, teacherId | ประมวลผลปลายภาค |
 
@@ -138,7 +139,7 @@
 | location | `{lat, lng, name}` | จุดกิจกรรม |
 | radiusM | number 20–50 | รัศมีที่อนุญาต |
 | modes | ("A"\|"B"\|"C"\|"D")[] | รูปแบบการเช็กอิน |
-| hours | number | ชั่วโมงที่ได้เมื่อเข้าร่วมครบ |
+| hours | number | ชั่วโมงอบรมที่ได้เมื่อผ่านกิจกรรม |
 | points | number \| null | คะแนน (null = ค่ากลาง) |
 | targetSpec | `{all, grades[], classes[], students[], groups[]}` | กลุ่มเป้าหมายตามที่ครูเลือก (ต้นฉบับ) — `all` ทุกคน, `grades` ทั้งระดับ 1–6, `classes` รายห้อง, `students` รายบุคคล, `groups` รหัสกลุ่มใน `studentGroups` |
 | targets | string[] classId | ห้องเป้าหมายที่ขยายจาก `targetSpec` แล้ว (ใช้ตรวจสิทธิ์เช็กอิน/ประมวลผล) |
@@ -162,7 +163,9 @@
 | kioskCountOverride | number \| null | ครูกำหนดเอง |
 | assignedKiosks | string[] | เครื่องที่จอง |
 | kioskPlan | map | รายละเอียดสูตร (users, rate, nCheckIn, nCheckOut, spare, total, shortage, requiredMinutesWithAvailable, message) |
+| countsHours | boolean | ใช้คิดชั่วโมงสาธารณประโยชน์ปลายภาค (ไม่มีค่านี้ = ใช้ · กิจกรรมซ่อม = true เสมอ) |
 | isRemedial | boolean | กิจกรรมซ่อม |
+| remedialFor | activityId \| null | กิจกรรมซ่อมนี้ซ่อมให้กิจกรรมใด (null = ชั่วโมงซ่อมทั่วไป) |
 | photos | string[] | ตำแหน่งรูปใน Storage |
 | actual | map | สถิติหลังปิด: checkedIn, checkedOut, completed, onTime, late, kioskUsers, kioskSharePercent, kioskRates, perClass |
 | createdBy, createdAt, updatedBy, updatedAt, closedAt, closedBy, cancelledAt, cancelReason | | ถูกลบเมื่อเปิดอีกครั้ง: closedAt, closedBy, cancelledAt, cancelReason |
@@ -192,6 +195,8 @@
 | fraudReason | string \| null | |
 
 #### `activities/{id}/private/secrets` (CF) — `kioskPin` (PIN เปิดกิจกรรมบน iPad)
+
+#### `activities/{id}/private/outcomes` (CF) — `students` {studentId: ผลที่แจ้งนักเรียนไปแล้ว} ใช้เทียบเพื่อแจ้งเฉพาะคนที่ผลเปลี่ยน, `updatedAt`
 #### `activities/{id}/rejections/{auto}` (CF) — `studentId`, `kind`, `code`, `message`, `mode`, `meta`, `at` (ความพยายามที่ถูกปฏิเสธ)
 #### `activities/{id}/kioskSites/{kioskId}` (CF) — `lat`, `lng`, `accuracy`, `distanceM`, `at` (พิกัดจุดตั้ง iPad)
 
@@ -258,16 +263,18 @@
 ### `results/{semesterId}_{studentId}` (CF)
 | ฟิลด์ | ความหมาย |
 | --- | --- |
+| rule | `share` \| `sum` วิธีคิดที่ใช้ (ดู `semesters.hoursRule`) |
 | status, statusLabel | `pass`, `pass_remedial`, `at_risk`, `fail`, `in_progress` |
-| requiredHours, leaveHours, baseHours, thresholdHours | ชั่วโมงที่กำหนด, ชั่วโมงที่ลา, ฐาน (=กำหนด−ลา), เกณฑ์ (=ฐาน×passPercent) |
-| earnedHours, remedialHours, remainingHours, shortHours, percent | |
-| reasons | `[{code: "F1"\|"F2"\|"F3", text, activities[]}]` |
-| activities | `[{id, name, hours, earned, state, remedial}]` state: attended, partial, no_checkout, absent, leave, fraud, upcoming |
+| requiredHours, awardedHours | ชั่วโมงของชั้น, ชั่วโมงสาธารณประโยชน์ที่ได้รับ (= requiredHours × earnedHours ÷ baseHours) |
+| baseHours, thresholdHours, leaveHours | ชั่วโมงอบรมทั้งหมดที่ใช้คิด (ไม่รวมที่ลา), เกณฑ์ (= baseHours × passPercent), ชั่วโมงที่ลา · แบบ `sum`: baseHours = กำหนด − ลา |
+| earnedHours, remedialHours, remainingHours, shortHours, percent | ชั่วโมงอบรมที่ผ่าน, ส่วนที่ได้จากการซ่อม, กิจกรรมที่ยังไม่ถึง, ต้องซ่อมอีก, ร้อยละ (ปัดลง) |
+| reasons | `[{code: "F1"\|"F2"\|"F3"\|"F4", text, activities[]}]` |
+| activities | `[{id, name, start?, hours, earned, state, remedial, counts, remedialFor?, was?, presence?, full?}]` presence = อยู่ร่วมกี่ %, full = เข้าร่วมครบ, was = สถานะก่อนซ่อมผ่าน · state: attended, remedied (ผ่านซ่อมแล้ว), partial, no_checkout, absent, leave, fraud, upcoming |
 | points | คะแนนรวมในภาค |
 | studentName, classId, classLabel, gradeLevel, number, semesterId, studentId, finalized, computedAt | |
 
 ### `summaries/sem_{semesterId}` (CF) — สรุปสำหรับ Dashboard
-`totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`
+`totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, countsHours, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`, `finalized` (ปิดภาคเรียนแล้ว)
 (e = เป้าหมาย, a = เข้าร่วม, o = ตรงเวลา, c = ได้ชั่วโมง)
 นับเฉพาะกิจกรรมที่ปิดแล้วหรือหมดเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ไม่ถูกนับเป็น “ไม่เข้าร่วม”) · ใช้ทั้ง Dashboard, รายงานผู้บริหาร A4 (`/t/executive`) และจอ LED (`/led`)
 

@@ -11,12 +11,15 @@
 
       <div class="grid-3">
         <div class="kpi">
-          <div class="v">{{ result ? `${fmtNum(result.earnedHours)}/${fmtNum(result.baseHours)}` : "-" }}</div>
-          <div class="l">ชั่วโมงที่ได้/ต้องเข้า<span v-if="result"> (เกณฑ์ผ่าน {{ fmtNum(result.thresholdHours) }})</span></div>
+          <div class="v">{{ hoursText(result) }}</div>
+          <div class="l">ชั่วโมงสาธารณประโยชน์{{ result && !result.finalized ? " (ถึงตอนนี้)" : "" }}</div>
         </div>
         <div class="kpi">
           <div class="v">{{ result ? `${Math.round(result.percent ?? 0)}%` : "-" }}</div>
-          <div class="l"><span v-if="result" class="badge" :class="STATUS_CLASS[result.status]">{{ STATUS_LABEL[result.status] }}</span></div>
+          <div class="l">
+            <template v-if="isShare(result)">ผ่านอบรม {{ trainingText(result) }} ชม. </template>
+            <span v-if="result" class="badge" :class="STATUS_CLASS[result.status]">{{ statusText(result) }}</span>
+          </div>
         </div>
         <div class="kpi">
           <div class="v">{{ totalPoints }}</div>
@@ -28,7 +31,7 @@
       </div>
       <p class="small muted">
         ใบหน้า: {{ FACE_STATUS_LABEL[student.faceStatus] ?? "-" }} · เครื่อง: {{ student.boundDeviceId ? "ผูกแล้ว" : "ยังไม่ผูก" }}
-        <span v-if="result?.remainingHours > 0"> · ยังขาดอีก {{ fmtNum(result.remainingHours) }} ชม.</span>
+        <span v-if="needHours(result) > 0"> · ต้องซ่อมอีก {{ fmtNum(needHours(result)) }} ชม.</span>
       </p>
 
       <h3>การเข้าร่วมกิจกรรม</h3>
@@ -40,7 +43,7 @@
             <tr v-for="r in rows" :key="r.id">
               <td class="nowrap">{{ thaiDateShort(r.start) }}</td>
               <td>{{ r.name }}<span v-if="r.remedial" class="badge info">ซ่อม</span></td>
-              <td><span class="badge" :class="ACTIVITY_STATE_MARK[r.state]?.cls">{{ ACTIVITY_STATE_LABEL[r.state] ?? r.state ?? "-" }}</span></td>
+              <td><span class="badge" :class="activityResult(r).cls">{{ activityResult(r).label }}</span><div v-if="activityResult(r).note" class="small muted">{{ activityResult(r).note }}</div></td>
               <td class="nowrap">
                 {{ r.att?.checkInAt ? hm(r.att.checkInAt) : "-" }}
                 <span v-if="r.att?.checkInAt" class="badge" :class="r.att.onTime ? 'ok' : 'warn'">{{ r.att.onTime ? "ตรงเวลา" : "สาย" }}</span>
@@ -94,15 +97,13 @@ import { collection, collectionGroup, getDocs, query, where } from "firebase/fir
 import { db } from "../firebase";
 import { errorText } from "../lib/api";
 import {
-  ACTIVITY_STATE_LABEL,
-  ACTIVITY_STATE_MARK,
   classLabel,
   FACE_STATUS_LABEL,
   MODE_SHORT,
   POINT_SOURCE_LABEL,
   STATUS_CLASS,
-  STATUS_LABEL,
 } from "../lib/labels";
+import { activityResult, hoursText, isShare, needHours, stateOfAttendance, statusText, trainingText } from "../lib/hours";
 import { fmtNum, hm, thaiDateShort, thaiDateTime, toMs } from "../lib/time";
 import { toast } from "../lib/toast";
 
@@ -129,12 +130,12 @@ const bySource = computed(() => {
 /** รวมผลประเมินรายกิจกรรมกับเวลาเช็กอินจริง */
 const rows = computed(() => {
   const acts = new Map(props.activities.map((a) => [a.id, a]));
-  const out = (props.result?.activities ?? []).map((x) => ({ ...x, start: acts.get(x.id)?.start ?? null, att: attendance.value[x.id] }));
+  const out = (props.result?.activities ?? []).map((x) => ({ ...x, start: acts.get(x.id)?.start ?? x.start ?? null, att: attendance.value[x.id] }));
   // กิจกรรมที่มีการเข้าร่วมแต่ผลประเมินยังไม่ได้คำนวณ
   for (const [id, att] of Object.entries(attendance.value)) {
     if (out.some((x) => x.id === id)) continue;
     const a = acts.get(id);
-    out.push({ id, name: a?.name ?? id, hours: a?.hours ?? 0, earned: att.hoursEarned ?? 0, state: att.checkInAt ? "attended" : "absent", start: a?.start ?? null, att });
+    out.push({ id, name: a?.name ?? id, hours: a?.hours ?? 0, earned: att.hoursEarned ?? 0, state: stateOfAttendance(att), presence: att.presencePercent, counts: a?.countsHours, remedial: !!a?.isRemedial, start: a?.start ?? null, att });
   }
   return out.sort((a, b) => (toMs(b.start) ?? 0) - (toMs(a.start) ?? 0));
 });

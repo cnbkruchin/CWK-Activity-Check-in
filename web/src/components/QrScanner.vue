@@ -62,6 +62,6 @@ onBeforeUnmount(async () => {
 </script>
 
 <style scoped>
-.qr-wrap { display: grid; gap: 8px; }
-.qr-reader { width: min(92vw, 420px); margin: 0 auto; border-radius: 16px; overflow: hidden; background: #000; min-height: 240px; }
+.qr-wrap { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.qr-reader { width: 100%; max-width: 420px; margin: 0 auto; border-radius: 16px; overflow: hidden; background: #000; min-height: 240px; }
 </style>

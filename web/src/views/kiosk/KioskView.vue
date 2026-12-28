@@ -640,10 +640,14 @@ onBeforeUnmount(() => {
 .panel { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
 .run { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 .run-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; background: var(--primary); color: #fff; }
+/* แถบหัวเป็นสีเดียวกับปุ่มที่เลือก จึงกลับสีให้เห็นชัดว่าอยู่ช่วงเช็กอินหรือเช็กเอาต์ */
+.run-head .tabs button { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.run-head .tabs button.active { background: #fff; color: var(--primary); }
 .run-head .tabs { margin: 0; }
 .stage { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 16px; }
 @media (max-width: 800px) { .stage { grid-template-columns: 1fr; } }
 .cam-wrap { position: relative; background: #000; border-radius: 20px; overflow: hidden; min-height: 360px; display: grid; place-items: center; }
+.cam-wrap :deep(.muted) { color: #e4dfea; }
 .cam-wrap video { width: 100%; height: 100%; object-fit: cover; }
 .mirror { transform: scaleX(-1); }
 .overlay-msg { position: absolute; bottom: 16px; left: 16px; right: 16px; background: rgba(0, 0, 0, 0.6); color: #fff; text-align: center; padding: 12px; border-radius: 14px; font-size: 1.6rem; font-weight: 700; }

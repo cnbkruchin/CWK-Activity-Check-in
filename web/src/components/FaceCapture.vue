@@ -1,5 +1,6 @@
 <template>
   <div class="face-capture">
+    <p class="instruction" aria-live="polite">{{ instruction }}</p>
     <div class="cam" :class="{ ok: stepOk }">
       <video ref="video" class="mirror" autoplay muted playsinline></video>
       <div class="oval"></div>
@@ -8,7 +9,6 @@
         <p>กำลังโหลดโมเดลใบหน้า…<br /><small>ครั้งแรกประมาณ 7 MB หลังจากนั้นใช้ได้ทันที</small></p>
       </div>
     </div>
-    <p class="instruction" aria-live="polite">{{ instruction }}</p>
     <div v-if="mode === 'enroll'" class="steps">
       <span v-for="s in enrollSteps" :key="s.key" class="chip" :class="{ done: captured[s.key] }">{{ s.label }}</span>
     </div>
@@ -236,14 +236,15 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.face-capture { display: grid; gap: 10px; justify-items: center; }
-.cam { position: relative; width: min(92vw, 380px); aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden; background: #111; border: 4px solid #ddd; transition: border-color 0.2s; }
+.face-capture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; }
+/* จำกัดตามความสูงจอ เพื่อให้เห็นคำสั่งและภาพทั้งกรอบโดยไม่ต้องเลื่อน */
+.cam { position: relative; width: min(100%, 380px, 37dvh); aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden; background: #111; border: 4px solid #ddd; transition: border-color 0.2s; }
 .cam.ok { border-color: var(--ok); }
 .cam video { width: 100%; height: 100%; object-fit: cover; }
 .mirror { transform: scaleX(-1); }
 .oval { position: absolute; inset: 12% 16%; border: 3px dashed rgba(255, 255, 255, 0.7); border-radius: 50%; pointer-events: none; }
 .cam-overlay { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: #fff; background: rgba(0, 0, 0, 0.6); padding: 16px; gap: 10px; }
-.instruction { font-size: 1.25rem; font-weight: 600; text-align: center; min-height: 2.6em; margin: 0; }
+.instruction { font-size: 1.25rem; font-weight: 600; text-align: center; min-height: 2.6em; margin: 0; align-content: center; }
 .steps { display: flex; gap: 8px; }
 .chip.done { background: var(--ok); color: #fff; }
 </style>

@@ -1,9 +1,32 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { backendVersion } from "./src/lib/semver.js";
 
 // base path: "/" สำหรับ Firebase Hosting หรือโดเมนของตนเอง, "/<ชื่อ repo>/" สำหรับ GitHub Pages แบบ project site
 const base = process.env.VITE_BASE_PATH || "/";
+
+// เวอร์ชันของระบบ: รายการบนสุดของ releases.json (ดู scripts/release.mjs)
+const releases = JSON.parse(readFileSync(new URL("./src/releases.json", import.meta.url), "utf8"));
+const release = { version: releases[0].version, date: releases[0].date, title: releases[0].title, backend: backendVersion(releases) };
+function commit() {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
+  try {
+    return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+/** /version.json: แอปที่เปิดค้างไว้ใช้ถามว่าเวอร์ชันล่าสุดบนเว็บคืออะไร (ไม่อยู่ในแคชของ Service Worker) */
+const versionFile = {
+  name: "cwk-version",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "version.json", source: `${JSON.stringify({ ...release, commit: commit() })}\n` });
+  },
+};
 
 /** ไฟล์ที่นักเรียนและ iPad ส่วนกลางไม่ได้ใช้ทุกวัน */
 const STAFF = /\/views\/(teacher|admin)\/|\/views\/LedBoard|node_modules\/(pdfmake|xlsx|leaflet|chart\.js)\//;
@@ -11,8 +34,10 @@ const isStaffOnly = (c) => STAFF.test((c.facadeModuleId ?? c.moduleIds?.at(-1) ?
 
 export default defineConfig({
   base,
+  define: { __RELEASE__: JSON.stringify(release) },
   plugins: [
     vue(),
+    versionFile,
     VitePWA({
       strategies: "injectManifest",
       srcDir: "src",

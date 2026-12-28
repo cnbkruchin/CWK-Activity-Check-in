@@ -1,5 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
+import releases from "../../web/src/releases.json";
 import {
   aauth,
   adb,
@@ -885,4 +886,13 @@ describe("เกียรติบัตรและหนังสือขอ�
     expect(logs.docs.map((d) => d.get("after.signature")).sort()).toEqual(["changed", "kept", "none", "none", "none", "removed"]);
     expect(JSON.stringify(logs.docs.map((d) => d.data()))).not.toContain("base64");
   }, 60_000);
+});
+
+describe("เวอร์ชันของระบบ", () => {
+  it("ระบบหลังบ้านบอกเลขเวอร์ชันได้ แม้ยังไม่เข้าสู่ระบบ และตรงกับที่หน้าเว็บต้องใช้", async () => {
+    const guest = await clientFor(null);
+    const r = await guest.call("serverTime");
+    expect(Math.abs(r.now - Date.now())).toBeLessThan(MIN);
+    expect(r.version).toBe(releases.find((x) => x.backend).version);
+  });
 });

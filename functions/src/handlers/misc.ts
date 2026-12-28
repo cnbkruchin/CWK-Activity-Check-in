@@ -6,9 +6,10 @@ import { ctxOf } from "../lib/ctx";
 import { obj, str } from "../lib/validate";
 import { topicsFor } from "../lib/notify";
 import { getSettings } from "../lib/settings";
+import { VERSION } from "../version";
 
-/** เวลาเซิร์ฟเวอร์ (ใช้ปรับนาฬิกาฝั่ง client) */
-export const serverTime = onCall(callOpts(), () => ({ now: Date.now() }));
+/** เวลาเซิร์ฟเวอร์ (ใช้ปรับนาฬิกาฝั่ง client) และเวอร์ชันของระบบหลังบ้าน */
+export const serverTime = onCall(callOpts(), () => ({ now: Date.now(), version: VERSION }));
 
 /** ค่าตั้งค่าที่มีผลจริง (รวมค่าเริ่มต้น) ใช้เมื่อผู้ดูแลระบบยังไม่เคยบันทึกหน้าตั้งค่า */
 export const getAppSettings = onCall(callOpts(), async (req) => {

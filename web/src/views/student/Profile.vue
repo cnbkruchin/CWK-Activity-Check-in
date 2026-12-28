@@ -42,6 +42,7 @@
       <p class="small muted mono">รหัสเครื่อง: {{ deviceId().slice(0, 8) }}…</p>
       <button class="btn ghost" type="button" @click="logout">ออกจากระบบ</button>
     </section>
+    <p class="center muted"><VersionLink /></p>
   </main>
 </template>
 
@@ -51,6 +52,7 @@ import { useRouter } from "vue-router";
 import QRCode from "qrcode";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
+import VersionLink from "../../components/VersionLink.vue";
 import { deviceId, signOut, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { classLabel, FACE_STATUS_LABEL } from "../../lib/labels";

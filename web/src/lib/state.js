@@ -15,6 +15,7 @@ import { auth, db } from "../firebase";
 import { call, errorText } from "./api";
 import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./platform";
 import { setServerOffset } from "./time";
+import { serverVersion } from "./version";
 import { toast } from "./toast";
 import { classLabel } from "./labels";
 import { activeRole, defaultGroup, GROUPS, groupsOf } from "./groups";
@@ -144,7 +145,12 @@ export async function registerDeviceSession({ quiet = false } = {}) {
     const sent = Date.now();
     await call("registerSession", { deviceId: deviceId(), sessionId: sid, label: deviceLabel(), platform: platformName });
     if (state.user?.uid !== uid) return;
-    call("serverTime").then((r) => setServerOffset(r.now, sent)).catch(() => undefined);
+    call("serverTime")
+      .then((r) => {
+        setServerOffset(r.now, sent);
+        serverVersion.value = r.version ?? null;
+      })
+      .catch(() => undefined);
     store.set(KNOWN_KEY, `${uid}|${sid}`);
     state.session = { status: "ok", error: null, details: null };
     startPresence(uid, sid).catch(() => undefined);

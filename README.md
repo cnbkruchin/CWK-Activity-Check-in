@@ -34,6 +34,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Chec
 | [docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md](docs/06-การทดสอบและเกณฑ์ยอมรับงาน.md) | ชุดทดสอบทั้งหมด และการตรวจเกณฑ์ยอมรับงานทีละข้อ |
 | [docs/07-โฮสต์บน-GitHub-Pages.md](docs/07-โฮสต์บน-GitHub-Pages.md) | โฮสต์หน้าเว็บบน GitHub Pages (deploy อัตโนมัติด้วย GitHub Actions) โดย backend ยังอยู่บน Firebase |
 
+## เวอร์ชัน
+
+เลขเวอร์ชันตาม [Semantic Versioning](https://semver.org/) · ประวัติการปรับปรุงทุกรุ่นอยู่ใน [CHANGELOG.md](CHANGELOG.md) และในหน้า **เวอร์ชันของระบบ** ของเว็บ
+ทุกครั้งที่แก้ระบบ: เพิ่มรุ่นใหม่บนสุดของ `web/src/releases.json` แล้วรัน `npm run release` (ดู [docs/01 ข้อ 10](docs/01-คู่มือติดตั้ง.md#10-สำรองข้อมูล-ติดตาม-และอัปเดตระบบ))
+
 ## การโฮสต์
 
 | ทางเลือก | หน้าเว็บ (PWA) | Backend | คำสั่ง/ขั้นตอน |
@@ -46,6 +51,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/cnbkruchin/CWK-Activity-Chec
 ```
 ├── cloudshell.sh                     คำสั่งเดียวบน Cloud Shell: ดึงโค้ด แล้วเรียก install.sh --auto
 ├── install.sh, scripts/install.mjs   ตัวติดตั้งอัตโนมัติ (ทดสอบ: scripts/install.test.mjs)
+├── scripts/release.mjs               ปรับเลขเวอร์ชันและ CHANGELOG.md ให้ตรงกับ web/src/releases.json
 ├── scripts/pages-setup.sh           คำสั่งเดียวบน Cloud Shell: ตั้ง Variables ของ GitHub Pages + Authorized domain แล้วสั่ง deploy
 ├── docs/cloudshell-tutorial.md       คำแนะนำทีละขั้นที่แสดงใน Cloud Shell (ปุ่ม Open in Cloud Shell)
 ├── deploy/github-pages-workflow.yml  ต้นแบบ GitHub Actions: ตรวจโค้ด build และ deploy PWA ขึ้น GitHub Pages

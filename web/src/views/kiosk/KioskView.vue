@@ -20,6 +20,7 @@
       </form>
       <p v-if="msg" class="err">{{ msg }}</p>
       <RouterLink class="btn ghost" to="/login">กลับหน้าเข้าสู่ระบบ</RouterLink>
+      <p class="small muted center">เวอร์ชัน {{ RELEASE.version }}</p>
     </section>
 
     <!-- เลือกกิจกรรม -->
@@ -49,7 +50,7 @@
         </ol>
       </details>
       <div class="row between small muted">
-        <span>จับคู่ครั้งที่ {{ cfg?.pairGen ?? "-" }}</span>
+        <span>จับคู่ครั้งที่ {{ cfg?.pairGen ?? "-" }} · เวอร์ชัน {{ RELEASE.version }}</span>
         <button class="btn ghost sm" type="button" :disabled="busy" @click="repair">จับคู่ใหม่ (ใช้รหัสใหม่)</button>
       </div>
     </section>
@@ -124,6 +125,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { signInWithCustomToken, signOut as fbSignOut } from "firebase/auth";
 import { collection, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { RELEASE } from "../../lib/version";
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { auth, db } from "../../firebase";
 import { storage } from "../../lib/storage";

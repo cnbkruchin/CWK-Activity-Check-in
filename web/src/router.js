@@ -16,6 +16,8 @@ const routes = [
   { path: "/", name: "home", redirect: () => homePath() },
   { path: "/login", name: "login", component: LoginView, meta: { public: true, title: "เข้าสู่ระบบ" } },
   { path: "/blocked", name: "blocked", component: () => import("./views/SessionBlockedView.vue"), meta: { public: true, title: "จำกัดจำนวนเครื่อง" } },
+  // meta.open = เปิดได้ทั้งก่อนและหลังเข้าสู่ระบบ
+  { path: "/about", name: "about", component: () => import("./views/AboutView.vue"), meta: { open: true, title: "เวอร์ชันของระบบ" } },
   { path: "/q/:token", name: "qr", component: () => import("./views/QrLanding.vue"), meta: { title: "สแกน QR" } },
   { path: "/kiosk", name: "kiosk", component: () => import("./views/kiosk/KioskView.vue"), meta: { kiosk: true, title: "iPad ส่วนกลาง" } },
 
@@ -89,6 +91,7 @@ router.beforeEach(async (to) => {
   await whenReady();
   if (to.meta.kiosk) return true;
   if (state.kind === "kiosk") return "/kiosk";
+  if (to.meta.open) return true;
   if (to.meta.public) {
     if (to.name === "login" && state.user && state.kind && state.kind !== "unlinked" && state.group && state.session.status === "ok") {
       return typeof to.query.next === "string" && to.query.next.startsWith("/") ? to.query.next : homePath();

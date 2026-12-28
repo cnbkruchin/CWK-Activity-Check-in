@@ -11,6 +11,10 @@
       </div>
     </header>
 
+    <div v-if="outdated" class="alert warn note">
+      <span>ระบบหลังบ้านยังเก่ากว่าหน้าเว็บเวอร์ชัน {{ RELEASE.version }} ความสามารถใหม่บางอย่างจึงยังใช้ไม่ได้</span>
+      <span><RouterLink class="btn sm" to="/about">ดูวิธีอัปเดต</RouterLink></span>
+    </div>
     <div v-if="showNote" class="alert info note">
       <span>หน้านี้มีเฉพาะงานดูแลระบบ ส่วนกิจกรรม คำร้อง และรายงานเป็นหน้าที่ของ<strong>ฝ่ายกิจการนักเรียน</strong> ถ้าคุณทำงานนั้นด้วย ให้แก้ไขบัญชีของตนเองแล้วเลือกหน้าที่เพิ่ม</span>
       <span class="row"><RouterLink class="btn sm" to="/t/admin/teachers">ไปเลือกหน้าที่</RouterLink><button class="btn sm ghost" type="button" @click="hideNote">รับทราบ</button></span>
@@ -67,6 +71,8 @@ import { GROUP_IDS, GROUPS } from "../../lib/groups";
 import { thaiDateTime, thaiWeekday } from "../../lib/time";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { store } from "../../lib/platform";
+import { backendStatus } from "../../lib/semver";
+import { RELEASE, serverVersion } from "../../lib/version";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
 import AppIcon from "../../components/AppIcon.vue";
@@ -74,6 +80,7 @@ import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
 import SetupList from "../../components/SetupList.vue";
 
+const outdated = computed(() => backendStatus(serverVersion.value, RELEASE.backend) === "old");
 const loading = ref(true);
 const classes = ref([]);
 const teachers = ref([]);

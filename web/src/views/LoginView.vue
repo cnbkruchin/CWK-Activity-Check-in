@@ -96,6 +96,7 @@
       <InstallHint />
       <p class="center small"><RouterLink to="/kiosk">เปิดโหมด iPad ส่วนกลาง (kiosk)</RouterLink></p>
     </template>
+    <p class="center muted"><VersionLink /></p>
   </main>
 </template>
 
@@ -105,6 +106,7 @@ import { useRoute } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import BirthDateInput from "../components/BirthDateInput.vue";
 import InstallHint from "../components/InstallHint.vue";
+import VersionLink from "../components/VersionLink.vue";
 import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword, signOut, state } from "../lib/state";
 import { errorText } from "../lib/api";
 import { toast } from "../lib/toast";

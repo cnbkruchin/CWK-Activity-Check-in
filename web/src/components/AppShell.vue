@@ -50,6 +50,7 @@
         <span class="me"><strong>{{ displayName }}</strong><small v-if="subName">{{ subName }}</small></span>
         <button class="icon-btn" type="button" aria-label="ออกจากระบบ" title="ออกจากระบบ" @click="$emit('logout')"><AppIcon name="logout" size="20" /></button>
       </div>
+      <VersionLink class="ver" />
     </aside>
 
     <div id="content" class="content" tabindex="-1"><slot /></div>
@@ -69,6 +70,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "./AppIcon.vue";
+import VersionLink from "./VersionLink.vue";
 import { hasRole, myClasses, state } from "../lib/state";
 import { GROUPS, groupsOf, mobileTabs, navSections } from "../lib/groups";
 import { classLabel } from "../lib/labels";
@@ -182,6 +184,8 @@ button.group-badge { min-height: 40px; border: 0; font-family: inherit; cursor: 
 .side nav a.active { background: var(--on); color: var(--on-ink); font-weight: 700; }
 .count { min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: #2b2100; font-size: 0.76rem; font-weight: 700; text-align: center; line-height: 1.5; }
 .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; padding: 10px 0 0 8px; border-top: 1px solid var(--bar-line); }
+
+.ver { align-self: flex-start; padding: 6px 8px 0; color: var(--bar-muted); }
 
 .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .bottom-nav :is(a, button) { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 58px; padding: 6px 2px; border: 0; background: none; font: inherit; font-size: 0.76rem; font-weight: 600; line-height: 1.25; color: var(--muted); text-align: center; text-decoration: none; cursor: pointer; }

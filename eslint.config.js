@@ -33,7 +33,7 @@ export default tseslint.config(
   ...pluginVue.configs["flat/recommended"].map((c) => ({ ...c, files: ["web/src/**/*.{js,vue}"] })),
   {
     files: ["web/src/**/*.{js,vue}"],
-    languageOptions: { globals: { ...globals.browser }, ecmaVersion: 2022, sourceType: "module" },
+    languageOptions: { globals: { ...globals.browser, __RELEASE__: "readonly" }, ecmaVersion: 2022, sourceType: "module" },
     rules: {
       "vue/multi-word-component-names": "off",
       "vue/max-attributes-per-line": "off",

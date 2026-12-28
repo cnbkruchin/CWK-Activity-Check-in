@@ -1,7 +1,10 @@
 import { ref } from "vue";
 import { dialogs } from "./dialog";
+import { fetchLatest, RELEASE } from "./version";
 
 export const updateReady = ref(false);
+/** เลขเวอร์ชันที่รอติดตั้ง ("" = ยังไม่ทราบ) */
+export const nextVersion = ref("");
 let doUpdate = null;
 let currentRoute = null;
 let registration = null;
@@ -28,6 +31,17 @@ export function applyUpdate() {
 }
 const tryApply = () => updateReady.value && safeToReload() && applyUpdate();
 
+function announce() {
+  updateReady.value = true;
+  fetchLatest().then((v) => (nextVersion.value = v && v.version !== RELEASE.version ? v.version : ""));
+}
+
+/** ตรวจหาเวอร์ชันใหม่เดี๋ยวนี้ (ปกติตรวจเองทุก 30 นาที) */
+export async function checkForUpdate() {
+  if (updateReady.value) return applyUpdate();
+  await registration?.update().catch(() => undefined);
+}
+
 /** ลงทะเบียน Service Worker และใช้เวอร์ชันใหม่ทันทีที่ปลอดภัย */
 export async function initUpdates(router) {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
@@ -37,13 +51,13 @@ export async function initUpdates(router) {
   doUpdate = registerSW({
     immediate: true,
     onNeedRefresh() {
-      updateReady.value = true;
+      announce();
       tryApply();
     },
     onNeedReload() {
       if (applying || safeToReload()) return location.reload();
       needReload = true;
-      updateReady.value = true;
+      announce();
     },
     onRegisteredSW(_url, reg) {
       if (!reg) return;

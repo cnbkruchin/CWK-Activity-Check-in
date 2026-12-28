@@ -1,5 +1,6 @@
 {
   "name": "cwk-activity-check-in",
+  "version": "1.8.0",
   "private": true,
   "description": "ระบบบันทึกการเข้าร่วมกิจกรรมนักเรียน งานกิจการนักเรียน โรงเรียนจุนวิทยาคม จ.พะเยา",
   "scripts": {
@@ -8,11 +9,12 @@
     "typecheck": "npm --prefix functions run typecheck",
     "build": "npm --prefix functions run build && npm --prefix web run build",
     "test": "npm run test:unit && npm run test:emulator",
-    "test:unit": "npm --prefix functions test && node --test scripts/install.test.mjs web/scripts/classes.test.mjs web/scripts/birthdate.test.mjs web/scripts/paper.test.mjs web/scripts/documents.test.mjs web/scripts/groups.test.mjs web/scripts/signature.test.mjs web/scripts/activity-form.test.mjs",
+    "test:unit": "npm --prefix functions test && node --test scripts/install.test.mjs scripts/release.test.mjs web/scripts/classes.test.mjs web/scripts/birthdate.test.mjs web/scripts/paper.test.mjs web/scripts/documents.test.mjs web/scripts/groups.test.mjs web/scripts/signature.test.mjs web/scripts/activity-form.test.mjs",
     "test:emulator": "node scripts/prepare-emulator.mjs && npm --prefix functions run build && firebase emulators:exec --only auth,firestore,database,storage,functions --project demo-cwk-activity \"npm --prefix tests test\"",
     "emulators": "node scripts/prepare-emulator.mjs && npm --prefix functions run build && firebase emulators:start --project demo-cwk-activity",
     "seed": "node seed/seed.mjs",
     "check": "npm run lint && npm run typecheck && npm run test",
+    "release": "node scripts/release.mjs",
     "deploy:backend": "npm --prefix functions run build && firebase deploy --only functions,firestore,database,storage",
     "install:firebase": "node scripts/install.mjs"
   },

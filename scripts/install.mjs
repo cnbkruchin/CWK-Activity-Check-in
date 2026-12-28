@@ -741,7 +741,8 @@ async function main() {
     console.error(`ต้องใช้ Node.js 22 (ตอนนี้ ${process.versions.node}) — บน Cloud Shell รัน: nvm install 22`);
     process.exit(1);
   }
-  console.log("\n══ ติดตั้งระบบ CWK Activity Check-in (โรงเรียนจุนวิทยาคม) ══");
+  const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  console.log(`\n══ ติดตั้งระบบ CWK Activity Check-in เวอร์ชัน ${version} (โรงเรียนจุนวิทยาคม) ══`);
   // ต้องมี firebase-tools ก่อนจึงเชื่อมต่อ Google ได้
   if (!existsSync(join(ROOT, "node_modules/firebase-tools"))) {
     console.log("\nติดตั้ง Firebase CLI ของโปรเจกต์…");
@@ -751,7 +752,7 @@ async function main() {
   const io = realIo(o);
   try {
     const r = await runInstall(o, io);
-    console.log(`\n══ ติดตั้งเสร็จแล้ว ══\n`);
+    console.log(`\n══ ติดตั้งเสร็จแล้ว · เวอร์ชัน ${version} ══\n`);
     r.done.forEach((d) => io.ok(d));
     console.log(`\nเปิดระบบ: ${r.url}`);
     console.log(`เข้าสู่ระบบครั้งแรก: กลุ่ม “ผู้ดูแลระบบ” → “เข้าสู่ระบบด้วย Google” ด้วย ${r.adminEmail} (จะได้สิทธิ์ผู้ดูแลระบบ)`);

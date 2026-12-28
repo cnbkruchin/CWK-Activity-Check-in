@@ -16,8 +16,13 @@
       <button class="btn sm" type="button" @click="copyLink">คัดลอกลิงก์</button>
     </div>
     <div v-if="updateReady" class="alert info update no-print">
-      มีเวอร์ชันใหม่ของแอป
+      <span>มีเวอร์ชันใหม่{{ nextVersion ? ` ${nextVersion}` : "" }} <small class="muted">(ตอนนี้ใช้ {{ RELEASE.version }})</small></span>
       <button class="btn sm primary" type="button" @click="applyUpdate">อัปเดตเลย</button>
+    </div>
+    <div v-else-if="showUpdated" class="alert ok update no-print" role="status">
+      <span>อัปเดตเป็นเวอร์ชัน <strong>{{ RELEASE.version }}</strong> แล้ว · {{ RELEASE.title }}</span>
+      <RouterLink class="btn sm" to="/about">ดูสิ่งที่เปลี่ยน</RouterLink>
+      <button class="btn sm ghost" type="button" @click="justUpdated = null">ปิด</button>
     </div>
 
     <RouterView />
@@ -38,7 +43,8 @@ import DialogHost from "./components/DialogHost.vue";
 import { signOut, state } from "./lib/state";
 import { homePath, pageGroup } from "./router";
 import { toast, toasts } from "./lib/toast";
-import { applyUpdate, updateReady } from "./lib/updates";
+import { applyUpdate, nextVersion, updateReady } from "./lib/updates";
+import { justUpdated, RELEASE, rememberVersion } from "./lib/version";
 import { isIOS, isInAppBrowser, isLineApp } from "./lib/platform";
 import { online } from "./lib/net";
 
@@ -47,6 +53,10 @@ const router = useRouter();
 const BASE = import.meta.env.BASE_URL;
 
 const showShell = computed(() => !!state.user && !!state.group && !route.meta.public && !route.meta.full && !route.meta.kiosk);
+
+// แจ้งเวอร์ชันใหม่ครั้งเดียวหลังอัปเดต ไม่ขึ้นทับหน้าที่กำลังกรอกข้อมูลหรือเปิดกล้อง
+const showUpdated = computed(() => !!justUpdated.value && showShell.value && !route.meta.busy);
+watch(showUpdated, (v) => v && rememberVersion(), { immediate: true });
 
 // เปลี่ยนหน้าอัตโนมัติเมื่อสถานะการเข้าสู่ระบบเปลี่ยน
 watch(
@@ -58,7 +68,7 @@ watch(
     const route = router.currentRoute.value;
     if (route.meta.kiosk) return;
     if (!uid || kind === "unlinked") {
-      if (route.name !== "login") router.replace({ path: "/login" });
+      if (route.name !== "login" && !route.meta.open) router.replace({ path: "/login" });
     } else if (kind === "kiosk") {
       router.replace("/kiosk");
     } else if (session === "blocked" && route.name !== "blocked") {

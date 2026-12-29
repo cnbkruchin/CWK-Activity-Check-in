@@ -12,7 +12,7 @@
       </div>
     </header>
 
-    <p v-if="serverVersion !== undefined && !followUpReady" class="alert warn">หน้านี้ใช้ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.14.0</p>
+    <BackendNotice v-if="serverVersion !== undefined && !followUpReady" need="1.14.0" />
     <template v-else>
       <p v-if="busy === 'sync'" class="alert info">กำลังนำเกียรติบัตรที่ออกก่อนหน้านี้เข้าทะเบียน…</p>
       <p v-if="missing && !busy" class="alert warn">มีเกียรติบัตรที่ออกก่อนใช้ทะเบียน {{ missing }} ใบ ให้ฝ่ายกิจการนักเรียนเปิดหน้านี้ ระบบจะลงทะเบียนให้</p>
@@ -53,6 +53,7 @@
 </template>
 
 <script setup>
+import BackendNotice from "../../components/BackendNotice.vue";
 import { computed, ref, shallowRef, watch } from "vue";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../firebase";

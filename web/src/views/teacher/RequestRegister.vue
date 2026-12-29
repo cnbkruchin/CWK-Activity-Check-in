@@ -11,7 +11,7 @@
       </div>
     </header>
 
-    <p v-if="serverVersion !== undefined && !requestsReady" class="alert warn">หน้านี้ใช้ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.16.0</p>
+    <BackendNotice v-if="serverVersion !== undefined && !requestsReady" need="1.16.0" />
     <section v-else class="card">
       <div class="row">
         <input v-model.trim="find" class="find" type="search" placeholder="ค้นหาชื่อกิจกรรม ครู สถานที่ หรือห้อง" aria-label="ค้นหา" />
@@ -42,6 +42,7 @@
 </template>
 
 <script setup>
+import BackendNotice from "../../components/BackendNotice.vue";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { countText, filterRequests, lastNote, REQUEST_STATUS, requestSheet, timeText } from "../../lib/activityRequest";
 import { errorText } from "../../lib/api";

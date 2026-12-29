@@ -6,7 +6,7 @@
       ใช้เครื่องเดิมซ้ำได้เสมอ แต่<strong>ทุกครั้งที่จับคู่ต้องออกรหัสใหม่</strong> (รหัสใช้ได้ครั้งเดียว 15 นาที รหัสเก่าถูกยกเลิกทันทีเมื่อออกรหัสใหม่)
     </p>
 
-    <p v-if="serverVersion !== undefined && !ready" class="alert warn">ฝ่ายกิจการนักเรียนจัดการ iPad ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.15.0 ระหว่างนี้ดูสถานะเครื่องได้</p>
+    <BackendNotice v-if="serverVersion !== undefined && !ready" need="1.15.0" text="ฝ่ายกิจการนักเรียนจัดการ iPad ได้" />
     <form v-if="ready" class="card stack" @submit.prevent="create">
       <h2>เพิ่มเครื่อง</h2>
       <div class="grid-2">
@@ -77,6 +77,7 @@
 </template>
 
 <script setup>
+import BackendNotice from "../../components/BackendNotice.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import QRCode from "qrcode";
 import { collection, onSnapshot } from "firebase/firestore";

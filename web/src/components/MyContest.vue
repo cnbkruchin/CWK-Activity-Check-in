@@ -1,5 +1,5 @@
 <template>
-  <p v-if="!followUpReady && serverVersion !== undefined" class="alert warn">คะแนนรายบุคคลดูได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.14.0</p>
+  <BackendNotice v-if="!followUpReady && serverVersion !== undefined" need="1.14.0" text="คะแนนรายบุคคลดูได้" />
   <div v-else-if="!data && !err" class="card"><div class="skeleton tall"></div></div>
   <p v-else-if="err" class="alert bad">{{ err }} <button class="btn sm" type="button" @click="load">ลองใหม่</button></p>
   <template v-else>
@@ -16,6 +16,7 @@
 
 <script setup>
 import { ref, watch } from "vue";
+import BackendNotice from "./BackendNotice.vue";
 import ClassNominees from "./ClassNominees.vue";
 import ScoreCard from "./ScoreCard.vue";
 import { call, errorText } from "../lib/api";

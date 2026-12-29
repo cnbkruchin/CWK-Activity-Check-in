@@ -1,5 +1,6 @@
 import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
+import type { SemesterDoc } from "./results";
 import { classLabel } from "./validate";
 import { dateKey, dayRange, round2, weekKey } from "./time";
 import { rebuildAwardScores } from "./awardScores";
@@ -134,7 +135,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
     pointsTotal,
     updatedAt: FieldValue.serverTimestamp(),
   });
-  await rebuildAwardScores(semesterId, semSnap.get("status") === "closed", results, held);
+  await rebuildAwardScores(semesterId, semSnap.data() as SemesterDoc, results, held);
 }
 
 /** สรุปกิจกรรมประจำวัน summaries/day_{YYYY-MM-DD} */

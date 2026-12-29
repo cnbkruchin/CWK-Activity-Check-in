@@ -8,10 +8,11 @@ import { bool, num, obj, oneOf, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { sendToHomeroom, sendToTopic, sendToUids } from "../lib/notify";
 import { studentUid } from "../lib/claims";
-import { loadActivity, timesOf } from "../lib/activity";
+import { loadActivity, timesOf, type ActivityDoc } from "../lib/activity";
 import { getSettings } from "../lib/settings";
 import { ledgerId } from "../lib/attendance";
 import { recomputeResults } from "../lib/results";
+import { refreshBoard } from "../lib/roomLive";
 
 /** แจ้งครูที่ปรึกษาเมื่อมีใบลาใหม่ */
 export const onLeaveCreated = onDocumentCreated({ document: "leaves/{id}", region: REGION }, async (ev) => {
@@ -52,7 +53,11 @@ export const reviewLeave = onCall(callOpts(), async (req) => {
   if (!approve && !note) fail("invalid-argument", "กรุณาระบุเหตุผลที่ไม่อนุมัติ");
   await ref.update({ status: approve ? "approved" : "rejected", reviewedBy: t.id, reviewerName: t.data.name, reviewedAt: FieldValue.serverTimestamp(), reviewNote: note });
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: approve ? "approve_leave" : "reject_leave", target: `leaves/${leaveId}`, reason: note });
-  if (approve) await recomputeResults(v.semesterId as string, { studentIds: [v.studentId as string] });
+  if (approve) {
+    await recomputeResults(v.semesterId as string, { studentIds: [v.studentId as string] });
+    const a = (await db.doc(`activities/${v.activityId}`).get()).data() as ActivityDoc | undefined;
+    if (a) await refreshBoard(v.activityId as string, a, [v.classId as string]);
+  }
   await sendToUids([studentUid(v.studentId as string)], {
     title: approve ? "อนุมัติใบลาแล้ว" : "ไม่อนุมัติใบลา",
     body: `${v.activityName ?? ""}${note ? ` – ${note}` : ""}`,
@@ -96,6 +101,7 @@ export const recordLeave = onCall(callOpts(), async (req) => {
   });
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "record_leave", target: `leaves/${ref.id}`, reason });
   await recomputeResults(a.semesterId, { studentIds: [studentId] });
+  await refreshBoard(activityId, a, [s.classId]);
   return { ok: true, id: ref.id };
 });
 
@@ -176,6 +182,7 @@ export const reviewAppeal = onCall(callOpts(), async (req) => {
       }
     });
     await recomputeResults(a.semesterId, { studentIds: [studentId] });
+    await refreshBoard(activityId, a, [s.classId]);
   }
   await ref.update({ status: approve ? "approved" : "rejected", decision: note, granted: approve && grant, reviewedBy: t.id, reviewerName: t.data.name, reviewedAt: FieldValue.serverTimestamp() });
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: approve ? "approve_appeal" : "reject_appeal", target: `appeals/${appealId}`, reason: note, after: { granted: approve && grant } });

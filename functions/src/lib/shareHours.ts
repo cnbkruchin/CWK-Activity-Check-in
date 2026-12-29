@@ -1,5 +1,5 @@
 import { fmtNum, round2 } from "./time";
-import type { ActivityState, EvalActivityRow, EvalInput, EvalReason, EvalResult, ResultStatus } from "./evaluation";
+import { reviewOf, type ActivityState, type EvalActivityRow, type EvalInput, type EvalReason, type EvalResult, type ResultStatus } from "./evaluation";
 
 /**
  * ชั่วโมงสาธารณประโยชน์แบบสัดส่วน (ใช้ตั้งแต่เวอร์ชัน 1.10.0)
@@ -107,7 +107,7 @@ function rowOf(act: EvalInput["activities"][number], input: EvalInput): EvalActi
     counts: act.counts !== false,
     ...(act.remedialFor ? { remedialFor: act.remedialFor } : {}),
     ...(att?.checkInAt ? { onTime: att.onTime === true } : {}),
-    ...(inOut ? { presence: att?.presencePercent ?? null, full: att?.full !== false } : {}),
+    ...(inOut ? { presence: att?.presencePercent ?? null, full: att?.full !== false, ...reviewOf(att) } : {}),
   };
 }
 

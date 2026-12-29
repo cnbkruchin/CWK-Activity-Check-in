@@ -122,3 +122,13 @@ describe("Realtime Database: presence", () => {
     await assertFails(get(dbRef(rtAs("home", HOMEROOM), "presence")));
   });
 });
+
+describe("Realtime Database: คะแนนห้องสด", () => {
+  const rtAs = (uid, claims) => env.authenticatedContext(uid, claims).database();
+  it("นักเรียนและครูอ่านได้ ไม่มีใครเขียนได้ · ผู้ที่ไม่ได้เข้าสู่ระบบอ่านไม่ได้", async () => {
+    for (const db of [rtAs("stu_10001", STUDENT), rtAs("home", HOMEROOM), rtAs("exec", EXEC)]) await assertSucceeds(get(dbRef(db, "roomLive/2569-2")));
+    await assertFails(get(dbRef(env.unauthenticatedContext().database(), "roomLive/2569-2")));
+    await assertFails(get(dbRef(rtAs("someone", {}), "roomLive/2569-2")));
+    for (const db of [rtAs("stu_10001", STUDENT), rtAs("admin", ADMIN)]) await assertFails(set(dbRef(db, "roomLive/2569-2/a/per/m1-1/a"), 99));
+  });
+});

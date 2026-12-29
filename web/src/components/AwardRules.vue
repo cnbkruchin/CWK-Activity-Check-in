@@ -1,8 +1,12 @@
 <template>
   <form class="stack" @submit.prevent="save">
     <p class="alert info small">
-      คะแนนเต็ม 100 ทุกประเภท = ผลรวมของ (ร้อยละแต่ละข้อ × น้ำหนัก) ข้อที่ยังไม่มีข้อมูลจะไม่นำมาคิด · ระบบเสนอชื่อตามจำนวนรางวัลเท่านั้น ผู้อนุมัติคือฝ่ายกิจการนักเรียน<template v-if="!canManage"> · หน้านี้แก้ไขได้เฉพาะฝ่ายกิจการนักเรียนและผู้ดูแลระบบ</template>
+      คะแนนเต็ม 100 ทุกประเภท = ผลรวมของ (ร้อยละแต่ละข้อ × น้ำหนัก) ข้อที่ยังไม่มีข้อมูลจะไม่นำมาคิด · ระบบเสนอชื่อตามจำนวนรางวัลเท่านั้น ผู้อนุมัติคือฝ่ายกิจการนักเรียน นักเรียนและครูเห็นเกณฑ์นี้ในหน้า “การประกวดดีเด่น”<template v-if="!canManage"> · หน้านี้แก้ไขได้เฉพาะฝ่ายกิจการนักเรียนและผู้ดูแลระบบ</template>
     </p>
+    <div v-if="canManage && old.length" class="alert warn small stack">
+      <span><strong>มีข้อประเมินใหม่ที่ยังไม่ได้ใช้</strong> น้ำหนักที่โรงเรียนตั้งไว้เองยังใช้ตามเดิม ข้อใหม่ของ{{ old.map((k) => AWARD_LABEL[k]).join(" และ") }}จึงมีน้ำหนัก 0</span>
+      <div><button class="btn sm" type="button" :disabled="busy" @click="useNew">ใช้น้ำหนักแนะนำชุดใหม่</button> <span class="muted">ยังไม่บันทึกจนกว่าจะกดบันทึกด้านล่าง</span></div>
+    </div>
     <fieldset class="card plain" :disabled="!canManage || busy">
       <h2>เกณฑ์ทั่วไป</h2>
       <div class="grid-3">
@@ -31,6 +35,7 @@
             <tr><td>รวม</td><td class="right" :class="weightSum(f.weights[k]) === 100 ? 'ok-text' : 'err'">{{ weightSum(f.weights[k]) }}</td></tr>
           </tbody>
         </table>
+        <p class="small muted">คะแนนเท่ากัน ดูตามลำดับ: {{ TIEBREAKS[k].join(" → ") }}</p>
       </fieldset>
     </div>
     <template v-if="canManage">
@@ -46,7 +51,7 @@
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { AWARD_LABEL, KIND_UNIT, KINDS, METRIC_HINT, METRICS, rulesOf, SCOPE_LABEL, SCOPES, weightSum } from "../lib/awards";
+import { AWARD_LABEL, DEFAULT_RULES, KIND_UNIT, KINDS, METRIC_HINT, METRICS, oldRuleKinds, rulesOf, SCOPE_LABEL, SCOPES, TIEBREAKS, weightSum } from "../lib/awards";
 import { call, errorText } from "../lib/api";
 import { toast } from "../lib/toast";
 
@@ -54,6 +59,8 @@ const props = defineProps({ rules: { type: Object, default: null }, semesterId: 
 const emit = defineEmits(["saved"]);
 const f = ref(rulesOf(props.rules));
 const busy = ref(false);
+const old = computed(() => oldRuleKinds(props.rules).filter((k) => Object.keys(METRICS[k]).some((m) => props.rules.weights[k][m] === undefined && !f.value.weights[k][m])));
+const useNew = () => oldRuleKinds(props.rules).forEach((k) => (f.value.weights[k] = { ...DEFAULT_RULES.weights[k] }));
 const bad = computed(() => KINDS.filter((k) => weightSum(f.value.weights[k]) !== 100).map((k) => `${AWARD_LABEL[k]} (${weightSum(f.value.weights[k])})`));
 watch(() => props.rules, (r) => (f.value = rulesOf(r)));
 

@@ -42,6 +42,8 @@ const loginAs = async (sid, classId) => {
 beforeAll(async () => {
   await clearAll();
   await adb.doc(`semesters/${SEM}`).set({ year: 2569, term: 2, label: "ภาคเรียนที่ 2/2569", startDate: "2026-11-01", endDate: "2027-03-31", requiredHours: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 }, passPercent: 80, riskMarginHours: 1, status: "active", hoursRule: "share" });
+  // เกณฑ์ที่โรงเรียนตั้งน้ำหนักเอง
+  await adb.doc("settings/awards").set({ weights: { student: { full: 25, review: 0, join: 40, onTime: 15, points: 20 } } });
   await adb.doc("classes/m1-1").set({ classId: "m1-1", gradeLevel: 1, room: 1, studentCount: 2, advisors: [{ id: "t-advisor", name: "ครูที่ปรึกษา" }] });
   await adb.doc("classes/m1-2").set({ classId: "m1-2", gradeLevel: 1, room: 2, studentCount: 2, advisors: [] });
   affairs = await seedTeacher("t-affairs", { roles: ["affairs"], name: "ฝ่ายกิจการ" });
@@ -75,7 +77,8 @@ describe("คะแนนห้องและการเสนอชื่อ"
   it("คิดคะแนนห้อง นักเรียน ครูที่ปรึกษา และผู้จัดกิจกรรมจากข้อมูลจริง", async () => {
     await affairs.call("refreshAwardScores", { semesterId: SEM });
     const rooms = await score("rooms");
-    expect(rooms).toMatchObject({ activities: 3, finalized: false });
+    expect(rooms).toMatchObject({ activities: 3, finalized: false, counted: ["w1", "w2", "w3"] });
+    expect(rooms.rows[0]).toMatchObject({ expected: 6, came: 6, done: 6, onTime: 5, prevRank: null });
     expect(rooms.rows.map((r) => [r.name, r.score, r.gradeRank, r.proposed])).toEqual([
       ["ม.1/1", 98.33, 1, true], // ตรงเวลา 5 ใน 6
       ["ม.1/2", 56.67, 2, false], // มา 4 ใน 6 · เข้าร่วมดี 1 ใน 3 กิจกรรม
@@ -89,9 +92,9 @@ describe("คะแนนห้องและการเสนอชื่อ"
     ]);
     expect((await score("m2")).rows).toEqual([]);
     const t = await score("teachers");
-    expect(t.advisor[0]).toMatchObject({ id: "t-advisor", parts: { room: 98.33, pass: 100, register: 100 }, proposed: true }); // ผู้ไม่ยินยอมไม่นับ
+    expect(t.advisor[0]).toMatchObject({ id: "t-advisor", parts: { present: null, care: null, room: 98.33, pass: 100, register: 100 }, proposed: true }); // ผู้ไม่ยินยอมไม่นับ
     expect(t.organizer).toHaveLength(1);
-    expect(t.organizer[0]).toMatchObject({ id: "t-advisor", acts: 3, parts: { load: 100, photo: 100 } });
+    expect(t.organizer[0]).toMatchObject({ id: "t-advisor", acts: 3, parts: { load: 100, report: null, photo: 100, rating: null }, toReport: 0 }); // กิจกรรมก่อนมีระบบรายงานไม่นำมาหัก
   }, 120_000);
 
   it("แก้เกณฑ์แล้วคิดคะแนนใหม่ทันที · น้ำหนักไม่ครบ 100 บันทึกไม่ได้", async () => {
@@ -135,6 +138,8 @@ describe("อนุมัติรางวัลและเกียรติ�
     const got = await get(students["20001"]);
     expect(got).toMatchObject({ award: { id, name: "ด.ช.นักเรียน20001 ทดสอบ", date: DATE }, template: { name: "รางวัล 2" }, image: null, signs: { sg1: PNG } });
     expect(got.template).not.toHaveProperty("createdBy");
+    expect(got.award.code).toMatch(/^[0-9A-Z]{12}$/);
+    expect(got.codes).toEqual({ [id]: got.award.code });
     for (const c of [advisor, affairs, director]) expect((await get(c)).award.id).toBe(id); // ครูที่ปรึกษาของห้อง ฝ่ายกิจการฯ ผู้บริหาร
     for (const c of [students["20002"], students["20003"], other]) await expectError(get(c), /ไม่พบรางวัลนี้/);
     await expectError((await clientFor()).call("getAwardCertificate", { awardId: id }));

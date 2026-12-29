@@ -2,8 +2,11 @@ import type { QueryDocumentSnapshot, QuerySnapshot } from "firebase-admin/firest
 import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import type { StudentDoc, TeacherDoc } from "./ctx";
-import { awardRulesOf, computeAwardScores, type ActivityInput, type AwardKind, type AwardRules, type RegisterInput, type ResultInput } from "./awards";
+import type { SemesterDoc } from "./results";
+import { awardRulesOf, computeAwardScores, rankRooms, type ActivityInput, type AwardKind, type AwardRules, type CareInput, type RegisterInput, type ResultInput, type RoomRow } from "./awards";
+import { careOf, type CareRequest } from "./care";
 import { classLabel } from "./validate";
+import { dayRange, toMs } from "./time";
 
 export const GRADES = [1, 2, 3, 4, 5, 6] as const;
 
@@ -14,20 +17,58 @@ export async function loadAwardRules(): Promise<AwardRules> {
 /** เอกสารที่เก็บคะแนนของแต่ละประเภท (นักเรียนแยกตามระดับชั้น เพื่อไม่ให้เอกสารใหญ่เกิน) */
 export const scoreDocId = (semesterId: string, kind: AwardKind, grade?: number) => `${semesterId}_${kind === "room" ? "rooms" : kind === "student" ? `m${grade}` : "teachers"}`;
 
-/** นักเรียนที่ยังใช้งานอยู่ และจำนวนผู้ที่อนุมัติใบหน้าแล้ว/ไม่ยินยอม แยกตามห้อง */
-async function currentStudents(): Promise<{ ids: Set<string>; register: Record<string, RegisterInput> }> {
-  const snap = await db.collection("students").where("status", "==", "active").select("classId", "faceStatus", "consent.declined", "consent.withdrawnAt", "consent.version").get();
+/** คะแนนของห้อง 1 ห้องที่บันทึกไว้ · prevRank = อันดับในชั้นก่อนปิดกิจกรรมล่าสุด (ใช้แสดงอันดับขึ้น/ลง) */
+export type StoredRoom = RoomRow & { prevRank: number | null };
+
+/**
+ * เวลาที่เริ่มมีการประเมินกิจกรรม การเช็กอินของครูที่ปรึกษา และรายงานผลในระบบ (บันทึกครั้งแรกที่คิดคะแนนหลังอัปเดตเป็น 1.14.0)
+ * กิจกรรมที่จบไปก่อนหน้านั้นไม่มีใครทำ 3 อย่างนี้ได้ จึงไม่นำมาหักคะแนน
+ */
+async function trackedSince(): Promise<number> {
+  const ref = db.doc("counters/contest");
+  const since = (await ref.get()).get("since") as number | undefined;
+  if (since !== undefined) return since;
+  const now = Date.now();
+  await ref.create({ since: now }).catch(() => undefined); // คำนวณพร้อมกันสองงาน ใช้เวลาแรกที่บันทึก
+  return ((await ref.get()).get("since") as number | undefined) ?? now;
+}
+
+const msOrNull = (v: unknown): number | null => (v ? toMs(v) : null);
+
+/** นักเรียนที่ยังใช้งานอยู่ จำนวนผู้ที่อนุมัติใบหน้าแล้ว/ไม่ยินยอม แยกตามห้อง และใบหน้าที่ส่งให้ครูที่ปรึกษาพิจารณา */
+async function currentStudents(): Promise<{ ids: Set<string>; register: Record<string, RegisterInput>; faces: CareRequest[] }> {
+  const snap = await db
+    .collection("students")
+    .where("status", "==", "active")
+    .select("classId", "faceStatus", "consent.declined", "consent.withdrawnAt", "consent.version", "faceSentAt", "faceReviewedAt", "faceReviewedBy")
+    .get();
   const ids = new Set<string>();
+  const faces: CareRequest[] = [];
   const register: Record<string, RegisterInput> = {};
   snap.forEach((d) => {
     const s = d.data() as Pick<StudentDoc, "classId" | "faceStatus" | "consent">;
     ids.add(d.id);
+    const sent = msOrNull(d.get("faceSentAt"));
+    if (sent) faces.push({ classId: s.classId, at: sent, doneAt: msOrNull(d.get("faceReviewedAt")), doneBy: (d.get("faceReviewedBy") as string | null) ?? null });
     const r = (register[s.classId] ??= { students: 0, approved: 0, declined: 0 });
     r.students++;
     if (s.faceStatus === "approved") r.approved++;
     else if ((s.faceStatus ?? "none") === "none" && (s.consent?.declined || (s.consent?.withdrawnAt && s.consent.version))) r.declined++;
   });
-  return { ids, register };
+  return { ids, register, faces };
+}
+
+/** คำขอที่ครูที่ปรึกษาต้องพิจารณาในภาคเรียนนี้ (ไม่นับการลาที่ครูบันทึกให้เอง) */
+async function careOfSemester(semesterId: string, sem: Pick<SemesterDoc, "startDate" | "endDate">, faces: CareRequest[], teachers: { id: string; homeroomClasses: string[] }[]): Promise<Record<string, CareInput>> {
+  const from = dayRange(sem.startDate).start;
+  const until = Math.min(Date.now(), dayRange(sem.endDate).end);
+  const [leaves, devices] = await Promise.all([db.collection("leaves").where("semesterId", "==", semesterId).get(), db.collection("deviceRequests").where("createdAt", ">=", new Date(from)).get()]);
+  const asked = [...leaves.docs.filter((d) => !d.get("recordedBy")), ...devices.docs].map(
+    (d): CareRequest => ({ classId: d.get("classId") as string, at: toMs(d.get("createdAt")), doneAt: msOrNull(d.get("reviewedAt")), doneBy: (d.get("reviewedBy") as string | undefined) ?? null }),
+  );
+  const advisorsOf = new Map<string, Set<string>>();
+  for (const t of teachers) for (const c of t.homeroomClasses) advisorsOf.set(c, (advisorsOf.get(c) ?? new Set()).add(t.id));
+  return careOf([...asked, ...faces].filter((r) => r.at >= from && r.at < until), advisorsOf, until);
 }
 
 /**
@@ -36,27 +77,86 @@ async function currentStudents(): Promise<{ ids: Set<string>; register: Record<s
  */
 export async function rebuildAwardScores(
   semesterId: string,
-  finalized: boolean,
+  sem: SemesterDoc,
   results: QuerySnapshot,
   held: { doc: QueryDocumentSnapshot; totals: { e: number; a: number; c: number } }[],
 ): Promise<void> {
-  const [rules, teacherSnap, students] = await Promise.all([loadAwardRules(), db.collection("teachers").where("active", "==", true).get(), currentStudents()]);
-  const activities = held.map(({ doc, totals }): ActivityInput => {
+  const finalized = sem.status === "closed";
+  const perActivity = async (col: string) => (held.length ? db.getAll(...held.map(({ doc }) => db.doc(`${col}/${doc.id}`))) : []);
+  const [rules, teacherSnap, students, ratings, presence, since] = await Promise.all([
+    loadAwardRules(),
+    db.collection("teachers").where("active", "==", true).get(),
+    currentStudents(),
+    perActivity("ratingSums"),
+    perActivity("advisorPresence"),
+    trackedSince(),
+  ]);
+  const activities = held.map(({ doc, totals }, i): ActivityInput => {
     const a = doc.data() as ActivityDoc;
-    return { id: doc.id, targets: a.targets ?? [], isRemedial: !!a.isRemedial, closed: a.status === "closed", owners: [...new Set([a.owner, ...(a.owners ?? [])])].filter(Boolean), photos: a.photos?.length ?? 0, totals };
+    const rating = ratings[i].exists ? { n: ratings[i].get("n") as number, sum: ratings[i].get("sum") as number } : undefined;
+    return {
+      id: doc.id,
+      targets: a.targets ?? [],
+      isRemedial: !!a.isRemedial,
+      closed: a.status === "closed",
+      owners: [...new Set([a.owner, ...(a.owners ?? [])])].filter(Boolean),
+      photos: a.photos?.length ?? 0,
+      totals,
+      rating,
+      tracked: (a.windowEnd ?? a.end).toMillis() > since,
+      present: Object.keys((presence[i].get("people") as Record<string, unknown> | undefined) ?? {}),
+      reported: !!a.reportedAt,
+    };
   });
   const teachers = teacherSnap.docs.map((d) => {
     const t = d.data() as TeacherDoc;
     return { id: d.id, name: t.name, position: t.position ?? "", department: t.department ?? "", homeroomClasses: t.homeroomClasses ?? [] };
   });
+  const care = await careOfSemester(semesterId, sem, students.faces, teachers);
   // ระหว่างภาค: ไม่นำผลของนักเรียนที่ย้ายออกมาจัดอันดับ · ปิดภาคแล้วใช้รายชื่อ ณ วันปิด (รวมคนที่จบการศึกษาไปแล้ว)
   const rows = results.docs.filter((d) => finalized || students.ids.has(d.get("studentId") as string));
-  const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: students.register, rules });
+  const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: students.register, care, rules });
 
-  const base = { semesterId, finalized, rules, activities: activities.filter((a) => !a.isRemedial).length, updatedAt: FieldValue.serverTimestamp() };
+  const counted = activities.filter((a) => a.closed && !a.isRemedial).map((a) => a.id).sort();
+  const base = { semesterId, finalized, rules, activities: counted.length, trackedSince: since, updatedAt: FieldValue.serverTimestamp() };
+  const roomRef = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
+  const old = await roomRef.get();
+  const before = new Map(((old.get("rows") as StoredRoom[] | undefined) ?? []).map((r) => [r.id, r]));
+  // มีกิจกรรมปิดเพิ่ม: อันดับที่เคยเห็นกลายเป็นอันดับก่อนหน้า · คิดซ้ำด้วยกิจกรรมชุดเดิม: คงอันดับก่อนหน้าไว้
+  const same = JSON.stringify(old.get("counted") ?? []) === JSON.stringify(counted);
+  const prevRank = (id: string) => (same ? before.get(id)?.prevRank : before.get(id)?.gradeRank) ?? null;
+
   const batch = db.batch();
-  batch.set(db.doc(`awardScores/${scoreDocId(semesterId, "room")}`), { ...base, rows: scores.room.map((r) => ({ ...r, name: classLabel(r.id) })) });
+  batch.set(roomRef, { ...base, counted, rows: scores.room.map((r): StoredRoom => ({ ...r, name: classLabel(r.id), prevRank: prevRank(r.id) })) });
   batch.set(db.doc(`awardScores/${scoreDocId(semesterId, "advisor")}`), { ...base, advisor: scores.advisor, organizer: scores.organizer });
   for (const g of GRADES) batch.set(db.doc(`awardScores/${scoreDocId(semesterId, "student", g)}`), { ...base, grade: g, rows: scores.student.filter((r) => r.grade === g) });
   await batch.commit();
+}
+
+/**
+ * คิดคะแนนใหม่เฉพาะบางห้อง แล้วจัดอันดับใหม่ (หลังอนุมัติใบลา คำร้อง หรือแก้การเข้าร่วมรายคนของกิจกรรมที่ปิดแล้ว)
+ * อ่านเฉพาะผลของห้องนั้น กระดานคะแนนจึงเปลี่ยนทันทีโดยไม่ต้องคำนวณทั้งโรงเรียน
+ */
+export async function refreshRooms(semesterId: string, classIds: string[]): Promise<void> {
+  const ref = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
+  const doc = await ref.get();
+  const counted = doc.get("counted") as string[] | undefined;
+  if (!counted?.length || !classIds.length) return; // ยังไม่เคยคิดคะแนนด้วยรุ่นนี้ รอรอบปกติ
+  const [acts, results, active] = await Promise.all([
+    db.getAll(...counted.map((id) => db.doc(`activities/${id}`)), { fieldMask: ["targets"] }),
+    db.collection("results").where("semesterId", "==", semesterId).where("classId", "in", classIds).get(),
+    db.collection("students").where("classId", "in", classIds).where("status", "==", "active").select().get(),
+  ]);
+  const ids = new Set(active.docs.map((d) => d.id));
+  const rules = doc.get("rules") as AwardRules;
+  const activities = acts.filter((a) => a.exists).map((a): ActivityInput => ({ id: a.id, targets: (a.get("targets") as string[] | undefined) ?? [], isRemedial: false, closed: true, owners: [], photos: 0, totals: { e: 0, a: 0, c: 0 } }));
+  const rows = results.docs.filter((d) => doc.get("finalized") === true || ids.has(d.get("studentId") as string)).map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput);
+  const fresh = new Map(computeAwardScores({ results: rows, activities, teachers: [], register: {}, rules }).room.map((r) => [r.id, r]));
+  await db.runTransaction(async (tx) => {
+    const cur = await tx.get(ref);
+    // มีการคิดคะแนนทั้งโรงเรียนแทรกเข้ามา ผลนั้นใหม่กว่าอยู่แล้ว
+    if (JSON.stringify(cur.get("counted")) !== JSON.stringify(counted)) return;
+    const next = (cur.get("rows") as StoredRoom[]).map((r) => (fresh.has(r.id) ? { ...r, ...fresh.get(r.id)!, name: r.name } : r));
+    tx.update(ref, { rows: rankRooms(next, cur.get("rules") as AwardRules), updatedAt: FieldValue.serverTimestamp() });
+  });
 }

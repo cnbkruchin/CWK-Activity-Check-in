@@ -86,17 +86,23 @@
           <p class="hint">เส้นประ = เป้าหมาย {{ TARGET }}%</p>
         </section>
 
-        <!-- ห้องดีเด่น -->
+        <!-- คะแนนห้องแบบเรียลไทม์ แข่งกันในระดับชั้น -->
         <section v-else-if="scene === 'top'" key="top" class="scene">
-          <h1>🏆 ห้องเข้าร่วมกิจกรรมดีเด่น</h1>
-          <ol class="leader">
-            <li v-for="(c, i) in topClasses" :key="c.id" :class="`r${i + 1}`">
-              <span class="medal">{{ ["🥇", "🥈", "🥉"][i] ?? i + 1 }}</span>
-              <span class="cl">{{ c.label }}</span>
-              <span class="lt"><span :style="{ width: `${c.rate}%` }"></span></span>
-              <span class="lv">{{ c.rate }}%</span>
-            </li>
-          </ol>
+          <h1>🏆 คะแนนห้องดีเด่นด้านกิจกรรม <span v-if="board.running.length" class="live">● สด</span></h1>
+          <div class="race" :class="`n${race.length}`">
+            <article v-for="g in race" :key="g.grade">
+              <h2>ม.{{ g.grade }}</h2>
+              <ol>
+                <li v-for="r in g.rows" :key="r.id" :class="`r${r.gradeRank}`">
+                  <span class="medal">{{ ["🥇", "🥈", "🥉"][r.gradeRank - 1] ?? r.gradeRank }}</span>
+                  <span class="cl">{{ r.name }}</span>
+                  <span class="mv" :class="{ up: r.move > 0 }">{{ r.move ? `${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}` : "" }}</span>
+                  <span class="lv">{{ scoreText(r.score) }}</span>
+                </li>
+              </ol>
+            </article>
+          </div>
+          <p class="hint">คะแนนเต็ม 100 · ดูคะแนนห้องของตนเองได้ในแอป เมนู “ประกวด”</p>
         </section>
 
         <!-- กิจกรรมที่จะมาถึง -->
@@ -133,7 +139,9 @@ import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where } fr
 import { db } from "../firebase";
 import { activeSemester } from "../lib/semester";
 import { state } from "../lib/state";
-import { classStats, gradeStats, kpis, pct, statusColors, statusLabels } from "../lib/insights";
+import { scoreText } from "../lib/awards";
+import { useRoomBoard } from "../lib/liveBoard";
+import { gradeStats, kpis, pct, statusColors, statusLabels } from "../lib/insights";
 import { dateKey, hm, serverNow, thaiDate, thaiWeekday, toMs } from "../lib/time";
 
 /**
@@ -162,7 +170,14 @@ const isFullscreen = ref(false);
 
 const k = computed(() => kpis(summary.value));
 const grades = computed(() => gradeStats(summary.value));
-const topClasses = computed(() => classStats(summary.value).filter((c) => c.expected > 0).sort((a, b) => b.rate - a.rate).slice(0, 10));
+const { board: liveBoard } = useRoomBoard(() => semester.value?.id);
+const board = computed(() => liveBoard.value ?? { rows: [], running: [] });
+const race = computed(() => {
+  const grades = [...new Set(board.value.rows.map((r) => r.grade))].sort();
+  const top = grades.length > 3 ? 3 : 6;
+  return grades.map((grade) => ({ grade, rows: board.value.rows.filter((r) => r.grade === grade && r.gradeRank).slice(0, top) })).filter((g) => g.rows.length);
+});
+const leaders = computed(() => race.value.map((g) => g.rows[0]).filter((r) => r.score > 0));
 const statusParts = computed(() =>
   [
     { key: "pass", icon: "✓", n: k.value.pass },
@@ -189,14 +204,14 @@ const liveActs = computed(() =>
 const scenes = computed(() => {
   if (pinned) return [pinned];
   const list = ["today", "overview", "grades", "top", "upcoming"];
-  return list.filter((s) => (s === "grades" ? grades.value.length > 0 : s === "top" ? topClasses.value.length > 0 : s === "overview" ? !!summary.value : true));
+  return list.filter((s) => (s === "grades" ? grades.value.length > 0 : s === "top" ? race.value.length > 0 : s === "overview" ? !!summary.value : true));
 });
 
 const tickerText = computed(() => {
   const parts = [];
   if (customMsg) parts.push(customMsg);
   for (const a of liveActs.value) parts.push(`${a.name}: เช็กอินแล้ว ${a.live.in}/${a.expected} คน (${a.rate}%)`);
-  if (topClasses.value[0]) parts.push(`ขอชื่นชม ${topClasses.value.slice(0, 3).map((c) => `${c.label} (${c.rate}%)`).join(" · ")} ที่เข้าร่วมกิจกรรมสูงสุด`);
+  if (leaders.value.length) parts.push(`คะแนนห้องนำในแต่ละชั้น ${leaders.value.map((r) => `${r.name} (${scoreText(r.score)})`).join(" · ")}`);
   if (upcoming.value[0]) parts.push(`กิจกรรมถัดไป ${upcoming.value[0].name} ${thaiDate(upcoming.value[0].start)} ${hm(upcoming.value[0].start)} น.`);
   if (summary.value) parts.push(`ภาคเรียนนี้ อัตราการเข้าร่วม ${k.value.participation}% ผ่านเกณฑ์แล้ว ${k.value.pass} คน`);
   return parts.join("   ✦   ") || school.value.schoolName;
@@ -446,13 +461,18 @@ h1 { margin: 0; font-size: 2.1em; color: var(--gold); }
 .bv { text-align: right; font-weight: 800; }
 .hint { color: var(--ink2); margin: 0; }
 
-.leader { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; grid-template-rows: repeat(5, 1fr); gap: 1.6vh 2.4vw; flex: 1; }
-.leader li { display: grid; grid-template-columns: 2.2em 4.4em 1fr 4.2em; align-items: center; gap: 0.8vw; font-size: 1.35em; background: var(--panel); border: 1px solid var(--line); border-radius: 1vw; padding: 0 1vw; }
-.leader li.r1 { border-color: var(--gold); }
-.medal { font-size: 1.3em; text-align: center; font-weight: 800; color: var(--ink2); }
+.race { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.6vh 1.4vw; flex: 1; min-height: 0; }
+.race.n1 { grid-template-columns: 1fr; }
+.race.n2, .race.n4 { grid-template-columns: 1fr 1fr; }
+.race article { display: grid; grid-template-rows: auto 1fr; gap: 0.6vh; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 1vw; padding: 1.2vh 1.2vw; }
+.race h2 { margin: 0; font-size: 1.3em; color: var(--gold); }
+.race ol { list-style: none; margin: 0; padding: 0; display: grid; align-content: space-evenly; }
+.race li { display: grid; grid-template-columns: 1.8em 1fr auto 3.6em; align-items: center; gap: 0.6vw; font-size: 1.35em; }
+.race.n1 li { font-size: 2.2em; }
+.medal { font-size: 1.1em; text-align: center; font-weight: 800; color: var(--ink2); }
 .cl { font-weight: 800; }
-.lt { height: 1.8vh; background: #2a2236; border-radius: 0 999px 999px 0; overflow: hidden; }
-.lt span { display: block; height: 100%; background: var(--blue); border-radius: 0 999px 999px 0; }
+.mv { color: var(--bad); font-size: 0.75em; font-weight: 800; }
+.mv.up { color: var(--good); }
 .lv { text-align: right; font-weight: 800; }
 
 .up { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.6vh; }
@@ -482,6 +502,6 @@ h1 { margin: 0; font-size: 2.1em; color: var(--gold); }
 }
 @media (max-aspect-ratio: 4/3) {
   .acts.n2, .acts.n3, .kpis { grid-template-columns: 1fr 1fr; }
-  .leader { grid-template-columns: 1fr; grid-auto-flow: row; grid-template-rows: none; }
+  .race { grid-template-columns: 1fr 1fr; }
 }
 </style>

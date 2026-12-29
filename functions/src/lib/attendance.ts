@@ -248,15 +248,16 @@ export function revokeRow(batch: WriteBatch, snap: DocumentSnapshot, actor: stri
   batch.delete(snap.ref);
 }
 
-/** ลบ/ย้อนคะแนนของนักเรียน 1 คนในกิจกรรม */
+/** ลบ/ย้อนคะแนนของนักเรียน 1 คนในกิจกรรม (keepMerit = คงคะแนนบันทึกความดีไว้ เมื่อลบเฉพาะการเช็กเอาต์) */
 export async function revokeActivityPoints(
   activityId: string,
   studentId: string,
   actor: string,
   reason: string,
+  { keepMerit = false } = {},
 ): Promise<number> {
   const col = db.collection("pointsLedger");
-  const main = await db.getAll(...["attendance", "ontime_bonus", "streak_bonus"].map((x) => col.doc(ledgerId(activityId, studentId, x))));
+  const main = await db.getAll(...["attendance", "ontime_bonus", "streak_bonus", ...(keepMerit ? [] : ["merit"])].map((x) => col.doc(ledgerId(activityId, studentId, x))));
   const fixes = await col.where("activityId", "==", activityId).where("studentId", "==", studentId).where("source", "==", "correction").get();
   const batch = db.batch();
   let revoked = 0;

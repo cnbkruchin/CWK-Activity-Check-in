@@ -70,7 +70,7 @@
           <h2>ข้อความบนเกียรติบัตร</h2>
           <ul class="blocks">
             <li v-for="b in tpl.blocks" :key="b.id" :class="{ on: b.id === selected }">
-              <input v-model="b.visible" type="checkbox" :aria-label="`แสดง ${blockName(b)}`" />
+              <input v-model="b.visible" type="checkbox" :disabled="b.kind === 'qr'" :aria-label="`แสดง ${blockName(b)}`" />
               <button type="button" @click="selected = b.id">{{ blockName(b) }}<span v-if="b.kind === 'logo' && assets && !assets.logo" class="small muted"> (ยังไม่ได้ตั้ง)</span></button>
             </li>
           </ul>
@@ -79,12 +79,15 @@
             <label v-if="signsReady" class="btn sm" :class="{ disabled: busy || tpl.blocks.length >= 20 || signCount >= 3 }">+ เพิ่มลายเซ็น
               <input class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="addSign" />
             </label>
+            <button v-if="award && followUpReady && !tpl.blocks.some((b) => b.kind === 'qr')" class="btn sm" type="button" :disabled="tpl.blocks.length >= 20 || !page" @click="placeQr">ย้าย QR ตรวจสอบ</button>
           </div>
+          <p v-if="award && followUpReady" class="small muted">เกียรติบัตรดีเด่นทุกใบมี QR และรหัสตรวจสอบ ระบบหาที่ว่างวางให้เอง หรือกำหนดตำแหน่งเองก็ได้</p>
           <p v-if="signCount" class="small muted">ภาพลายเซ็นเก็บแยกจากแบบ อ่านได้เฉพาะฝ่ายกิจการนักเรียนและผู้ดูแลระบบ ผู้รับรางวัลเห็นบนเกียรติบัตรของตนเท่านั้น</p>
 
           <fieldset v-if="sel" class="stack">
-            <legend>{{ { logo: "โลโก้โรงเรียน", sign: "ภาพลายเซ็น" }[sel.kind] ?? "แก้ไขข้อความที่เลือก" }}</legend>
+            <legend>{{ { logo: "โลโก้โรงเรียน", sign: "ภาพลายเซ็น", qr: "QR ตรวจสอบ" }[sel.kind] ?? "แก้ไขข้อความที่เลือก" }}</legend>
             <p v-if="sel.kind === 'logo'" class="small muted">{{ assets?.logo ? "ใช้โลโก้จากหน้าตั้งค่าระบบ" : "ยังไม่ได้ตั้งโลโก้ ผู้ดูแลระบบเพิ่มได้ที่หน้าตั้งค่าระบบ" }}</p>
+            <p v-else-if="sel.kind === 'qr'" class="small muted">ลากไปวางบนพื้นที่ว่าง · เล็กสุด 2 ซม. เพื่อให้สแกนจากกระดาษได้</p>
             <template v-else-if="sel.kind === 'sign'">
               <p class="small muted">ลากวางเหนือเส้นลงนาม · ลากจุดด้านขวาเพื่อปรับขนาด</p>
               <label class="btn sm" :class="{ disabled: busy }">เปลี่ยนภาพลายเซ็น
@@ -108,7 +111,7 @@
             </template>
             <div class="row">
               <button class="btn sm" type="button" @click="centre(sel)">วางกลางหน้า</button>
-              <button v-if="sel.kind !== 'logo' && tpl.blocks.length > 1" class="btn sm danger" type="button" @click="removeBlock">{{ sel.kind === "sign" ? "ลบลายเซ็นนี้" : "ลบข้อความนี้" }}</button>
+              <button v-if="sel.kind !== 'logo' && tpl.blocks.length > 1" class="btn sm" :class="{ danger: sel.kind !== 'qr' }" type="button" @click="removeBlock">{{ { sign: "ลบลายเซ็นนี้", qr: "ให้ระบบวางให้" }[sel.kind] ?? "ลบข้อความนี้" }}</button>
             </div>
           </fieldset>
           <p v-if="unknown" class="alert warn small">ใช้ {{ unknown }} กับแบบนี้ไม่ได้ จะพิมพ์ออกมาตามนั้น กรุณาใช้ปุ่มแทรกข้อมูลด้านบน</p>
@@ -134,7 +137,7 @@ import { onBeforeRouteLeave } from "vue-router";
 import PaperPreview from "../../components/PaperPreview.vue";
 import { awardData, awardTemplate, BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultTemplate, isAwardTemplate, rotateTemplate, sampleAward, sampleResult, unknownVariables, variablesOf } from "../../lib/certificate";
 import { certificateAssets, loadTemplates, readFormImage, readSignature } from "../../lib/paperAssets";
-import { awardsReady as signsReady } from "../../lib/awardFiles";
+import { awardsReady as signsReady, followUpReady, qrOf } from "../../lib/awardFiles";
 import { A4 } from "../../lib/paper";
 import { activeSemester } from "../../lib/semester";
 import { call, errorText } from "../../lib/api";
@@ -175,7 +178,7 @@ const award = computed(() => !!tpl.value && isAwardTemplate(tpl.value));
 const variables = computed(() => (tpl.value ? variablesOf(tpl.value) : {}));
 const signCount = computed(() => tpl.value?.blocks.filter((b) => b.kind === "sign").length ?? 0);
 const data = computed(() => award.value ? awardData({ ...sampleAward(longName.value), semesterLabel: semester.value?.label ?? sampleAward().semesterLabel, date: dateKey() }, state.publicSettings.schoolName) : certificateData(sampleResult(longName.value), semester.value ?? { label: "ภาคเรียนที่ 2 ปีการศึกษา 2569" }, Date.now(), state.publicSettings.schoolName));
-const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value, signs: signs.value }) : null));
+const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value, signs: signs.value, qr: award.value && followUpReady.value ? qrOf("TEST00000000", null) : null }) : null));
 // ระหว่างพิมพ์ตัวเลขในช่อง ค่าอาจว่างชั่วคราว
 const drawable = computed(() => ({ ...tpl.value, blocks: tpl.value.blocks.map((b) => ({ ...b, size: Math.min(120, Math.max(6, Number(b.size) || 6)) })) }));
 const ratioDiffers = computed(() => {
@@ -184,7 +187,7 @@ const ratioDiffers = computed(() => {
   return Math.abs(image.value.w / image.value.h / (p.w / p.h) - 1) > 0.02;
 });
 
-const blockName = (b) => (b.kind === "sign" ? `ภาพลายเซ็น ${tpl.value.blocks.filter((x) => x.kind === "sign").indexOf(b) + 1}` : null) ?? (award.value ? AWARD_NAMES[b.id] : undefined) ?? NAMES[b.id] ?? (b.text.split("\n")[0].slice(0, 40) || "ข้อความ");
+const blockName = (b) => (b.kind === "qr" ? "QR ตรวจสอบ" : b.kind === "sign" ? `ภาพลายเซ็น ${tpl.value.blocks.filter((x) => x.kind === "sign").indexOf(b) + 1}` : null) ?? (award.value ? AWARD_NAMES[b.id] : undefined) ?? NAMES[b.id] ?? (b.text.split("\n")[0].slice(0, 40) || "ข้อความ");
 const thumbs = {};
 const thumb = (key) => (thumbs[`${key}${tpl.value.orientation}`] ??= `data:image/svg+xml;charset=utf-8,${encodeURIComponent(builtinForm(key, tpl.value.orientation))}`);
 const leaveOk = async () => !touched.value || confirmBox("การแก้ไขแบบเกียรติบัตรยังไม่ได้บันทึก", { title: "ออกโดยไม่บันทึก?", okText: "ทิ้งการแก้ไข", danger: true });
@@ -377,6 +380,12 @@ async function addSign(ev) {
 async function changeSign(ev, k) {
   const img = await pickSign(ev);
   if (img) setSign(k, img);
+}
+/** เริ่มจากตำแหน่งที่ระบบวางให้ แล้วลากต่อได้ */
+function placeQr() {
+  const { x, y, w } = page.value.boxes.qr;
+  tpl.value.blocks.push({ id: "qr", kind: "qr", text: "", x: Math.round(x), y: Math.round(y), w, size: 20, bold: false, fit: false, color: "#2b2233", align: "center", visible: true });
+  selected.value = "qr";
 }
 function removeBlock() {
   tpl.value.blocks = tpl.value.blocks.filter((b) => b.id !== selected.value);

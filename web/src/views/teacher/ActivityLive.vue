@@ -54,7 +54,7 @@
           <button class="btn" type="button" @click="showManual = !showManual">✍️ เช็กอินแทน</button>
           <button class="btn" type="button" @click="extend">⏱ ขยายเวลา</button>
           <button v-if="a.modes.includes('D')" class="btn" type="button" @click="showPin">🔑 PIN สำหรับ iPad</button>
-          <label class="btn">📷 แนบรูปกิจกรรม<input type="file" accept="image/*" multiple hidden @change="uploadPhotos" /></label>
+          <label class="btn">📷 ส่งภาพกิจกรรม<input type="file" accept="image/*" multiple hidden @change="uploadActivityPhotos(id, $event.target)" /></label>
           <button class="btn danger" type="button" @click="setStatus('close')">ปิดกิจกรรม</button>
         </div>
         <form v-if="showManual" class="stack manual" @submit.prevent="manualCheck">
@@ -122,6 +122,12 @@
         </div>
       </section>
 
+      <template v-if="a.status === 'published' || a.status === 'closed'">
+        <ActivityAdvisors v-if="followUpReady" :activity="a" :can-manage="!!canManage" />
+        <ActivityReport :activity="a" :can-manage="!!canManage" :can-rate="!!canManage || hasRole('executive')" :per-class="perClass" />
+        <ActivityMerits v-if="followUpReady && canManage" :activity-id="id" :students="students" :att="att" />
+      </template>
+
       <section v-if="rejections.length" class="card">
         <h2>ความพยายามที่ถูกปฏิเสธล่าสุด</h2>
         <ul class="small rej">
@@ -165,11 +171,6 @@
           </table>
         </div>
       </section>
-
-      <section v-if="photos.length" class="card">
-        <h2>รูปกิจกรรม</h2>
-        <div class="photos"><img v-for="p in photos" :key="p" :src="p" alt="รูปกิจกรรม" loading="lazy" /></div>
-      </section>
     </template>
   </main>
 </template>
@@ -178,9 +179,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { collection, doc, documentId, getDoc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { getDownloadURL, ref as sref, uploadBytes } from "firebase/storage";
 import { db } from "../../firebase";
-import { storage } from "../../lib/storage";
 import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { targetStudents } from "../../lib/data";
@@ -188,9 +187,13 @@ import { ACTIVITY_STATUS_LABEL, classLabel, classSort, FLAG_LABEL, MODE_SHORT } 
 import { fmtNum, serverNow, thaiDateTime, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { windowTimes } from "../../lib/windows";
 import { isEnded } from "../../lib/activityForm";
-import { cancelActivity, clearAttendance, deleteActivity, reopenActivity, windowOver } from "../../lib/activityActions";
+import { cancelActivity, clearAttendance, deleteActivity, reopenActivity, uploadActivityPhotos, windowOver } from "../../lib/activityActions";
+import { followUpReady } from "../../lib/awardFiles";
 import { alertBox, askForm, askReason, confirmBox, reasonField } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
+import ActivityAdvisors from "../../components/ActivityAdvisors.vue";
+import ActivityMerits from "../../components/ActivityMerits.vue";
+import ActivityReport from "../../components/ActivityReport.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -201,7 +204,6 @@ const students = ref([]);
 const att = reactive({});
 const rejections = ref([]);
 const kiosks = ref([]);
-const photos = ref([]);
 const filter = ref("all");
 const filters = { all: "ทั้งหมด", in: "เข้าแล้ว", none: "ยังไม่มา", late: "สาย", noout: "ยังไม่ออก" };
 const showManual = ref(false);
@@ -283,7 +285,7 @@ async function setStatus(action) {
   if (action === "close" && !(await confirmBox("ผู้ที่ไม่เช็กเอาต์จะไม่ผ่านกิจกรรมนี้ ระบบสรุปผลและแจ้งนักเรียนรายคนว่าผ่านหรือไม่ และต้องซ่อมหรือไม่", { title: "ปิดกิจกรรม?", okText: "ปิดกิจกรรม", danger: true }))) return;
   try {
     await call("setActivityStatus", { id, action }, { timeout: 300_000 });
-    toast("ปิดกิจกรรม สรุปผล และแจ้งนักเรียนแล้ว", "ok");
+    toast("ปิดกิจกรรม สรุปผล และแจ้งนักเรียนแล้ว อย่าลืมส่งรายงานและภาพกิจกรรม", "ok", 7000);
   } catch (e) {
     toast(errorText(e), "bad");
   }
@@ -358,21 +360,6 @@ async function saveOverride() {
   }
 }
 
-async function uploadPhotos(ev) {
-  const files = [...(ev.target.files ?? [])];
-  for (const file of files) {
-    try {
-      const path = `activities/${id}/photos/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${(file.type.split("/")[1] || "jpg").replace(/[^a-z]/g, "")}`;
-      await uploadBytes(sref(storage, path), file, { contentType: file.type });
-      await call("addActivityPhoto", { activityId: id, path });
-    } catch (e) {
-      toast(errorText(e), "bad");
-    }
-  }
-  toast("อัปโหลดรูปแล้ว", "ok");
-  ev.target.value = "";
-}
-
 async function exportRows() {
   const { attendanceRows } = await import("../../lib/reports");
   const leaves = new Set();
@@ -394,13 +381,6 @@ async function exportXlsx() {
     toast(errorText(e), "bad");
   }
 }
-
-watch(
-  () => a.value?.photos,
-  async (list) => {
-    photos.value = await Promise.all((list ?? []).map((p) => getDownloadURL(sref(storage, p)).catch(() => null))).then((x) => x.filter(Boolean));
-  },
-);
 
 let kioskUnsub = () => {};
 watch(
@@ -472,7 +452,5 @@ onBeforeUnmount(() => {
 .manage { margin: 10px 0 14px; }
 .manual { margin-top: 12px; max-width: 520px; }
 .rej { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; }
-.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-.photos img { border-radius: 10px; aspect-ratio: 4 / 3; object-fit: cover; width: 100%; }
 .act-sel { min-height: 34px; padding: 4px; font-size: 0.85rem; }
 </style>

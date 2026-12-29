@@ -182,6 +182,22 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ความเห็นของครูที่ปรึกษาต่อการเสนอชื่อนักเรียน: นักเรียนอ่านไม่ได้
+    match /awardOpinions/{id} {
+      allow read: if canSeeClass(resource.data.classId);
+      allow write: if false;
+    }
+    // ประกาศผลรางวัล (มีเมื่อฝ่ายกิจการฯ กดประกาศแล้วเท่านั้น)
+    match /awardBoards/{semesterId} {
+      allow read: if isStaff() || isStudent();
+      allow write: if false;
+    }
+    // ทะเบียนคุมเกียรติบัตรดีเด่น: ผู้ดูแลทั้งโรงเรียนอ่านได้ ไม่มีใครแก้หรือลบจากหน้าเว็บได้ · คนทั่วไปตรวจทีละใบผ่าน verifyCertificate
+    match /certRegister/{code} {
+      allow read: if schoolWide();
+      allow write: if false;
+    }
+
     // ---------- iPad ส่วนกลาง ----------
     match /kiosks/{kioskId} {
       // เครื่องอ่านเอกสารของตนได้เสมอ (เพื่อรู้ว่าถูกยกเลิก/จับคู่ใหม่แล้วและล้างข้อมูลในเครื่อง)
@@ -246,5 +262,17 @@ service cloud.firestore {
     match /kioskItems/{itemId} { allow read, write: if false; }
     match /fcmTokens/{token} { allow read, write: if false; }
     match /counters/{id} { allow read, write: if false; }
+    // ผลประเมินกิจกรรมแบบไม่ระบุชื่อ: ครูเห็นเฉพาะผลรวมผ่าน getActivityRatings เมื่อมีผู้ประเมินมากพอ
+    // ครูที่ปรึกษาที่อยู่ร่วมกิจกรรม และรายงานผลการจัดกิจกรรม (บันทึกผ่าน Cloud Functions)
+    match /advisorPresence/{activityId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+    match /activityReports/{activityId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+    match /activityRatings/{id} { allow read, write: if false; }
+    match /ratingSums/{activityId} { allow read, write: if false; }
   }
 }

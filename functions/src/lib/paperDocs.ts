@@ -14,7 +14,7 @@ export const MAX_SIGNS = 3;
 
 export interface CertificateBlock {
   id: string;
-  kind: "text" | "logo" | "sign";
+  kind: "text" | "logo" | "sign" | "qr";
   text: string;
   x: number;
   y: number;
@@ -54,7 +54,7 @@ export function validateCertificateTemplate(v: unknown): CertificateTemplate {
     const id = str(b.id, `รหัส${label}`, { max: 40, pattern: /^[A-Za-z0-9_-]+$/ });
     if (ids.has(id)) fail("invalid-argument", `${label}มีรหัสซ้ำ`);
     ids.add(id);
-    const blockKind = oneOf(b.kind, ["text", "logo", "sign"] as const, `ชนิดของ${label}`);
+    const blockKind = oneOf(b.kind, ["text", "logo", "sign", "qr"] as const, `ชนิดของ${label}`);
     return {
       id,
       kind: blockKind,
@@ -71,6 +71,7 @@ export function validateCertificateTemplate(v: unknown): CertificateTemplate {
     };
   });
   if (blocks.filter((b) => b.kind === "sign").length > MAX_SIGNS) fail("invalid-argument", `ใส่ลายเซ็นได้ไม่เกิน ${MAX_SIGNS} ภาพ`);
+  if (blocks.filter((b) => b.kind === "qr").length > 1) fail("invalid-argument", "ใส่ QR ตรวจสอบได้ 1 ตำแหน่ง");
   return {
     name: str(t.name, "ชื่อแบบเกียรติบัตร", { max: 80 }),
     orientation,

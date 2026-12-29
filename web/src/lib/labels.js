@@ -31,6 +31,7 @@ export const POINT_SOURCE_LABEL = {
   attendance: "เข้าร่วมกิจกรรม",
   ontime_bonus: "โบนัสตรงเวลา",
   streak_bonus: "โบนัสต่อเนื่อง",
+  merit: "บันทึกความดี",
   manual: "ครูปรับคะแนน",
   reversal: "หักคืน",
   correction: "ปรับตามคะแนนกิจกรรมที่แก้ไข",

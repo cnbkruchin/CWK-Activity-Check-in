@@ -109,15 +109,17 @@ test("เมนูแต่ละหน้าที่ไม่ปนกัน",
   for (const g of GROUP_IDS.filter((x) => x !== "admin")) assert.ok(!pathsOf(g, ctx).some((to) => to.startsWith("/t/admin")), g);
   const affairsOnly = ["/t/approvals", "/t/semesters", "/t/results", "/t/certificates", "/t/classes", "/t/groups"];
   for (const g of GROUP_IDS.filter((x) => x !== "affairs")) assert.ok(!pathsOf(g, ctx).some((to) => affairsOnly.includes(to)), g);
-  assert.deepEqual(pathsOf("advisor", ctx), ["/t", "/t/class/m1-1", "/t/reports", "/t/consent-letter", "/t/devices"]);
-  assert.deepEqual(pathsOf("owner"), ["/t/owner", "/t/activities", "/t/reports", "/t/devices"]);
-  assert.deepEqual(pathsOf("executive"), ["/t/overview", "/t/dashboard", "/t/executive", "/t/reports", "/t/registration", "/t/awards", "/t/activities", "/led", "/t/devices"]);
+  assert.deepEqual(pathsOf("advisor", ctx), ["/t", "/t/contest", "/t/class/m1-1", "/t/reports", "/t/consent-letter", "/t/devices"]);
+  assert.deepEqual(pathsOf("owner"), ["/t/owner", "/t/activities", "/t/reports", "/t/contest", "/t/devices"]);
+  assert.deepEqual(pathsOf("executive"), ["/t/overview", "/t/dashboard", "/t/executive", "/t/reports", "/t/registration", "/t/contest", "/t/awards", "/t/certificate-register", "/t/activities", "/led", "/t/devices"]);
 });
 
-test("แถบล่างบนมือถือไม่เกิน 4 รายการ และเริ่มที่หน้าแรกของกลุ่ม", () => {
+test("แถบล่างบนมือถือไม่เกิน 5 ปุ่ม และเริ่มที่หน้าแรกของกลุ่ม", () => {
   for (const group of GROUP_IDS) {
     const tabs = mobileTabs(group, navSections(group, { classes: ["m1-1"] }));
-    assert.equal(tabs.length, 4, group);
+    // ครูมีปุ่ม "เมนู" เป็นปุ่มที่ 5 · นักเรียนไม่มีปุ่มเมนู ทุกหน้าจึงต้องอยู่บนแถบล่าง
+    assert.equal(tabs.length, group === "student" ? pathsOf("student").length : 4, group);
+    assert.ok(tabs.length <= 5);
     assert.equal(tabs[0].to, GROUPS[group].home);
   }
   assert.ok(mobileTabs("advisor", navSections("advisor", { classes: [] })).length >= 2);

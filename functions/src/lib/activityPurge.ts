@@ -98,6 +98,14 @@ export async function removeRequests(id: string): Promise<void> {
   await w.done();
 }
 
+/** ลบผลการประเมินจากนักเรียน และการเช็กอินของครูที่ปรึกษา (all = ลบรายงานผลการจัดกิจกรรมด้วย) */
+export async function removeFollowUps(id: string, all: boolean): Promise<void> {
+  const w = writer();
+  for (const d of (await byActivity("activityRatings", id).select().get()).docs) await w.add((b) => b.delete(d.ref));
+  for (const col of ["ratingSums", "advisorPresence", ...(all ? ["activityReports"] : [])]) await w.add((b) => b.delete(db.doc(`${col}/${id}`)));
+  await w.done();
+}
+
 /** ลบรูปทั้งหมดของกิจกรรม */
 export async function removePhotos(id: string): Promise<void> {
   try {

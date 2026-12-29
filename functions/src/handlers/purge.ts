@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher } from "../lib/ctx";
 import { bool, num, obj, oneOf, RE, str } from "../lib/validate";
 import { loadActivity } from "../lib/activity";
-import { activityFootprint, findTwins, rebuildStreaks, removeAttendance, removePhotos, removeRequests } from "../lib/activityPurge";
+import { activityFootprint, findTwins, rebuildStreaks, removeAttendance, removeFollowUps, removePhotos, removeRequests } from "../lib/activityPurge";
 import { finalizeActivity } from "../lib/finalize";
 import { recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
@@ -49,6 +49,7 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
   if (what === "attendance") {
     await ref.update({ attendanceClearedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), updatedBy: t.id });
     const students = await removeAttendance(id, t.id, reason);
+    await removeFollowUps(id, false);
     await rebuildStreaks(students);
     await recomputeResults(a.semesterId, { studentIds: students });
     if (a.status === "closed") await finalizeActivity(id, "cleared"); // รวมสรุปภาคเรียน
@@ -60,6 +61,7 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
   // หยุดรับเช็กอินก่อน (iPad ที่เปิดกิจกรรมนี้อยู่จะออกเอง) แล้วลบตัวกิจกรรมเป็นลำดับสุดท้าย
   await ref.update({ status: "cancelled", assignedKiosks: [], reopenUntil: null, cancelledAt: FieldValue.serverTimestamp(), cancelReason: `กำลังลบ: ${reason}` });
   const students = await removeAttendance(id, t.id, reason);
+  await removeFollowUps(id, true);
   await removeRequests(id);
   await removePhotos(id);
   await rebuildStreaks(students);

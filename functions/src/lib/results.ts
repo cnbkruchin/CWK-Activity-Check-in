@@ -100,6 +100,7 @@ export async function recomputeResults(
         // มาในช่วงตรงเวลาแล้วอยู่จนเช็กเอาต์ ถือว่าครบ แม้เข้าหลังเวลาเริ่มไม่กี่นาที
         full: presence === null || presence >= 100 || (v.onTime === true && checkOutAt !== null && checkOutAt >= times.checkOutOpen),
         onTime: v.onTime === true,
+        rated: !!v.ratedAt,
         flags: (v.flags as string[]) ?? [],
       };
       attendance.set(d.id, rec);

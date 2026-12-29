@@ -12,6 +12,7 @@
 
     <MyAwards />
     <TodayActivities :list="today" />
+    <WorkList v-if="followUp.length" title="งานหลังจัดกิจกรรม" :items="followUp" />
 
     <div class="cols">
       <section class="card">
@@ -61,9 +62,23 @@ import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
 import MyAwards from "../../components/MyAwards.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
+import WorkList from "../../components/WorkList.vue";
+import { followUpReady } from "../../lib/awardFiles";
+import { useRoomBoard } from "../../lib/liveBoard";
 
 const semester = ref(null);
 const mine = ref(null); // null ระหว่างโหลด · ใหม่สุดก่อน
+/** กิจกรรมที่จัดแล้วแต่ยังไม่ส่งรายงานหรือภาพ · กิจกรรมก่อนเริ่มใช้รายงานในระบบไม่ต้องส่งย้อนหลัง */
+const { base } = useRoomBoard(() => semester.value?.id);
+const followUp = computed(() => {
+  const since = base.value?.trackedSince;
+  if (!followUpReady.value || !since || semester.value?.status !== "active") return [];
+  return past.value
+    .filter((a) => toMs(a.end) > since)
+    .map((a) => ({ a, missing: [!a.reportedAt && "รายงาน", !a.photos?.length && "ภาพกิจกรรม"].filter(Boolean) }))
+    .filter((x) => x.missing.length)
+    .map(({ a, missing }) => ({ key: a.id, label: a.name, note: `ยังไม่ส่ง${missing.join("และ")} · จัดเมื่อ ${thaiDateShort(a.start)}`, icon: "report", tone: "warn", to: `/t/activities/${a.id}` }));
+});
 const isToday = (a) => dateKey(toMs(a.start)) === dateKey();
 const today = computed(() => mine.value?.filter((a) => a.status === "published" && isToday(a)).reverse() ?? null);
 const upcoming = computed(() => (mine.value ?? []).filter((a) => ["draft", "published"].includes(a.status) && toMs(a.start) > Date.now() && !isToday(a)).reverse());

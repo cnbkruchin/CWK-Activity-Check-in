@@ -19,6 +19,7 @@
       <RouterLink v-else class="btn ok xl block" :to="`/s/checkin/${a.id}?kind=out`">เช็กเอาต์</RouterLink>
     </section>
 
+    <RateActivity v-if="toRate.length" :list="toRate" @rated="onRated" />
     <MyAwards />
 
     <section v-if="result" class="card">
@@ -102,7 +103,10 @@ import { fmtNum, serverNow, thaiDateShort, thaiTime, thaiWeekday, toMs } from ".
 import { checkInState, checkOutState, windowTimes } from "../../lib/windows";
 import InstallHint from "../../components/InstallHint.vue";
 import MyAwards from "../../components/MyAwards.vue";
+import RateActivity from "../../components/RateActivity.vue";
 import RoomScore from "../../components/RoomScore.vue";
+import { followUpReady } from "../../lib/awardFiles";
+import { RATE_DAYS } from "../../lib/merits";
 
 const router = useRouter();
 const student = computed(() => state.student);
@@ -166,6 +170,18 @@ const upcoming = computed(() =>
 const actionable = computed(() => upcoming.value.filter((a) => canIn(a) || canOut(a)));
 const later = computed(() => upcoming.value.filter((a) => !actionable.value.includes(a)));
 const past = computed(() => activities.value.filter((a) => !upcoming.value.includes(a) && a.status !== "cancelled").sort((x, y) => toMs(y.start) - toMs(x.start)));
+
+/** กิจกรรมที่เช็กเอาต์แล้ว ยังไม่ประเมิน และยังไม่เกินกำหนด */
+const toRate = computed(() =>
+  followUpReady.value
+    ? activities.value
+        .filter((a) => a.status !== "cancelled" && att[a.id]?.checkOutAt && !att[a.id].ratedAt && !(att[a.id].flags ?? []).includes("fraud_confirmed"))
+        .map((a) => ({ id: a.id, name: a.name, start: a.start, until: toMs(att[a.id].checkOutAt) + RATE_DAYS * 86_400_000 }))
+        .filter((a) => a.until > now.value)
+        .sort((x, y) => x.until - y.until)
+    : [],
+);
+const onRated = (id) => (att[id] = { ...att[id], ratedAt: now.value });
 
 /** ผลรายกิจกรรมจากผลประเมิน · กิจกรรมที่จบแล้วแต่ยังไม่ปิด = รอสรุปผล */
 const rowOf = (a) => result.value?.activities?.find((x) => x.id === a.id);

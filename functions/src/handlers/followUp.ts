@@ -1,6 +1,6 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
-import { db, FieldValue } from "../lib/firebase";
+import { bucket, db, FieldValue } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
 import { bool, num, obj, RE, str } from "../lib/validate";
@@ -102,4 +102,23 @@ export const saveActivityReport = onCall(callOpts(), async (req) => {
   });
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "activity_report", target: `activities/${id}`, after: { first } });
   return { ok: true, first };
+});
+
+/** ภาพกิจกรรมสำหรับฝังในรายงาน A4 (เบราว์เซอร์อ่านไฟล์จาก Storage มาฝังเองไม่ได้ถ้าไม่ได้ตั้ง CORS) */
+const PDF_PHOTOS = 6;
+const PDF_PHOTO_BYTES = 1_200_000;
+export const getActivityPhotos = onCall(callOpts({ memory: "512MiB" }), async (req) => {
+  await requireTeacher(ctxOf(req));
+  const a = await loadActivity(activityArg(obj(req.data)));
+  const images: string[] = [];
+  for (const path of a.photos ?? []) {
+    if (images.length >= PDF_PHOTOS) break;
+    const file = bucket().file(path);
+    const [meta] = await file.getMetadata().catch(() => [null]);
+    // ไฟล์ที่ใหญ่เกินไปหรือไม่ใช่ JPG/PNG ฝังใน PDF ไม่ได้ ข้ามไปใช้ภาพถัดไป
+    if (!meta || Number(meta.size) > PDF_PHOTO_BYTES || !/^image\/(jpeg|png)$/.test(meta.contentType ?? "")) continue;
+    const [data] = await file.download();
+    images.push(`data:${meta.contentType};base64,${data.toString("base64")}`);
+  }
+  return { images, total: (a.photos ?? []).length };
 });

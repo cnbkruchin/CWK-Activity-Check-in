@@ -15,6 +15,7 @@
             <RouterLink v-if="a.modes?.includes('A')" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
             <RouterLink v-if="a.modes?.includes('C')" class="btn sm" :to="`/t/activities/${a.id}/scan`">สแกนบัตร</RouterLink>
           </div>
+          <AdvisorCheckIn v-if="hasRole('homeroom')" :activity="a" />
         </div>
       </li>
     </ul>
@@ -22,6 +23,7 @@
 </template>
 
 <script setup>
+import AdvisorCheckIn from "./AdvisorCheckIn.vue";
 import { canSwitchTo, hasRole, ownerNamesOf, ownsActivity } from "../lib/state";
 import { thaiTime } from "../lib/time";
 

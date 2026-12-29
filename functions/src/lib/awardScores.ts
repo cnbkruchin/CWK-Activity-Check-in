@@ -118,7 +118,7 @@ export async function rebuildAwardScores(
   const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: students.register, care, rules });
 
   const counted = activities.filter((a) => a.closed && !a.isRemedial).map((a) => a.id).sort();
-  const base = { semesterId, finalized, rules, activities: counted.length, updatedAt: FieldValue.serverTimestamp() };
+  const base = { semesterId, finalized, rules, activities: counted.length, trackedSince: since, updatedAt: FieldValue.serverTimestamp() };
   const roomRef = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
   const old = await roomRef.get();
   const before = new Map(((old.get("rows") as StoredRoom[] | undefined) ?? []).map((r) => [r.id, r]));

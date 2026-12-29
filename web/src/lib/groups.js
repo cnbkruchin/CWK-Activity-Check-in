@@ -12,7 +12,7 @@ export const GROUPS = {
     home: "/s",
     icon: "student",
     desc: "เช็กอินกิจกรรม ดูชั่วโมงและคะแนน ยื่นใบลา",
-    duties: ["เช็กอินและเช็กเอาต์กิจกรรม", "ดูชั่วโมง คะแนน และผลการประเมินของตน", "ยื่นใบลาและคำร้อง"],
+    duties: ["เช็กอิน เช็กเอาต์ และประเมินกิจกรรม", "ดูชั่วโมง คะแนน และผลการประกวดดีเด่น", "ยื่นใบลาและคำร้อง"],
   },
   advisor: {
     label: "ครูที่ปรึกษา",
@@ -85,6 +85,8 @@ export function groupForPage({ roles: need, classId }, { roles, group, classes =
 
 const item = (to, label, icon, extra = {}) => ({ to, label, icon, ...extra });
 const DEVICES = item("/t/devices", "บัญชีของฉัน", "user", { short: "บัญชี" });
+const CONTEST = item("/t/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด" });
+const REGISTER = item("/t/certificate-register", "ทะเบียนคุมเกียรติบัตร", "report", { short: "ทะเบียน" });
 const LED = item("/led", "จอ LED", "screen", { newTab: true });
 
 /** เมนูของแต่ละกลุ่ม แบ่งเป็นหมวด */
@@ -92,13 +94,14 @@ const NAV = {
   student: () => [
     ["", [
       item("/s", "หน้าหลัก", "home"),
+      item("/s/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด" }),
       item("/s/history", "ชั่วโมงและคะแนน", "chart", { short: "ชั่วโมง/คะแนน" }),
       item("/s/requests", "ใบลาและคำร้อง", "inbox", { short: "ใบลา/คำร้อง" }),
       item("/s/profile", "บัญชีของฉัน", "user", { short: "บัญชี" }),
     ]],
   ],
   advisor: ({ classes, classLabel }) => [
-    ["", [item("/t", "หน้าหลัก", "home")]],
+    ["", [item("/t", "หน้าหลัก", "home"), CONTEST]],
     ["ห้องที่ปรึกษา", classes.map((c) => item(`/t/class/${c}`, `ห้อง ${classLabel(c)}`, "users", { short: classLabel(c) }))],
     ["เอกสาร", [
       item("/t/reports", "รายงาน", "report"),
@@ -111,6 +114,7 @@ const NAV = {
       item("/t/owner", "หน้าหลัก", "home"),
       item("/t/activities", "กิจกรรมที่รับผิดชอบ", "calendar", { short: "กิจกรรม" }),
       item("/t/reports", "รายงานกิจกรรม", "report", { short: "รายงาน" }),
+      CONTEST,
     ]],
     ["บัญชี", [DEVICES]],
   ],
@@ -126,7 +130,11 @@ const NAV = {
       item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน" }),
       item("/t/groups", "กลุ่มนักเรียน", "tag"),
       item("/t/results", "ผลการประเมิน", "check"),
+    ]],
+    ["การประกวดดีเด่น", [
+      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด" }),
       item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล" }),
+      REGISTER,
     ]],
     ["รายงาน", [
       item("/t/dashboard", "แดชบอร์ด", "chart"),
@@ -147,7 +155,9 @@ const NAV = {
       item("/t/executive", "รายงานผู้บริหาร", "report", { short: "รายงาน A4" }),
       item("/t/reports", "รายงาน", "file"),
       item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน" }),
+      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด" }),
       item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล" }),
+      REGISTER,
       item("/t/activities", "กิจกรรม", "calendar"),
       LED,
     ]],
@@ -176,16 +186,16 @@ export function navSections(group, { classes = [], classLabel = (c) => c } = {})
 }
 
 const TABS = {
-  student: ["/s", "/s/history", "/s/requests", "/s/profile"],
+  student: ["/s", "/s/contest", "/s/history", "/s/requests", "/s/profile"],
   advisor: ["/t", "/t/class/", "/t/reports", "/t/consent-letter"],
   owner: ["/t/owner", "/t/activities", "/t/reports", "/t/devices"],
   affairs: ["/t/affairs", "/t/activities", "/t/approvals", "/t/classes"],
   executive: ["/t/overview", "/t/dashboard", "/t/executive", "/t/activities"],
   admin: ["/t/admin", "/t/admin/teachers", "/t/admin/students", "/t/admin/kiosks"],
 };
-/** แถบเมนูล่างบนมือถือ: รายการหลักไม่เกิน 4 รายการ (ที่เหลืออยู่ในปุ่ม "เมนู") */
+/** แถบเมนูล่างบนมือถือ: รายการหลักไม่เกิน 4 รายการ ที่เหลืออยู่ในปุ่ม "เมนู" (นักเรียนไม่มีปุ่มเมนู จึงมีครบ 5 รายการ) */
 export function mobileTabs(group, sections) {
   const all = sections.flatMap((s) => s.items);
   const pick = (p) => all.find((i) => (p.endsWith("/") ? i.to.startsWith(p) : i.to === p));
-  return (TABS[group] ?? []).map(pick).filter(Boolean).slice(0, 4);
+  return (TABS[group] ?? []).map(pick).filter(Boolean).slice(0, group === "student" ? 5 : 4);
 }

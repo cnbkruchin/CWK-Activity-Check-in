@@ -37,6 +37,14 @@ describe("ลายเซ็นบนเกียรติบัตร", () => {
   });
 });
 
+describe("QR ตรวจสอบบนเกียรติบัตร", () => {
+  it("กำหนดตำแหน่งได้ 1 ที่ และไม่เก็บข้อความ", () => {
+    const qr = (id: string) => block({ id, kind: "qr", text: "x", w: 62 });
+    expect(validateCertificateTemplate(template({ blocks: [block(), qr("qr")] })).blocks[1]).toMatchObject({ kind: "qr", text: "", w: 62 });
+    expect(() => validateCertificateTemplate(template({ blocks: [block(), qr("q1"), qr("q2")] }))).toThrow(/QR ตรวจสอบได้ 1 ตำแหน่ง/);
+  });
+});
+
 describe("ภาพฟอร์มเกียรติบัตร", () => {
   it("รับ JPG/PNG จริงเท่านั้น", () => {
     expect(validateFormImage(PNG)).toBe(PNG);

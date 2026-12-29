@@ -1,7 +1,9 @@
 // เปิดอีกครั้ง / ยกเลิก / ลบกิจกรรม และล้างผลการเช็กอิน (ใช้ร่วมกันในหน้ารายการและหน้าติดตามกิจกรรม)
+import { ref, uploadBytes } from "firebase/storage";
 import { call, errorText } from "./api";
 import { askForm, askReason, reasonField } from "./dialog";
 import { state } from "./state";
+import { storage } from "./storage";
 import { serverNow, thaiDateTime, thaiTime } from "./time";
 import { toast } from "./toast";
 import { windowTimes } from "./windows";
@@ -76,3 +78,43 @@ export const deleteActivity = (a) => purge(a, "activity", { title: "ลบกิ
 
 /** ล้างผลการเช็กอินทั้งกิจกรรม โดยกิจกรรมยังอยู่ → true เมื่อสำเร็จ */
 export const clearAttendance = (a) => purge(a, "attendance", { title: "ล้างผลการเช็กอินทั้งกิจกรรม?", okText: "ล้างผลการเช็กอิน", doneText: "ล้างผลการเช็กอินแล้ว" });
+
+/** ย่อภาพถ่ายจากมือถือก่อนส่ง (ส่งเร็วขึ้น ใช้ในรายงาน A4 ได้ และตัดพิกัดที่ฝังมากับภาพออก) */
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => {
+      throw new Error(`เปิดไฟล์ ${file.name} ไม่ได้ กรุณาใช้ไฟล์ JPG หรือ PNG`);
+    });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k))];
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("ย่อภาพไม่สำเร็จ กรุณาลองใหม่"))), "image/jpeg", 0.85));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** ส่งภาพกิจกรรมจากช่องเลือกไฟล์ (หลายภาพได้) */
+export async function uploadActivityPhotos(id, input) {
+  const files = [...(input.files ?? [])];
+  input.value = "";
+  let done = 0;
+  for (const file of files) {
+    try {
+      const path = `activities/${id}/photos/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+      await uploadBytes(ref(storage, path), await shrinkPhoto(file), { contentType: "image/jpeg" });
+      await call("addActivityPhoto", { activityId: id, path });
+      done++;
+    } catch (e) {
+      toast(errorText(e), "bad", 7000);
+    }
+  }
+  if (done) toast(`ส่งภาพแล้ว ${done} ภาพ`, "ok");
+}

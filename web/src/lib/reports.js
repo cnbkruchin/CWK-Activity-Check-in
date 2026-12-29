@@ -181,6 +181,65 @@ export async function attendanceXlsx(activity, rows) {
   await saveXlsx(sheets, `เข้าร่วม-${activity.name}.xlsx`);
 }
 
+// ---------------- รายงานผลการจัดกิจกรรม (A4) ----------------
+
+/** perClass = [{ classId, total, in, late, out }] · photos = { images: [data URL], total } */
+export async function activityReportPdf(activity, { report, ratings, perClass, photos }) {
+  const sum = (k) => perClass.reduce((n, c) => n + c[k], 0);
+  const share = (n, d) => (d ? `${fmtNum((n / d) * 100)}%` : "-");
+  const para = (title, text) => [{ text: title, style: "h2" }, { text: text || "-", margin: [0, 0, 0, 4] }];
+  const pairs = [];
+  const images = photos?.images ?? [];
+  for (let i = 0; i < images.length; i += 2) pairs.push({ columns: images.slice(i, i + 2).map((image) => ({ image, fit: [258, 178], alignment: "center" })), columnGap: 12, margin: [0, 0, 0, 8], unbreakable: true });
+  const row = (c, label) => [label, r(c.total), r(c.in), r(c.late), r(c.out), r(share(c.in, c.total)), r(share(c.out, c.total))];
+  const all = { total: sum("total"), in: sum("in"), late: sum("late"), out: sum("out") };
+  await savePdf(
+    {
+      content: [
+        header("รายงานผลการจัดกิจกรรม", activity.name),
+        {
+          table: {
+            widths: [92, "*"],
+            body: [
+              ["วันและเวลา", `${thaiDate(activity.start)} ${thaiTime(activity.start)}–${thaiTime(activity.end)}`],
+              ["สถานที่", activity.location?.name || "จุดกิจกรรม"],
+              ["ผู้รับผิดชอบ", activity.ownerNames?.length ? activity.ownerNames.join(", ") : activity.ownerName ?? "-"],
+              ...(activity.description ? [["รายละเอียด", activity.description]] : []),
+              ["ผู้เข้าร่วม", `${all.in} จาก ${all.total} คน (${share(all.in, all.total)}) · เช็กเอาต์แล้ว ${all.out} คน`],
+              ["ผลประเมิน", ratings?.average ? `${fmtNum(ratings.average)} จาก 5 (ผู้ประเมิน ${ratings.n} คน)` : ratings?.n ? `มีผู้ประเมิน ${ratings.n} คน ยังไม่ถึง ${ratings.min} คน` : "ยังไม่มีผู้ประเมิน"],
+            ].map(([k, v]) => [{ text: k, bold: true }, v]),
+          },
+          layout: "noBorders",
+        },
+        ...para("ผลการดำเนินงาน", report?.result ?? "ยังไม่ได้ส่งรายงาน"),
+        ...para("ปัญหาและอุปสรรค", report?.problems),
+        ...para("ข้อเสนอแนะ", report?.suggestions),
+        { text: "การเข้าร่วมรายห้อง", style: "h2" },
+        {
+          table: {
+            headerRows: 1,
+            widths: ["*", 55, 55, 45, 60, 65, 65],
+            body: [th(["ห้อง", "เป้าหมาย", "มาร่วม", "สาย", "เช็กเอาต์", "ร้อยละที่มา", "ร้อยละที่ครบ"]), ...perClass.map((c) => row(c, classLabel(c.classId))), row(all, "รวม").map((c) => (typeof c === "string" ? { text: c, bold: true } : { ...c, bold: true }))],
+          },
+          layout: "lightHorizontalLines",
+          fontSize: 13,
+        },
+        ...(pairs.length ? [{ text: "ภาพกิจกรรม", style: "h2" }, ...pairs] : []),
+        ...((photos?.total ?? 0) > images.length ? [{ text: `มีภาพกิจกรรมในระบบทั้งหมด ${photos.total} ภาพ`, style: "small" }] : []),
+        {
+          unbreakable: true,
+          margin: [0, 24, 0, 0],
+          columns: [
+            { width: "*", text: "" },
+            { width: 240, alignment: "center", stack: ["ลงชื่อ........................................................", `(${report?.createdByName ?? activity.ownerNames?.[0] ?? activity.ownerName ?? "................................................"})`, "ผู้รายงาน"] },
+          ],
+        },
+      ],
+    },
+    `รายงานผลการจัดกิจกรรม-${activity.name}.pdf`.replace(/[\\/:*?"<>|]/g, "-"),
+  );
+}
+
 // ---------------- ผลผ่าน/ไม่ผ่านพร้อมเหตุผล ----------------
 
 function resultGroups(results, classIds) {
@@ -477,4 +536,21 @@ export async function guardianConsentPdf(student) {
     { measure, garuda },
   );
   await papersPdf(pages, "หนังสือขออนุญาตผู้ปกครอง.pdf");
+}
+
+// ---------------- ทะเบียนคุมเกียรติบัตรดีเด่น ----------------
+
+/** rows = รายการในทะเบียน เรียงตามเลขที่แล้ว */
+export async function certRegisterPdf(rows, { year, columns, summary }) {
+  await savePdf(
+    {
+      pageOrientation: "landscape",
+      content: [
+        header("ทะเบียนคุมเกียรติบัตรดีเด่นด้านกิจกรรม", `ปีการศึกษา ${year}`),
+        { text: summary, margin: [0, 0, 0, 6] },
+        { table: { headerRows: 1, dontBreakRows: true, widths: columns.map((c) => c.pdf), body: [th(columns.map((c) => c.label)), ...rows.map((x) => columns.map((c) => c.of(x)))] }, layout: "lightHorizontalLines", fontSize: 12 },
+      ],
+    },
+    `ทะเบียนคุมเกียรติบัตร-${year}.pdf`,
+  );
 }

@@ -213,12 +213,47 @@ export const fillText = (text, data) => String(text).replace(/\{([^{}]+)\}/g, (m
 /** ตัวแปรในวงเล็บปีกกาที่ระบบไม่รู้จัก (พิมพ์ผิด) */
 export const unknownVariables = (t) => [...new Set(t.blocks.flatMap((b) => [...String(b.text).matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim())).filter((k) => !(k in variablesOf(t))))];
 
+/** กว้าง 62 พอยท์ (2.2 ซม.) สแกนจากกระดาษได้ด้วยกล้องมือถือทั่วไป */
+export const QR_WIDTH = 62;
+const qrHeight = (w) => w * 1.34;
+
+/** ที่ว่างสำหรับ QR เมื่อแบบไม่ได้กำหนดตำแหน่งไว้: ล่างกลาง → มุมล่าง → มุมบน เลือกจุดแรกที่ไม่ทับข้อความ */
+function freeSpot({ w, h, items }, measure) {
+  const [bw, bh] = [QR_WIDTH, qrHeight(QR_WIDTH)];
+  const taken = items.filter((i) => i.block).map((i) => (i.k === "text" ? { x: i.x, y: i.y - i.size * 0.8, w: measure(i.t, i.size, i.bold), h: i.size } : i));
+  const overlap = (p) => taken.reduce((s, r) => s + Math.max(0, Math.min(p.x + bw, r.x + r.w) - Math.max(p.x, r.x)) * Math.max(0, Math.min(p.y + bh, r.y + r.h) - Math.max(p.y, r.y)), 0);
+  const [edge, side] = [46, 84];
+  const spots = [
+    { x: (w - bw) / 2, y: h - edge - bh },
+    { x: side, y: h - edge - bh },
+    { x: w - side - bw, y: h - edge - bh },
+    { x: w - side - bw, y: edge },
+    { x: side, y: edge },
+  ].map((p) => ({ ...p, hit: overlap(p) }));
+  return spots.find((p) => !p.hit) ?? spots.sort((a, b) => a.hit - b.hit)[0];
+}
+
+function addQr(page, box, { panel, code }, measure) {
+  const [w, h] = [box.w, qrHeight(box.w)];
+  const x = Math.min(box.x, page.w - w);
+  const y = Math.min(box.y, page.h - h);
+  page.items.push({ k: "svg", svg: panel(w, h), x, y, w, h, block: "qr" });
+  const line = (text, top, size, bold) => {
+    const fit = fitSize(text, { size: (size * w) / QR_WIDTH, bold, width: w * 0.94, measure, min: 4 });
+    addText(page.items, text, { x, y: y + top * h, w, size: fit, bold, color: "#1f1a24", align: "center", measure, lineHeight: 1, block: "qr" });
+  };
+  line("สแกนเพื่อตรวจสอบ", 0.735, 9.5, false);
+  line(code, 0.855, 9.5, true);
+  page.boxes.qr = { x, y, w, h };
+}
+
 /**
  * สร้างหน้าเกียรติบัตร 1 ใบ
- * assets: { measure, image: ภาพฟอร์ม { src, w, h } | null, logo: { src, w, h } | null, signs: { รหัสรายการ: { src, w, h } } }
- * boxes: กรอบของแต่ละรายการ ใช้ลากวางในหน้าออกแบบ
+ * assets: { measure, image: ภาพฟอร์ม { src, w, h } | null, logo: { src, w, h } | null, signs: { รหัสรายการ: { src, w, h } },
+ *           qr: { panel(w, h) → svg, code: ข้อความรหัส } | null (มีเฉพาะเกียรติบัตรดีเด่น) }
+ * boxes: กรอบของแต่ละรายการ ใช้ลากวางในหน้าออกแบบ (qr = ตำแหน่งที่ระบบวาง QR ให้)
  */
-export function buildCertificate(t, data, { measure, image, logo, signs = {} }) {
+export function buildCertificate(t, data, { measure, image, logo, signs = {}, qr = null }) {
   const { w, h } = A4[t.orientation];
   const items = [];
   const boxes = {};
@@ -233,7 +268,7 @@ export function buildCertificate(t, data, { measure, image, logo, signs = {} }) 
     items.push({ k: "svg", svg: builtinForm(t.background.key, t.orientation), x: 0, y: 0, w, h });
   }
   for (const b of t.blocks) {
-    if (!b.visible) continue;
+    if (!b.visible || b.kind === "qr") continue;
     if (b.kind === "logo") {
       const lh = logo ? (b.w * logo.h) / logo.w : b.w;
       if (logo) items.push({ k: "image", src: logo.src, x: b.x, y: b.y, w: b.w, h: lh, block: b.id });
@@ -255,5 +290,12 @@ export function buildCertificate(t, data, { measure, image, logo, signs = {} }) 
     const bottom = addText(items, text, { x: b.x, y: b.y + drop, w: b.w, size, bold: b.bold, color: b.color, align: b.align, measure, lineHeight: LINE * 0.94, block: b.id });
     boxes[b.id] = { x: b.x, y: b.y, w: b.w, h: Math.max(bottom - b.y, b.size) };
   }
-  return { w, h, items, boxes };
+  const page = { w, h, items, boxes };
+  if (qr) {
+    // QR ปิดไม่ได้และวาดทับทุกอย่าง: เกียรติบัตรดีเด่นทุกใบต้องตรวจสอบได้
+    const b = t.blocks.find((x) => x.kind === "qr");
+    addQr(page, b ?? { ...freeSpot(page, measure), w: QR_WIDTH }, qr, measure);
+    if (b) boxes[b.id] = boxes.qr;
+  }
+  return page;
 }

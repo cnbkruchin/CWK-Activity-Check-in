@@ -21,12 +21,27 @@
       <button v-for="(label, k) in tabs" :key="k" type="button" :class="{ active: tab === k }" @click="tab = k">{{ label }}<template v-if="k === 'approved' && awards.length"> ({{ awards.length }})</template></button>
     </div>
 
+    <p v-if="canManage && oldKinds.length && tab !== 'rules'" class="alert warn small">
+      โรงเรียนตั้งน้ำหนักของ{{ oldKinds.map((k) => AWARD_LABEL[k]).join(" และ") }}ไว้เอง จึงยังไม่ได้ใช้ข้อใหม่ เช่น ร่วมประเมิน อยู่ร่วมกิจกรรม และรายงาน
+      <button class="btn sm" type="button" @click="tab = 'rules'">ดูเกณฑ์</button>
+    </p>
+
     <div v-if="loading" class="card"><div class="skeleton tall"></div></div>
 
     <AwardRules v-else-if="tab === 'rules'" :rules="saved" :semester-id="semesterId" :can-manage="canManage" :ready="awardsReady" @saved="load" />
 
     <!-- อนุมัติแล้ว -->
     <template v-else-if="tab === 'approved'">
+      <section v-if="awards.length && followUpReady" class="card row between">
+        <div>
+          <strong>{{ board ? "ประกาศผลแล้ว" : "ยังไม่ประกาศผล" }}</strong>
+          <div class="small muted">{{ board ? `ประกาศเมื่อ ${thaiDateTime(board.announcedAt)} โดย ${board.announcedByName} · อนุมัติหรือยกเลิกรางวัลเพิ่ม ประกาศปรับตามเอง` : "ผู้รับเห็นรางวัลของตนแล้ว กดประกาศเมื่อต้องการให้ทุกคนในโรงเรียนเห็นรายชื่อ" }}</div>
+        </div>
+        <div class="row">
+          <RouterLink class="btn sm" to="/t/certificate-register">ทะเบียนคุม</RouterLink>
+          <button v-if="canManage" class="btn sm" :class="{ primary: !board }" type="button" :disabled="!!busy" @click="announce(!board)">{{ board ? "ยกเลิกการประกาศ" : "ประกาศผล" }}</button>
+        </div>
+      </section>
       <p v-if="!awards.length" class="card muted">ยังไม่มีรางวัลที่อนุมัติในภาคเรียนนี้ เลือกผู้รับรางวัลจากแท็บด้านบน แล้วกด “อนุมัติ”</p>
       <section v-for="g in approvedGroups" :key="g.kind" class="card">
         <div class="row between">
@@ -79,20 +94,22 @@
           <thead>
             <tr>
               <th v-if="canManage"></th><th class="right">อันดับ</th><th>{{ tab === "room" ? "ห้อง" : "ชื่อ" }}</th><th class="right">คะแนน</th>
-              <th v-for="(label, m) in METRICS[tab]" :key="m" class="right" :title="METRIC_HINT[tab][m]">{{ label }}</th><th>สถานะ</th>
+              <th v-for="[m, label, w] in metrics" :key="m" class="right" :title="`${METRIC_HINT[tab][m]} (น้ำหนัก ${w})`">{{ label }}</th><th>สถานะ</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in shown.slice(0, limit)" :key="r.id" :class="{ on: picked.includes(r.id) }">
-              <td v-if="canManage" class="pick"><input v-if="!awardOf(r)" v-model="picked" type="checkbox" :value="r.id" :disabled="!awardsReady" :aria-label="`เลือก ${r.name}`" /></td>
+              <td v-if="canManage" class="pick"><input v-if="!awardOf(r) && !isSelf(r)" v-model="picked" type="checkbox" :value="r.id" :disabled="!awardsReady" :aria-label="`เลือก ${r.name}`" /></td>
               <td class="right">{{ rankOf(r, scope) ?? "-" }}</td>
               <td class="who"><strong>{{ r.name }}</strong><div class="small muted">{{ rowNote(tab, r) }}</div></td>
               <td class="right"><strong>{{ scoreText(r.score) }}</strong></td>
-              <td v-for="(label, m) in METRICS[tab]" :key="m" class="right">{{ scoreText(r.parts[m]) }}</td>
+              <td v-for="[m] in metrics" :key="m" class="right">{{ scoreText(r.parts[m]) }}</td>
               <td>
                 <span v-if="awardOf(r)" class="badge ok">อนุมัติแล้ว {{ awardOf(r).certNo }}</span>
                 <span v-else-if="states.get(r.id)" class="badge" :class="PROPOSAL_CLASS[states.get(r.id)]">{{ PROPOSAL_LABEL[states.get(r.id)] }}</span>
                 <span v-else-if="r.out" class="small muted">{{ OUT_LABEL[r.out] }}</span>
+                <div v-if="canManage && isSelf(r) && !awardOf(r)" class="small muted">ให้ผู้อื่นอนุมัติ</div>
+                <div v-if="opinionOf(r)" class="small" :class="opinionOf(r).opinion === 'support' ? 'ok-text' : 'err'">{{ opinionOf(r).opinion === "support" ? "ครูที่ปรึกษาเห็นด้วย" : "ครูที่ปรึกษาไม่เห็นด้วย" }}<span class="who-op"> · {{ opinionOf(r).byName }}<template v-if="opinionOf(r).note">: {{ opinionOf(r).note }}</template></span></div>
               </td>
             </tr>
           </tbody>
@@ -110,18 +127,18 @@
 
 <script setup>
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
-import { doc, getDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import AwardRules from "../../components/AwardRules.vue";
-import { AWARD_LABEL, awardId, awardNote, awardSheets, certOrder, groupLabel, groupOf, KIND_LABEL, KIND_UNIT, KINDS, METRIC_HINT, METRICS, OUT_LABEL, overQuota, PROPOSAL_CLASS, PROPOSAL_LABEL, proposalStates, rankOf, rowNote, rulesOf, SCOPE_LABEL, scoreText } from "../../lib/awards";
-import { awardsReady, downloadAwards, semesterAwards } from "../../lib/awardFiles";
+import { AWARD_LABEL, awardId, awardNote, awardSheets, certOrder, groupLabel, groupOf, KIND_LABEL, KIND_UNIT, KINDS, METRIC_HINT, oldRuleKinds, OUT_LABEL, overQuota, PROPOSAL_CLASS, PROPOSAL_LABEL, proposalStates, rankOf, rowNote, rulesOf, SCOPE_LABEL, scoreText, usedMetrics } from "../../lib/awards";
+import { awardsReady, downloadAwards, followUpReady, semesterAwards } from "../../lib/awardFiles";
 import { isAwardTemplate } from "../../lib/certificate";
 import { loadTemplates } from "../../lib/paperAssets";
 import { call, errorText } from "../../lib/api";
 import { askForm, askReason, confirmBox } from "../../lib/dialog";
 import { classLabel, classSort } from "../../lib/labels";
 import { allSemesters } from "../../lib/semester";
-import { hasRole } from "../../lib/state";
+import { hasRole, state } from "../../lib/state";
 import { dateKey, thaiDate, thaiDateTime } from "../../lib/time";
 import { serverVersion } from "../../lib/version";
 import { toast } from "../../lib/toast";
@@ -136,6 +153,8 @@ const rooms = shallowRef(null);
 const teachers = shallowRef(null);
 const students = shallowRef(null);
 const awards = shallowRef([]);
+const opinions = shallowRef(new Map()); // ความเห็นครูที่ปรึกษาต่อนักเรียนที่ถูกเสนอชื่อ
+const board = shallowRef(null); // ประกาศผล
 const loading = ref(true);
 const busy = ref("");
 const only = ref(true);
@@ -150,11 +169,17 @@ const rules = computed(() => rulesOf(rooms.value?.rules ?? saved.value));
 const scope = computed(() => rules.value.quota[tab.value]?.scope);
 const allRows = computed(() => ({ room: rooms.value?.rows ?? [], student: students.value ?? [], advisor: teachers.value?.advisor ?? [], organizer: teachers.value?.organizer ?? [] }));
 const rows = computed(() => (allRows.value[tab.value] ?? []).filter((r) => !grade.value || tab.value === "organizer" || r.grade === Number(grade.value)));
+const metrics = computed(() => (KIND_LABEL[tab.value] ? usedMetrics(rules.value, tab.value) : []));
+const oldKinds = computed(() => (followUpReady.value ? oldRuleKinds(saved.value) : []));
+const opinionOf = (r) => (tab.value === "student" ? opinions.value.get(r.id) : undefined);
+/** อนุมัติรางวัลให้ตนเองไม่ได้ (เซิร์ฟเวอร์ตรวจซ้ำ) */
+const isSelf = (r) => (tab.value === "advisor" || tab.value === "organizer") && r.id === state.claims.tid;
+const objected = (r) => opinionOf(r)?.opinion === "object";
 const quota = computed(() => rules.value.quota[tab.value] ?? { scope: "school", count: 1 });
 const states = computed(() => proposalStates(allRows.value[tab.value] ?? [], quota.value, awardOf));
 // เรียงตามกลุ่มที่คัดเลือก (ห้อง/ระดับชั้น) ให้เทียบคนในกลุ่มเดียวกันได้
 const proposed = computed(() => rows.value.filter((r) => r.proposed || awardOf(r)).sort((a, b) => classSort(groupOf(a, scope.value), groupOf(b, scope.value)) || b.score - a.score));
-const waiting = computed(() => rows.value.filter((r) => states.value.get(r.id) === "clear"));
+const waiting = computed(() => rows.value.filter((r) => states.value.get(r.id) === "clear" && !isSelf(r) && !objected(r)));
 const tiedGroups = computed(() => [...new Set(proposed.value.filter((r) => states.value.get(r.id) === "tied").map((r) => groupOf(r, scope.value)))].map(groupLabel));
 const shown = computed(() => {
   const q = find.value;
@@ -188,12 +213,15 @@ async function load() {
   if (!id) return;
   loading.value = true;
   try {
-    const [settings, r, t, list, ...grades] = await Promise.all([getDoc(doc(db, "settings/awards")), score("rooms"), score("teachers"), semesterAwards(id), ...[1, 2, 3, 4, 5, 6].map((g) => score(`m${g}`))]);
+    const extras = Promise.all([getDocs(query(collection(db, "awardOpinions"), where("semesterId", "==", id))), getDoc(doc(db, `awardBoards/${id}`))]).catch(() => null); // ระบบหลังบ้านรุ่นก่อนยังไม่มี
+    const [settings, r, t, list, extra, ...grades] = await Promise.all([getDoc(doc(db, "settings/awards")), score("rooms"), score("teachers"), semesterAwards(id), extras, ...[1, 2, 3, 4, 5, 6].map((g) => score(`m${g}`))]);
     if (id !== semesterId.value) return;
     saved.value = settings.data() ?? null;
     rooms.value = r;
     teachers.value = t;
     awards.value = list;
+    opinions.value = new Map((extra?.[0].docs ?? []).map((d) => [d.get("studentId"), d.data()]));
+    board.value = extra?.[1].data() ?? null;
     students.value = grades.flatMap((g) => g?.rows ?? []).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.score - a.score);
   } catch (e) {
     // ระบบหลังบ้านรุ่นก่อนยังไม่เปิดให้อ่านคะแนน
@@ -235,7 +263,7 @@ async function approve() {
   const kind = tab.value;
   const ids = [...picked.value];
   const chosen = shown.value.filter((r) => ids.includes(r.id));
-  const extra = chosen.filter((r) => !r.proposed);
+  const extra = chosen.filter((r) => !r.proposed || objected(r));
   let fields;
   try {
     fields = await certificateFields();
@@ -243,7 +271,7 @@ async function approve() {
     return toast(errorText(e), "bad");
   }
   if (extra.length)
-    fields.push({ key: "note", label: `เหตุผลที่เลือกนอกเหนือจากที่ระบบเสนอ (${extra.length} ${KIND_UNIT[kind]})`, multiline: true, hint: "บันทึกไว้กับรางวัล ผู้รับรางวัลเปิดดูได้", validate: (v) => (v.length < 3 ? "กรุณาระบุเหตุผลอย่างน้อย 3 ตัวอักษร" : "") });
+    fields.push({ key: "note", label: `${extra.some(objected) ? "เหตุผลที่อนุมัติ แม้ครูที่ปรึกษาไม่เห็นด้วยหรือระบบไม่ได้เสนอ" : "เหตุผลที่เลือกนอกเหนือจากที่ระบบเสนอ"} (${extra.length} ${KIND_UNIT[kind]})`, multiline: true, hint: "บันทึกไว้กับรางวัล ผู้รับรางวัลเปิดดูได้", validate: (v) => (v.length < 3 ? "กรุณาระบุเหตุผลอย่างน้อย 3 ตัวอักษร" : "") });
   const over = overQuota(allRows.value[kind], ids, quota.value, awardOf);
   const names = chosen.slice(0, 6).map((r) => r.name).join("\n");
   const form = await askForm(
@@ -271,8 +299,15 @@ async function changeCertificate(g) {
   if (form) await run("change", async () => `ปรับแล้ว ${(await call("setAwardCertificate", { semesterId: semesterId.value, kind: g.kind, ...form })).updated} รายการ`);
 }
 
+async function announce(on) {
+  const ok = on
+    ? await confirmBox(`${semester.value?.label}\nรายชื่อผู้ได้รับรางวัล ${awards.value.length} รางวัลจะแสดงให้นักเรียนและครูทุกคนเห็น พร้อมคะแนน และระบบส่งการแจ้งเตือน`, { title: "ประกาศผลรางวัล?", okText: "ประกาศผล" })
+    : await confirmBox("รายชื่อจะหายจากหน้าประกาศผลของทุกคน รางวัลและเกียรติบัตรที่อนุมัติแล้วไม่เปลี่ยน", { title: "ยกเลิกการประกาศ?", okText: "ยกเลิกการประกาศ", cancelText: "ไม่ยกเลิก", danger: true });
+  if (ok) await run("announce", async () => ((await call("announceAwards", { semesterId: semesterId.value, on }, { timeout: 300_000 })), on ? "ประกาศผลและแจ้งเตือนแล้ว" : "ยกเลิกการประกาศแล้ว"));
+}
+
 async function revoke(a) {
-  const reason = await askReason(`${a.name}\n${a.title} เลขที่ ${a.certNo}\n\nผู้รับจะดาวน์โหลดเกียรติบัตรไม่ได้อีก และเลขที่นี้จะไม่นำมาใช้ซ้ำ`, { title: "ยกเลิกรางวัลนี้?", okText: "ยกเลิกรางวัล", cancelText: "ไม่ยกเลิก", danger: true });
+  const reason = await askReason(`${a.name}\n${a.title} เลขที่ ${a.certNo}\n\nผู้รับจะดาวน์โหลดเกียรติบัตรไม่ได้อีก สแกน QR บนใบเดิมจะขึ้นว่ายกเลิกแล้ว และเลขที่นี้จะไม่นำมาใช้ซ้ำ`, { title: "ยกเลิกรางวัลนี้?", okText: "ยกเลิกรางวัล", cancelText: "ไม่ยกเลิก", danger: true });
   if (reason) await run("revoke", async () => ((await call("revokeAward", { awardId: a.id, reason })), "ยกเลิกรางวัลแล้ว"));
 }
 
@@ -306,6 +341,7 @@ onMounted(async () => {
 .nowrap { white-space: nowrap; }
 .pick { width: 40px; }
 .who { min-width: 180px; }
+.who-op { color: var(--ink); font-weight: 400; }
 tr.on td { background: var(--info-bg); }
 .bar { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #211d2b; color: #fff; }
 .bar span { margin-right: auto; font-weight: 600; }

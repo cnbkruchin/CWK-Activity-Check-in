@@ -18,6 +18,7 @@ const routes = [
   { path: "/blocked", name: "blocked", component: () => import("./views/SessionBlockedView.vue"), meta: { public: true, title: "จำกัดจำนวนเครื่อง" } },
   // meta.open = เปิดได้ทั้งก่อนและหลังเข้าสู่ระบบ
   { path: "/about", name: "about", component: () => import("./views/AboutView.vue"), meta: { open: true, title: "เวอร์ชันของระบบ" } },
+  { path: "/verify/:code?", name: "verify", component: () => import("./views/VerifyView.vue"), meta: { open: true, title: "ตรวจสอบเกียรติบัตร" } },
   { path: "/q/:token", name: "qr", component: () => import("./views/QrLanding.vue"), meta: { title: "สแกน QR" } },
   { path: "/kiosk", name: "kiosk", component: () => import("./views/kiosk/KioskView.vue"), meta: { kiosk: true, title: "iPad ส่วนกลาง" } },
 
@@ -26,6 +27,7 @@ const routes = [
   { path: "/s/onboarding", component: () => import("./views/student/Onboarding.vue"), meta: { roles: ["student"], title: "ลงทะเบียนใบหน้า", busy: true } },
   { path: "/s/checkin/:id", component: () => import("./views/student/CheckInFlow.vue"), meta: { roles: ["student"], title: "เช็กอิน", full: true, busy: true } },
   { path: "/s/history", component: () => import("./views/student/History.vue"), meta: { roles: ["student"], title: "ประวัติและคะแนน" } },
+  { path: "/s/contest", component: () => import("./views/Contest.vue"), meta: { roles: ["student"], title: "การประกวดดีเด่น" } },
   { path: "/s/requests", component: () => import("./views/student/Requests.vue"), meta: { roles: ["student"], title: "ใบลาและคำร้อง", busy: true } },
   { path: "/s/profile", component: () => import("./views/student/Profile.vue"), meta: { roles: ["student"], title: "บัญชีของฉัน" } },
 
@@ -46,6 +48,8 @@ const routes = [
   { path: "/t/classes", component: () => import("./views/teacher/Classes.vue"), meta: { roles: AFFAIRS, title: "ห้องเรียน" } },
   { path: "/t/registration", component: () => import("./views/teacher/Registration.vue"), meta: { roles: SCHOOL, title: "การลงทะเบียนใบหน้า" } },
   { path: "/t/awards", component: () => import("./views/teacher/Awards.vue"), meta: { roles: SCHOOL, title: "คะแนนห้องและรางวัล", busy: true } },
+  { path: "/t/contest", component: () => import("./views/Contest.vue"), meta: { roles: ["homeroom", "activity_owner", ...SCHOOL], title: "การประกวดดีเด่น" } },
+  { path: "/t/certificate-register", component: () => import("./views/teacher/CertificateRegister.vue"), meta: { roles: SCHOOL, title: "ทะเบียนคุมเกียรติบัตร" } },
   { path: "/t/approvals", component: () => import("./views/teacher/Approvals.vue"), meta: { roles: AFFAIRS, title: "คำร้องและใบลา" } },
   { path: "/t/results", component: () => import("./views/teacher/Results.vue"), meta: { roles: AFFAIRS, title: "ผลการประเมิน" } },
   { path: "/t/semesters", component: () => import("./views/teacher/Semesters.vue"), meta: { roles: AFFAIRS, title: "ภาคเรียนและเกณฑ์", busy: true } },

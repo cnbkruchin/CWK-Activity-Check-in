@@ -38,7 +38,7 @@ export { saveAwardRules, refreshAwardScores, approveAwards, revokeAward, setAwar
 export { verifyCertificate, syncCertRegister } from "./handlers/certRegister";
 export { getContest, saveAwardOpinion, announceAwards } from "./handlers/contest";
 export { giveMerit, removeMerit, rateActivity, getActivityRatings } from "./handlers/merit";
-export { advisorCheckIn, setAdvisorPresence, saveActivityReport } from "./handlers/followUp";
+export { advisorCheckIn, setAdvisorPresence, saveActivityReport, getActivityPhotos } from "./handlers/followUp";
 export { onAttendanceWritten, onActivityWritten } from "./handlers/live";
 export { dailyReport, runDailyReport, exportBehaviorScores } from "./handlers/reports";
 export { autoCloseActivities, nightlyProcessing, dailyCleanup } from "./handlers/scheduled";

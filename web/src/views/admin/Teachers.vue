@@ -147,6 +147,9 @@
       </div>
     </section>
 
+    <!-- รีเซ็ตรหัสผ่าน -->
+    <PasswordReset v-if="passwordsOpened" v-show="tab === 'passwords'" :teachers="list" :loading="loading" @done="reload" />
+
     <!-- นำเข้าจาก Excel -->
     <section v-if="tab === 'import'" class="card stack">
       <p class="small">
@@ -187,9 +190,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "../../components/AppIcon.vue";
+import PasswordReset from "../../components/PasswordReset.vue";
 import { GROUPS, groupsOf, STAFF_GROUPS } from "../../lib/groups";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, loadTeachers } from "../../lib/data";
@@ -199,7 +203,7 @@ import { toast } from "../../lib/toast";
 
 const MAX_CLASSES = 6;
 const MAX_ADVISORS = 4;
-const tabs = { list: "รายชื่อ", advisors: "ครูที่ปรึกษารายห้อง", import: "นำเข้าจาก Excel" };
+const tabs = { list: "รายชื่อ", advisors: "ครูที่ปรึกษารายห้อง", passwords: "รีเซ็ตรหัสผ่าน", import: "นำเข้าจาก Excel" };
 const HEADERS = {
   name: ["ชื่อ-สกุล", "ชื่อ-นามสกุล", "ชื่อสกุล", "ชื่อครู", "ชื่อ", "name"],
   lastName: ["นามสกุล", "สกุล", "lastname"],
@@ -212,7 +216,10 @@ const HEADERS = {
 };
 
 const { query } = useRoute();
-const tab = ref(query.tab === "advisors" ? "advisors" : "list");
+const tab = ref(["advisors", "passwords"].includes(query.tab) ? query.tab : "list");
+/** เปิดแท็บรีเซ็ตรหัสผ่านแล้ว: คงหน้าไว้แม้สลับแท็บ รหัสชั่วคราวที่ยังไม่ได้พิมพ์จะได้ไม่หาย */
+const passwordsOpened = ref(false);
+watch(tab, (t) => (passwordsOpened.value ||= t === "passwords"), { immediate: true });
 const list = ref([]);
 const classes = ref([]);
 const form = ref(null);

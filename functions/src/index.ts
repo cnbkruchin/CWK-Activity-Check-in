@@ -30,6 +30,7 @@ export {
 export { onLeaveCreated, onAppealCreated, reviewLeave, recordLeave, reviewAppeal } from "./handlers/requests";
 export { upsertSemester, processSemester, adjustPoints, refreshClassResults } from "./handlers/results";
 export { importStudents, upsertTeacher, importTeachers, setClassAdvisors, setStudentStatus, saveSettings } from "./handlers/admin";
+export { resetTeacherPasswords } from "./handlers/passwords";
 export { saveStudentGroup, deleteStudentGroup, previewTargets } from "./handlers/groups";
 export { saveCertificateTemplate, deleteCertificateTemplate, saveConsentLetter } from "./handlers/documents";
 export { dailyReport, runDailyReport, exportBehaviorScores } from "./handlers/reports";

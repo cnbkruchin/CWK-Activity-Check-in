@@ -51,6 +51,8 @@ export interface TeacherDoc {
   phone?: string | null;
   department?: string | null;
   position?: string | null;
+  /** รีเซ็ตรหัสผ่านครั้งล่าสุด · temp = ยังใช้รหัสชั่วคราว · setAt = เวลาที่ตั้งรหัสชั่วคราว (ms) */
+  passwordReset?: { at?: unknown; by?: string; temp?: boolean; setAt?: number };
 }
 
 export interface Teacher {

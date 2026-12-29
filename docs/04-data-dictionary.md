@@ -103,7 +103,7 @@
 
 > แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด/เลขบัตร · `importStudents` เขียนแบบ merge (นำเข้าซ้ำโดยไม่มีเลขบัตรจะไม่ลบเลขบัตรเดิม) และคืน `nationalIds` = จำนวนที่ตั้งเลขบัตร · `studentLogin` / `linkPersonalEmail` รับ `{studentId, birthDate}` หรือ `{studentId, nationalId}` นับครั้งผิดรวมกันใน `loginAttempts/sid_<studentId>`
 
-### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`)
+### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`, `resetTeacherPasswords`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
 | name, email | string | |
@@ -114,6 +114,7 @@
 | maxDevices | number \| null | ตั้งทับจำนวนเครื่องรายบุคคล |
 | active | boolean | เปิดใช้งาน |
 | authUids | string[] | บัญชี Auth ที่ผูก (Google / อีเมล+รหัสผ่าน) |
+| passwordReset | {at, by, temp, setAt} | รีเซ็ตรหัสผ่านครั้งล่าสุด · temp = ยังไม่ได้ตั้งรหัสใหม่แทนรหัสชั่วคราวที่ออกเมื่อ setAt (ms) · **ไม่เก็บรหัสผ่าน** |
 
 ### `classes/{classId}` (CF)
 `classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId ของครูที่ปรึกษาที่เปิดใช้งาน), `advisors[]` (`{id, name}` ชื่อครูที่ปรึกษาสำหรับแสดงผล เช่น หน้าบัญชีของนักเรียน), `studentCount` (นักเรียนสถานะใช้งาน)

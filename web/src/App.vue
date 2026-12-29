@@ -48,6 +48,7 @@ import { applyUpdate, nextVersion, updateReady } from "./lib/updates";
 import { justUpdated, RELEASE, rememberVersion } from "./lib/version";
 import { isIOS, isInAppBrowser, isLineApp } from "./lib/platform";
 import { online } from "./lib/net";
+import { watchEmail } from "./lib/email";
 
 const route = useRoute();
 const router = useRouter();
@@ -92,6 +93,8 @@ watch(
     if (state.group && to.meta.roles && !pageGroup(to)) router.replace(homePath());
   },
 );
+
+watchEmail();
 
 async function logout() {
   await signOut();

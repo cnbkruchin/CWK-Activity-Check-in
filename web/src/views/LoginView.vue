@@ -149,7 +149,7 @@ const email = ref("");
 const password = ref("");
 const busy = ref(false);
 const err = ref("");
-const info = ref("");
+const info = ref(useRoute().query.verified ? "ยืนยันอีเมลแล้ว กลับไปที่แอปในเครื่องที่ใช้งานอยู่ได้เลย" : "");
 
 async function run(fn) {
   err.value = "";

@@ -473,6 +473,14 @@ export async function setOwnPassword(password, current) {
   call("resolveLogin").catch(() => undefined); // ให้เซิร์ฟเวอร์บันทึกว่าเลิกใช้รหัสชั่วคราวแล้ว
 }
 
+/** ใช้ token ใหม่ของบัญชีเดิมต่อทันที (หลังเปลี่ยนอีเมล Firebase ยกเลิก token เดิมทุกเครื่อง) */
+export async function adoptToken(token) {
+  const { user } = await signInWithCustomToken(auth, token);
+  const { claims } = await user.getIdTokenResult();
+  state.user = auth.currentUser;
+  applyClaims(claims);
+}
+
 /** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด หรือเลขบัตรประชาชน */
 export async function linkGmail(studentId, proof) {
   const r = await call("linkPersonalEmail", { studentId: String(studentId).trim(), ...proof });

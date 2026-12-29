@@ -82,7 +82,10 @@
 | gradeLevel | number 1–6 | ชั้น (ม.) |
 | room, number | number | ห้อง, เลขที่ |
 | classId | string | `m<ชั้น>-<ห้อง>` |
-| schoolEmail, personalEmail | string \| null | อีเมลโรงเรียน / Gmail ส่วนตัวที่ผูก (ผูกได้ 1) |
+| schoolEmail, personalEmail | string \| null | อีเมลโรงเรียน / อีเมลส่วนตัวที่ยืนยันแล้ว (มีได้ 1) |
+| verifiedEmails | string[] | อีเมลของบัญชีนี้ที่เจ้าของยืนยันแล้ว |
+| emailPending | {address, sentAt} \| ไม่มี | อีเมลที่ส่งลิงก์ไปแล้ว รอเจ้าของกด (ยังไม่มีผล) |
+| emailSends | {since, count} | จำนวนครั้งที่ส่งลิงก์ในรอบ 24 ชั่วโมง (ไม่เกิน 10) |
 | hasNationalId | boolean | นำเข้าเลขบัตรประชาชนแล้ว (เข้าสู่ระบบด้วยรหัส + เลขบัตรได้) — **ไม่เก็บเลขบัตรจริง** |
 | boundDeviceId, boundAt | string \| null, Timestamp | เครื่องที่ผูกกับบัญชี |
 | faceStatus | `none` \| `pending` \| `approved` \| `rejected` | สถานะใบหน้า |
@@ -103,7 +106,7 @@
 
 > แยกจาก `students` เพื่อไม่ให้ผู้ที่อ่าน `students` ได้ (ครู) ได้แฮชไปเดาวันเกิด/เลขบัตร · `importStudents` เขียนแบบ merge (นำเข้าซ้ำโดยไม่มีเลขบัตรจะไม่ลบเลขบัตรเดิม) และคืน `nationalIds` = จำนวนที่ตั้งเลขบัตร · `studentLogin` / `linkPersonalEmail` รับ `{studentId, birthDate}` หรือ `{studentId, nationalId}` นับครั้งผิดรวมกันใน `loginAttempts/sid_<studentId>`
 
-### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`, `resetTeacherPasswords`)
+### `teachers/{teacherId}` (CF: `upsertTeacher`, `importTeachers`, `setClassAdvisors`, `resetTeacherPasswords`, `startEmailVerification`, `confirmEmail`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
 | name, email | string | |
@@ -115,6 +118,8 @@
 | active | boolean | เปิดใช้งาน |
 | authUids | string[] | บัญชี Auth ที่ผูก (Google / อีเมล+รหัสผ่าน) |
 | passwordReset | {at, by, temp, setAt} | รีเซ็ตรหัสผ่านครั้งล่าสุด · temp = ยังไม่ได้ตั้งรหัสใหม่แทนรหัสชั่วคราวที่ออกเมื่อ setAt (ms) · **ไม่เก็บรหัสผ่าน** |
+| verifiedEmails, emailPending, emailSends | เหมือนของ `students` | การยืนยันอีเมลเข้าสู่ระบบ |
+| previousEmails | string[] | อีเมลที่เคยใช้ (ให้นำเข้าไฟล์ Excel เดิมแล้วยังจับคู่กับครูคนเดิมได้) |
 
 ### `classes/{classId}` (CF)
 `classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId ของครูที่ปรึกษาที่เปิดใช้งาน), `advisors[]` (`{id, name}` ชื่อครูที่ปรึกษาสำหรับแสดงผล เช่น หน้าบัญชีของนักเรียน), `studentCount` (นักเรียนสถานะใช้งาน)

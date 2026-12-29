@@ -9,6 +9,7 @@ import { hashBirthDate, hashSecret, normalizeBirthDate } from "../lib/birthdate"
 import { isBlankNationalId, normalizeNationalId } from "../lib/nationalId";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
+import { loginUserByEmail } from "../lib/mailUser";
 import { deleteFaceData } from "./face";
 import { resyncActivityTargets } from "../lib/targets";
 import { MAX_ADVISORS_PER_CLASS, MAX_HOMEROOM_CLASSES, mergeTeacherRow, normalizePhone, parseTeacherRow } from "../lib/teacherImport";
@@ -145,7 +146,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
         if (r.nationalId) secrets.nationalIdHash = hashSecret(r.nationalId);
         // merge: นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร จะไม่ลบเลขบัตรที่เคยนำเข้าไว้
         tx.set(db.doc(`studentSecrets/${r.studentId}`), secrets, { merge: true });
-        if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
+        if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail && prev.schoolEmail !== prev.personalEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
         if (r.schoolEmail) tx.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
       });
       if (prev && prev.classId !== classId) {
@@ -228,18 +229,17 @@ async function saveTeacher(i: SaveTeacherInput): Promise<string[]> {
   }
 
   const authUids = new Set(prev?.authUids ?? []);
-  try {
-    const u = await auth.getUserByEmail(email);
+  const u = await loginUserByEmail(email);
+  if (!u) {
+    if (i.password) authUids.add((await auth.createUser({ email, password: i.password, displayName: i.name, emailVerified: false })).uid);
+  } else if (u.emailVerified || authUids.has(u.uid)) {
     authUids.add(u.uid);
-    if (i.password && !u.providerData.some((p) => p.providerId === "password")) {
-      await auth.updateUser(u.uid, { password: i.password });
-    }
-  } catch (e) {
-    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
-    if (i.password) {
-      const u = await auth.createUser({ email, password: i.password, displayName: i.name, emailVerified: false });
-      authUids.add(u.uid);
-    }
+    if (i.password && !u.providerData.some((p) => p.providerId === "password")) await auth.updateUser(u.uid, { password: i.password });
+  } else if (i.password) {
+    // มีคนสมัครด้วยอีเมลนี้ไว้ก่อนโดยไม่ได้ยืนยันว่าเป็นเจ้าของ: เปลี่ยนรหัสผ่านและให้ออกจากระบบก่อนผูกกับครู
+    await auth.updateUser(u.uid, { password: i.password });
+    await auth.revokeRefreshTokens(u.uid);
+    authUids.add(u.uid);
   }
 
   const doc: TeacherDoc & Record<string, unknown> = {
@@ -257,7 +257,10 @@ async function saveTeacher(i: SaveTeacherInput): Promise<string[]> {
   };
   await db.runTransaction(async (tx) => {
     tx.set(ref, prev ? doc : { ...doc, createdAt: FieldValue.serverTimestamp() }, { merge: true });
-    if (prev && prev.email !== email) tx.delete(db.doc(`emailIndex/${prev.email}`));
+    if (prev && prev.email !== email) {
+      tx.delete(db.doc(`emailIndex/${prev.email}`));
+      tx.update(ref, { previousEmails: [...new Set([...(prev.previousEmails ?? []), prev.email])].filter((x) => x !== email) });
+    }
     tx.set(db.doc(`emailIndex/${email}`), { type: "teacher", teacherId: ref.id });
   });
 
@@ -323,6 +326,13 @@ export const upsertTeacher = onCall(callOpts(), async (req) => {
   return { id: ref.id };
 });
 
+/** ครูที่เปลี่ยนอีเมลไปแล้ว แต่ไฟล์ Excel ยังเป็นอีเมลเดิม (ชื่อต้องตรงกัน เพราะอีเมลเดิมอาจยกให้ครูคนอื่น) */
+async function formerOwner(email: string, name: string) {
+  const snap = await db.collection("teachers").where("previousEmails", "array-contains", email).get();
+  const norm = (s: string) => s.replace(/\s+/g, "");
+  return snap.docs.find((d) => norm(d.get("name") as string) === norm(name)) ?? null;
+}
+
 /**
  * นำเข้าบัญชีครูจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 200 แถว)
  * จับคู่ครูเดิมด้วยอีเมล ช่องที่ว่างจะคงค่าเดิม ไม่เปลี่ยนสถานะเปิด/ปิดบัญชี และไม่ตั้งรหัสผ่าน
@@ -349,7 +359,8 @@ export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (r
 
       const idx = await db.doc(`emailIndex/${p.email}`).get();
       if (idx.exists && idx.get("type") !== "teacher") throw new Error("อีเมลนี้เป็นบัญชีนักเรียน");
-      const ref = idx.exists ? db.doc(`teachers/${idx.get("teacherId") as string}`) : db.collection("teachers").doc();
+      const moved = idx.exists ? null : await formerOwner(p.email, p.name);
+      const ref = idx.exists ? db.doc(`teachers/${idx.get("teacherId") as string}`) : moved?.ref ?? db.collection("teachers").doc();
       const prevSnap = await ref.get();
       const prev = prevSnap.exists ? (prevSnap.data() as TeacherDoc) : null;
       const { roles, homeroomClasses } = mergeTeacherRow(p, prev);
@@ -359,7 +370,7 @@ export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (r
         ref,
         prev,
         name: p.name,
-        email: p.email,
+        email: moved ? prev!.email : p.email,
         roles,
         homeroomClasses,
         phone: p.phone ?? prev?.phone ?? null,

@@ -111,7 +111,7 @@
               <td><span class="badge" :class="s.status === 'active' ? 'ok' : ''">{{ STATUS[s.status] }}</span></td>
               <td>{{ FACE_STATUS_LABEL[s.faceStatus] }}</td>
               <td><span v-if="s.hasNationalId" class="badge ok">✓ มีแล้ว</span><span v-else class="muted small">ยังไม่มี</span></td>
-              <td class="small">{{ s.schoolEmail }}<br />{{ s.personalEmail }}</td>
+              <td class="small"><div v-for="e in [s.schoolEmail, s.personalEmail].filter(Boolean)" :key="e">{{ e }}</div><EmailStatus kind="student" :doc="s" short /></td>
             </tr>
           </tbody>
         </table>
@@ -122,6 +122,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
+import EmailStatus from "../../components/EmailStatus.vue";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, studentsByIds, studentsOfClasses } from "../../lib/data";
 import { arabicDigits, parseClassCells } from "../../lib/classes";

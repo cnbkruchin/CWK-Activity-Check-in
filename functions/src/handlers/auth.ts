@@ -11,6 +11,7 @@ import { arabicDigits, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
 import { usesTempPassword } from "./passwords";
+import { deleteUserIfAny, isVerifyUid } from "../lib/mailUser";
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
@@ -180,7 +181,18 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
     if (!tSnap.exists) fail("not-found", "ไม่พบข้อมูลครู กรุณาติดต่อผู้ดูแลระบบ");
     const t = tSnap.data() as TeacherDoc;
     if (!t.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
+    // ใครก็สมัครบัญชี Firebase ด้วยอีเมลของคนอื่นได้ จึงให้สิทธิ์ครูเฉพาะบัญชีที่ยืนยันอีเมลแล้ว หรือที่ผู้ดูแลระบบสร้างให้
+    if (isVerifyUid(ctx.uid)) {
+      await deleteUserIfAny(ctx.uid);
+      fail("failed-precondition", "กรุณาเข้าสู่ระบบอีกครั้ง");
+    }
+    if (!ctx.emailVerified && !(t.authUids ?? []).includes(ctx.uid)) {
+      fail("permission-denied", "บัญชีนี้ยังไม่ได้ยืนยันว่าเป็นเจ้าของอีเมล กรุณากด “ลืมรหัสผ่าน” แล้วตั้งรหัสผ่านจากลิงก์ในอีเมล");
+    }
     await syncTeacherClaims(teacherId, t, ctx.uid);
+    if (ctx.emailVerified && t.email === email && !(t.verifiedEmails ?? []).includes(email)) {
+      await db.doc(`teachers/${teacherId}`).update({ verifiedEmails: [email], ...(t.emailPending?.address === email ? { emailPending: FieldValue.delete() } : {}) });
+    }
     const newPassword = ctx.provider === "password" && (await usesTempPassword(teacherId, t, ctx.uid));
     return { type: "teacher", roles: t.roles, refresh: true, newPassword };
   }
@@ -191,6 +203,9 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
     if (!sSnap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
     const s = sSnap.data() as StudentDoc;
     if (s.status !== "active") fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูที่ปรึกษา");
+    if (!(s.verifiedEmails ?? []).includes(email)) {
+      await sSnap.ref.update({ verifiedEmails: FieldValue.arrayUnion(email), ...(s.emailPending?.address === email ? { emailPending: FieldValue.delete() } : {}) });
+    }
     const token = await issueStudentToken(studentId, s);
     await deleteTempUser(ctx.uid);
     return { type: "student", token };
@@ -212,9 +227,9 @@ export const linkPersonalEmail = onCall(callOpts(), async (req) => {
   if (s.data.schoolEmail && s.data.schoolEmail === email) fail("already-exists", "อีเมลนี้เป็นอีเมลโรงเรียนของนักเรียนอยู่แล้ว");
   const old = s.data.personalEmail;
   await db.runTransaction(async (tx) => {
-    if (old) tx.delete(db.doc(`emailIndex/${old}`));
+    if (old && old !== s.data.schoolEmail) tx.delete(db.doc(`emailIndex/${old}`));
     tx.set(db.doc(`emailIndex/${email}`), { type: "student", studentId: s.id });
-    tx.update(db.doc(`students/${s.id}`), { personalEmail: email, updatedAt: FieldValue.serverTimestamp() });
+    tx.update(db.doc(`students/${s.id}`), { personalEmail: email, verifiedEmails: FieldValue.arrayUnion(email), emailPending: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
   });
   await writeAudit({
     actorUid: `stu_${s.id}`,
@@ -229,7 +244,7 @@ export const linkPersonalEmail = onCall(callOpts(), async (req) => {
   return { token, message: `ผูก ${email} กับบัญชีนักเรียนเรียบร้อยแล้ว` };
 });
 
-/** นักเรียนยกเลิกการผูก Gmail ส่วนตัว */
+/** นักเรียนลบอีเมลส่วนตัว (เข้าสู่ระบบด้วยอีเมลนั้นไม่ได้อีก) */
 export const unlinkPersonalEmail = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   if (!ctx.sid) fail("permission-denied", "เฉพาะนักเรียนเท่านั้น");
@@ -238,8 +253,8 @@ export const unlinkPersonalEmail = onCall(callOpts(), async (req) => {
   const email = snap.get("personalEmail") as string | undefined;
   if (!email) return { ok: true };
   await db.runTransaction(async (tx) => {
-    tx.delete(db.doc(`emailIndex/${email}`));
+    if (email !== snap.get("schoolEmail")) tx.delete(db.doc(`emailIndex/${email}`));
     tx.update(ref, { personalEmail: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
   });
-  return { ok: true, message: "ยกเลิกการผูก Gmail ส่วนตัวแล้ว" };
+  return { ok: true, message: "ลบอีเมลส่วนตัวแล้ว" };
 });

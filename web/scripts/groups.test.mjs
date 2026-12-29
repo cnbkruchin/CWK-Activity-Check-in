@@ -111,7 +111,7 @@ test("เมนูแต่ละหน้าที่ไม่ปนกัน",
   for (const g of GROUP_IDS.filter((x) => x !== "affairs")) assert.ok(!pathsOf(g, ctx).some((to) => affairsOnly.includes(to)), g);
   assert.deepEqual(pathsOf("advisor", ctx), ["/t", "/t/class/m1-1", "/t/reports", "/t/consent-letter", "/t/devices"]);
   assert.deepEqual(pathsOf("owner"), ["/t/owner", "/t/activities", "/t/reports", "/t/devices"]);
-  assert.deepEqual(pathsOf("executive"), ["/t/overview", "/t/dashboard", "/t/executive", "/t/reports", "/t/activities", "/led", "/t/devices"]);
+  assert.deepEqual(pathsOf("executive"), ["/t/overview", "/t/dashboard", "/t/executive", "/t/reports", "/t/registration", "/t/awards", "/t/activities", "/led", "/t/devices"]);
 });
 
 test("แถบล่างบนมือถือไม่เกิน 4 รายการ และเริ่มที่หน้าแรกของกลุ่ม", () => {

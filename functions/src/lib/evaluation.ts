@@ -60,6 +60,7 @@ export interface EvalAttendance {
   presencePercent?: number | null;
   /** เช็กอินตรงเวลาและเช็กเอาต์ในช่วงเวลา หรืออยู่ครบ 100% */
   full?: boolean;
+  onTime?: boolean;
   flags?: string[];
 }
 
@@ -94,6 +95,8 @@ export interface EvalActivityRow {
   was?: ActivityState;
   presence?: number | null;
   full?: boolean;
+  /** เช็กอินตรงเวลา (มีเฉพาะผู้ที่เช็กอิน) ใช้คิดคะแนนห้องและผู้มีผลงานดีเด่น */
+  onTime?: boolean;
 }
 
 /** sum = รวมชั่วโมงเทียบกับชั่วโมงของชั้นโดยตรง (ภาคเรียนที่ปิดก่อนเวอร์ชัน 1.10.0) · share = คิดตามสัดส่วน */
@@ -176,6 +179,7 @@ export function evaluateStudent(input: EvalInput): EvalResult {
       earned: state === "attended" ? got : 0,
       state,
       remedial: act.isRemedial,
+      ...(att?.checkInAt ? { onTime: att.onTime === true } : {}),
     });
   }
 

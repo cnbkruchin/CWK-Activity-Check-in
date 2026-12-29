@@ -2,6 +2,7 @@ import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import { classLabel } from "./validate";
 import { dateKey, dayRange, round2, weekKey } from "./time";
+import { rebuildAwardScores } from "./awardScores";
 
 export interface ClassCell {
   /** จำนวนที่คาดว่าจะเข้าร่วม */
@@ -45,7 +46,7 @@ export async function activityPerClass(
 }
 
 /**
- * สร้างสรุปภาคเรียน summaries/sem_{semesterId} ให้ Dashboard อ่าน (ไม่ต้องอ่านการเช็กอินทีละแถว)
+ * สร้างสรุปภาคเรียน summaries/sem_{semesterId} ให้ Dashboard อ่าน (ไม่ต้องอ่านการเช็กอินทีละแถว) พร้อมคะแนนห้องและผู้มีผลงานดีเด่น
  */
 export async function rebuildSemesterSummary(semesterId: string): Promise<void> {
   const semSnap = await db.doc(`semesters/${semesterId}`).get();
@@ -77,6 +78,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
 
   const acts = await db.collection("activities").where("semesterId", "==", semesterId).get();
   const activities: Record<string, unknown>[] = [];
+  const held: Parameters<typeof rebuildAwardScores>[3] = [];
   let expected = 0;
   let attended = 0;
   let onTime = 0;
@@ -98,6 +100,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
       cl.onTime = (cl.onTime as number) + cell.o;
     }
     expected += e; attended += at; onTime += o;
+    held.push({ doc, totals: { e, a: at, c } });
     activities.push({
       id: doc.id,
       name: a.name,
@@ -131,6 +134,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
     pointsTotal,
     updatedAt: FieldValue.serverTimestamp(),
   });
+  await rebuildAwardScores(semesterId, semSnap.get("status") === "closed", results, held);
 }
 
 /** สรุปกิจกรรมประจำวัน summaries/day_{YYYY-MM-DD} */

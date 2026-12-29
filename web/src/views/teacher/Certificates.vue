@@ -9,10 +9,11 @@
       <label class="field grow">แบบที่บันทึกไว้
         <select :value="id" :disabled="busy" @change="pick($event.target.value)">
           <option v-if="!id" value="">{{ templates.length ? "แบบใหม่ (ยังไม่บันทึก)" : "แบบมาตรฐาน (ยังไม่บันทึก)" }}</option>
-          <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}{{ t.isDefault ? " (แบบหลัก)" : "" }}</option>
+          <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}{{ isAwardTemplate(t) ? " (รางวัล)" : t.isDefault ? " (แบบหลัก)" : "" }}</option>
         </select>
       </label>
-      <button class="btn sm" type="button" :disabled="busy" @click="createNew">+ แบบใหม่</button>
+      <button class="btn sm" type="button" :disabled="busy" @click="createNew()">+ แบบใหม่</button>
+      <button class="btn sm" type="button" :disabled="busy" @click="createNew(true)">+ แบบรางวัล</button>
       <button v-if="id" class="btn sm" type="button" :disabled="busy" @click="duplicate">ทำสำเนา</button>
       <button v-if="id" class="btn sm danger" type="button" :disabled="busy" @click="remove">ลบแบบนี้</button>
     </section>
@@ -73,16 +74,29 @@
               <button type="button" @click="selected = b.id">{{ blockName(b) }}<span v-if="b.kind === 'logo' && assets && !assets.logo" class="small muted"> (ยังไม่ได้ตั้ง)</span></button>
             </li>
           </ul>
-          <button class="btn sm" type="button" :disabled="tpl.blocks.length >= 20" @click="addBlock">+ เพิ่มข้อความ</button>
+          <div class="row">
+            <button class="btn sm" type="button" :disabled="tpl.blocks.length >= 20" @click="addBlock">+ เพิ่มข้อความ</button>
+            <label v-if="signsReady" class="btn sm" :class="{ disabled: busy || tpl.blocks.length >= 20 || signCount >= 3 }">+ เพิ่มลายเซ็น
+              <input class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="addSign" />
+            </label>
+          </div>
+          <p v-if="signCount" class="small muted">ภาพลายเซ็นเก็บแยกจากแบบ อ่านได้เฉพาะฝ่ายกิจการนักเรียนและผู้ดูแลระบบ ผู้รับรางวัลเห็นบนเกียรติบัตรของตนเท่านั้น</p>
 
           <fieldset v-if="sel" class="stack">
-            <legend>{{ sel.kind === "logo" ? "โลโก้โรงเรียน" : "แก้ไขข้อความที่เลือก" }}</legend>
+            <legend>{{ { logo: "โลโก้โรงเรียน", sign: "ภาพลายเซ็น" }[sel.kind] ?? "แก้ไขข้อความที่เลือก" }}</legend>
             <p v-if="sel.kind === 'logo'" class="small muted">{{ assets?.logo ? "ใช้โลโก้จากหน้าตั้งค่าระบบ" : "ยังไม่ได้ตั้งโลโก้ ผู้ดูแลระบบเพิ่มได้ที่หน้าตั้งค่าระบบ" }}</p>
+            <template v-else-if="sel.kind === 'sign'">
+              <p class="small muted">ลากวางเหนือเส้นลงนาม · ลากจุดด้านขวาเพื่อปรับขนาด</p>
+              <label class="btn sm" :class="{ disabled: busy }">เปลี่ยนภาพลายเซ็น
+                <input class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="changeSign($event, sel.id)" />
+              </label>
+              <p v-if="!signs[sel.id]" class="alert warn small">ยังไม่มีภาพลายเซ็น กรุณาเลือกภาพก่อนบันทึก</p>
+            </template>
             <template v-else>
               <textarea ref="textarea" v-model="sel.text" rows="3" maxlength="600" aria-label="ข้อความ"></textarea>
               <div class="vars">
-                <span class="small muted">แทรกข้อมูลนักเรียน:</span>
-                <button v-for="(tip, k) in VARIABLES" :key="k" type="button" class="chip" :title="tip" @click="insert(k)">{{ k }}</button>
+                <span class="small muted">แทรกข้อมูล{{ award ? "ผู้รับรางวัล" : "นักเรียน" }}:</span>
+                <button v-for="(tip, k) in variables" :key="k" type="button" class="chip" :title="tip" @click="insert(k)">{{ k }}</button>
               </div>
               <div class="grid-3">
                 <label class="field">ขนาดตัวอักษร<input v-model.number="sel.size" type="number" min="6" max="120" /></label>
@@ -94,17 +108,18 @@
             </template>
             <div class="row">
               <button class="btn sm" type="button" @click="centre(sel)">วางกลางหน้า</button>
-              <button v-if="sel.kind === 'text' && tpl.blocks.length > 1" class="btn sm danger" type="button" @click="removeBlock">ลบข้อความนี้</button>
+              <button v-if="sel.kind !== 'logo' && tpl.blocks.length > 1" class="btn sm danger" type="button" @click="removeBlock">{{ sel.kind === "sign" ? "ลบลายเซ็นนี้" : "ลบข้อความนี้" }}</button>
             </div>
           </fieldset>
-          <p v-if="unknown" class="alert warn small">ระบบไม่รู้จัก {{ unknown }} จะพิมพ์ออกมาตามนั้น กรุณาใช้ปุ่มแทรกข้อมูลด้านบน</p>
+          <p v-if="unknown" class="alert warn small">ใช้ {{ unknown }} กับแบบนี้ไม่ได้ จะพิมพ์ออกมาตามนั้น กรุณาใช้ปุ่มแทรกข้อมูลด้านบน</p>
+          <p v-if="award" class="alert info small">แบบนี้ใช้พิมพ์รางวัล เลือกใช้ได้ตอนอนุมัติที่หน้า “คะแนนห้องและรางวัล”</p>
           <label class="check"><input v-model="tpl.thaiDigits" type="checkbox" /> ใช้เลขไทย (๑ ๒ ๓)</label>
         </section>
 
         <section class="card stack">
           <h2>บันทึกแบบ</h2>
           <label class="field">ชื่อแบบ<input v-model="tpl.name" maxlength="80" /></label>
-          <label class="check"><input v-model="makeDefault" type="checkbox" :disabled="savedDefault" /> ใช้เป็นแบบหลักเมื่อพิมพ์เกียรติบัตร</label>
+          <label v-if="!award" class="check"><input v-model="makeDefault" type="checkbox" :disabled="savedDefault" /> ใช้เป็นแบบหลักเมื่อพิมพ์เกียรติบัตร</label>
           <button class="btn primary block" type="button" :disabled="busy || !assets || !dirty" @click="save">{{ busy ? "กำลังบันทึก…" : dirty ? "บันทึกแบบเกียรติบัตร" : "บันทึกแล้ว" }}</button>
           <button class="btn block" type="button" :disabled="busy || !page" @click="testPdf">ดาวน์โหลด PDF ตัวอย่าง 1 ใบ</button>
         </section>
@@ -117,22 +132,27 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import PaperPreview from "../../components/PaperPreview.vue";
-import { BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultTemplate, rotateTemplate, sampleResult, unknownVariables, VARIABLES } from "../../lib/certificate";
-import { certificateAssets, loadTemplates, readFormImage } from "../../lib/paperAssets";
+import { awardData, awardTemplate, BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultTemplate, isAwardTemplate, rotateTemplate, sampleAward, sampleResult, unknownVariables, variablesOf } from "../../lib/certificate";
+import { certificateAssets, loadTemplates, readFormImage, readSignature } from "../../lib/paperAssets";
+import { awardsReady as signsReady } from "../../lib/awardFiles";
 import { A4 } from "../../lib/paper";
 import { activeSemester } from "../../lib/semester";
 import { call, errorText } from "../../lib/api";
 import { state } from "../../lib/state";
+import { dateKey } from "../../lib/time";
 import { confirmBox } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 
-const NAMES = { logo: "โลโก้โรงเรียน", school: "ชื่อโรงเรียน", lead: "คำขึ้นต้น", name: "ชื่อนักเรียน", class: "ชั้นเรียน", body: "ข้อความผลงาน", date: "วันที่มอบ", sign1: "ผู้ลงนามคนที่ 1", sign2: "ผู้ลงนามคนที่ 2" };
+const NAMES = { logo: "โลโก้โรงเรียน", school: "ชื่อโรงเรียน", lead: "คำขึ้นต้น", name: "ชื่อนักเรียน", class: "ชั้นเรียน", body: "ข้อความผลงาน", date: "วันที่มอบ", sign1: "ผู้ลงนามคนที่ 1", sign2: "ผู้ลงนามคนที่ 2", award: "ชื่อรางวัล", certno: "เลขที่เกียรติบัตร" };
+const AWARD_NAMES = { name: "ชื่อผู้รับรางวัล", class: "ชั้นหรือตำแหน่ง", body: "ข้อความท้ายรางวัล" };
 
 const templates = ref([]);
 const id = ref("");
 const tpl = ref(null);
 const image = shallowRef(null); // ภาพฟอร์มของโรงเรียน { src, w, h, lowRes }
 const newImage = ref(false); // เปลี่ยนภาพแล้วยังไม่บันทึก
+const signs = shallowRef({}); // ภาพลายเซ็น { รหัสรายการ: { src, w, h } }
+const newSigns = ref([]); // รหัสรายการที่เปลี่ยนภาพแล้วยังไม่บันทึก
 const assets = shallowRef(null);
 const selected = ref("name");
 const longName = ref(false);
@@ -146,13 +166,16 @@ const textarea = ref(null);
 const snapped = ref(false);
 
 const savedDefault = computed(() => !!templates.value.find((t) => t.id === id.value)?.isDefault || !templates.value.length);
-const snapshot = () => JSON.stringify([tpl.value, makeDefault.value, newImage.value]);
+const snapshot = () => JSON.stringify([tpl.value, makeDefault.value, newImage.value, newSigns.value]);
 const dirty = computed(() => !!tpl.value && (!id.value || snapshot() !== saved.value));
 const touched = computed(() => !!tpl.value && snapshot() !== saved.value);
 const sel = computed(() => tpl.value?.blocks.find((b) => b.id === selected.value));
 const unknown = computed(() => (tpl.value ? unknownVariables(tpl.value).map((u) => `{${u}}`).join(" ") : ""));
-const data = computed(() => certificateData(sampleResult(longName.value), semester.value ?? { label: "ภาคเรียนที่ 2 ปีการศึกษา 2569" }, Date.now(), state.publicSettings.schoolName));
-const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value }) : null));
+const award = computed(() => !!tpl.value && isAwardTemplate(tpl.value));
+const variables = computed(() => (tpl.value ? variablesOf(tpl.value) : {}));
+const signCount = computed(() => tpl.value?.blocks.filter((b) => b.kind === "sign").length ?? 0);
+const data = computed(() => award.value ? awardData({ ...sampleAward(longName.value), semesterLabel: semester.value?.label ?? sampleAward().semesterLabel, date: dateKey() }, state.publicSettings.schoolName) : certificateData(sampleResult(longName.value), semester.value ?? { label: "ภาคเรียนที่ 2 ปีการศึกษา 2569" }, Date.now(), state.publicSettings.schoolName));
+const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value, signs: signs.value }) : null));
 // ระหว่างพิมพ์ตัวเลขในช่อง ค่าอาจว่างชั่วคราว
 const drawable = computed(() => ({ ...tpl.value, blocks: tpl.value.blocks.map((b) => ({ ...b, size: Math.min(120, Math.max(6, Number(b.size) || 6)) })) }));
 const ratioDiffers = computed(() => {
@@ -161,18 +184,20 @@ const ratioDiffers = computed(() => {
   return Math.abs(image.value.w / image.value.h / (p.w / p.h) - 1) > 0.02;
 });
 
-const blockName = (b) => NAMES[b.id] ?? (b.text.split("\n")[0].slice(0, 40) || "ข้อความ");
+const blockName = (b) => (b.kind === "sign" ? `ภาพลายเซ็น ${tpl.value.blocks.filter((x) => x.kind === "sign").indexOf(b) + 1}` : null) ?? (award.value ? AWARD_NAMES[b.id] : undefined) ?? NAMES[b.id] ?? (b.text.split("\n")[0].slice(0, 40) || "ข้อความ");
 const thumbs = {};
 const thumb = (key) => (thumbs[`${key}${tpl.value.orientation}`] ??= `data:image/svg+xml;charset=utf-8,${encodeURIComponent(builtinForm(key, tpl.value.orientation))}`);
 const leaveOk = async () => !touched.value || confirmBox("การแก้ไขแบบเกียรติบัตรยังไม่ได้บันทึก", { title: "ออกโดยไม่บันทึก?", okText: "ทิ้งการแก้ไข", danger: true });
 
-function open(t, { templateId = "", img = null, isNewImage = false } = {}) {
+function open(t, { templateId = "", img = null, isNewImage = false, sign = {}, newSign = [] } = {}) {
   id.value = templateId;
   const { name, orientation, background, thaiDigits, blocks } = JSON.parse(JSON.stringify(t));
   tpl.value = { name, orientation, background, thaiDigits, blocks };
   image.value = img;
   newImage.value = isNewImage;
-  makeDefault.value = templateId ? !!t.isDefault : !templates.value.length;
+  signs.value = { ...sign };
+  newSigns.value = newSign;
+  makeDefault.value = templateId ? !!t.isDefault : !templates.value.length && !isAwardTemplate(tpl.value);
   selected.value = blocks.find((b) => b.id === "name")?.id ?? blocks[0].id;
   saved.value = snapshot();
 }
@@ -184,7 +209,7 @@ async function show(templateId) {
   try {
     const a = await certificateAssets(t ?? defaultTemplate());
     assets.value = a;
-    open(t ?? defaultTemplate(), { templateId: t?.id ?? "", img: a.image });
+    open(t ?? defaultTemplate(), { templateId: t?.id ?? "", img: a.image, sign: a.signs });
   } catch (e) {
     // ภาพฟอร์มหาย: ยังเปิดแบบให้แก้และอัปโหลดภาพใหม่ได้
     if (t) {
@@ -216,11 +241,11 @@ const uniqueName = (base) => {
   while (templates.value.some((t) => t.name === name)) name = `${base} (${n++})`;
   return name;
 };
-async function createNew() {
-  if (await leaveOk()) open({ ...defaultTemplate(), name: uniqueName("แบบใหม่") });
+async function createNew(forAward = false) {
+  if (await leaveOk()) open({ ...(forAward ? awardTemplate() : defaultTemplate()), name: uniqueName(forAward ? "แบบรางวัล" : "แบบใหม่") });
 }
 async function duplicate() {
-  if (await leaveOk()) open({ ...tpl.value, name: uniqueName(`${tpl.value.name} สำเนา`) }, { img: image.value, isNewImage: !!image.value });
+  if (await leaveOk()) open({ ...tpl.value, name: uniqueName(`${tpl.value.name} สำเนา`) }, { img: image.value, isNewImage: !!image.value, sign: signs.value, newSign: Object.keys(signs.value) });
 }
 
 async function remove() {
@@ -238,6 +263,12 @@ async function remove() {
 }
 
 async function save() {
+  const missing = tpl.value.blocks.find((b) => b.kind === "sign" && !signs.value[b.id]);
+  if (missing) {
+    selected.value = missing.id;
+    return toast("ยังไม่ได้เลือกภาพลายเซ็น กรุณาเลือกภาพ หรือลบรายการลายเซ็นนั้น", "bad");
+  }
+  const sendSigns = newSigns.value.filter((k) => tpl.value.blocks.some((b) => b.id === k));
   busy.value = true;
   try {
     const useImage = tpl.value.background.kind === "image";
@@ -246,10 +277,12 @@ async function save() {
       template: tpl.value,
       isDefault: makeDefault.value,
       ...(useImage && newImage.value ? { image: image.value.src } : {}),
+      ...(sendSigns.length ? { signs: Object.fromEntries(sendSigns.map((k) => [k, signs.value[k].src])) } : {}),
     });
     id.value = r.id;
     makeDefault.value = r.isDefault;
     newImage.value = !!image.value && !useImage; // เปลี่ยนไปใช้ฟอร์มสำเร็จรูปแล้ว ภาพเดิมถูกลบจากระบบ
+    newSigns.value = [];
     saved.value = snapshot();
     templates.value = await loadTemplates();
     toast("บันทึกแบบเกียรติบัตรแล้ว", "ok");
@@ -308,6 +341,42 @@ function addBlock() {
   const newId = `t${Date.now().toString(36)}`;
   tpl.value.blocks.push({ id: newId, kind: "text", text: "ข้อความใหม่", x: p.w / 4, y: p.h / 2, w: p.w / 2, size: 20, bold: false, fit: false, color: "#2b2233", align: "center", visible: true });
   selected.value = newId;
+}
+async function pickSign(ev) {
+  const file = ev.target.files?.[0];
+  ev.target.value = "";
+  if (!file) return null;
+  busy.value = true;
+  try {
+    return await readSignature(file);
+  } catch (e) {
+    toast(errorText(e), "bad", 7000);
+    return null;
+  } finally {
+    busy.value = false;
+  }
+}
+function setSign(k, img) {
+  signs.value = { ...signs.value, [k]: img };
+  if (!newSigns.value.includes(k)) newSigns.value.push(k);
+}
+async function addSign(ev) {
+  const img = await pickSign(ev);
+  if (!img) return;
+  const p = A4[tpl.value.orientation];
+  const newId = `g${Date.now().toString(36)}`;
+  // วางเหนือเส้นลงนามที่ยังไม่มีลายเซ็นก่อน
+  const line = tpl.value.blocks.filter((b) => /^sign\d$/.test(b.id) && b.visible)[signCount.value];
+  const w = Math.round(Math.min(130, (46 * img.w) / img.h));
+  const h = (w * img.h) / img.w;
+  const at = line ? { x: line.x + (line.w - w) / 2, y: line.y - h + 14 } : { x: (p.w - w) / 2, y: p.h * 0.7 };
+  tpl.value.blocks.push({ id: newId, kind: "sign", text: "", x: Math.round(at.x), y: Math.round(at.y), w, size: 20, bold: false, fit: false, color: "#2b2233", align: "center", visible: true });
+  setSign(newId, img);
+  selected.value = newId;
+}
+async function changeSign(ev, k) {
+  const img = await pickSign(ev);
+  if (img) setSign(k, img);
 }
 function removeBlock() {
   tpl.value.blocks = tpl.value.blocks.filter((b) => b.id !== selected.value);

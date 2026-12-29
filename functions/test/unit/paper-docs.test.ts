@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_EMBLEM_CHARS, MAX_IMAGE_CHARS, validateCertificateTemplate, validateConsentLetter, validateEmblem, validateFormImage } from "../../src/lib/paperDocs";
+import { MAX_EMBLEM_CHARS, MAX_IMAGE_CHARS, mergeSigns, validateCertificateTemplate, validateConsentLetter, validateEmblem, validateFormImage } from "../../src/lib/paperDocs";
 
 const block = (o = {}) => ({ id: "name", kind: "text", text: "{ชื่อ}", x: 100, y: 200, w: 600, size: 46, bold: true, fit: true, color: "#5b2a86", align: "center", visible: true, ...o });
 const template = (o = {}) => ({ name: "แบบมาตรฐาน", orientation: "landscape", background: { kind: "builtin", key: "gold", fit: "stretch" }, thaiDigits: true, blocks: [block()], ...o });
@@ -21,6 +21,19 @@ describe("แบบเกียรติบัตร", () => {
     expect(() => validateCertificateTemplate(template({ blocks: [block({ color: "red;}" })] }))).toThrow(/สีของ/);
     expect(() => validateCertificateTemplate(template({ background: { kind: "builtin", key: "other", fit: "stretch" } }))).toThrow(/ภาพฟอร์มสำเร็จรูป/);
     expect(() => validateCertificateTemplate(template({ name: " " }))).toThrow(/ชื่อแบบเกียรติบัตร/);
+  });
+});
+
+describe("ลายเซ็นบนเกียรติบัตร", () => {
+  const blocks = validateCertificateTemplate(template({ blocks: [block(), block({ id: "s1", kind: "sign" }), block({ id: "s2", kind: "sign" })] })).blocks;
+  it("ภาพใหม่ทับภาพเดิม · ไม่ส่งมา = ใช้ภาพเดิม · รายการที่ลบแล้วไม่เก็บภาพไว้", () => {
+    expect(mergeSigns(blocks, { s1: PNG, name: PNG }, { s1: "old", s2: JPG, gone: JPG })).toEqual({ s1: PNG, s2: JPG });
+    expect(mergeSigns([blocks[0]], undefined, { s1: PNG })).toEqual({});
+  });
+  it("ทุกรายการต้องมีภาพ และเป็น JPG/PNG จริง · ไม่เกิน 3 ภาพ", () => {
+    expect(() => mergeSigns(blocks, { s1: PNG }, {})).toThrow(/ภาพลายเซ็น/);
+    expect(() => mergeSigns(blocks, { s1: "data:image/svg+xml;base64,PHN2Zz4=" }, { s2: PNG })).toThrow(/JPG หรือ PNG/);
+    expect(() => validateCertificateTemplate(template({ blocks: [1, 2, 3, 4].map((n) => block({ id: `s${n}`, kind: "sign" })) }))).toThrow(/ไม่เกิน 3 ภาพ/);
   });
 });
 

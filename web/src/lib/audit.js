@@ -13,5 +13,6 @@ export const AUDIT_LABEL = {
   create_certificate: "สร้างแบบเกียรติบัตร", update_certificate: "แก้ไขแบบเกียรติบัตร", delete_certificate: "ลบแบบเกียรติบัตร", save_consent_letter: "แก้ไขหนังสือขออนุญาตผู้ปกครอง",
   export_behavior_scores: "ส่งออกคะแนนพฤติกรรม", link_personal_email: "ผูก Gmail", verify_email: "ยืนยันอีเมล", bootstrap_admin: "สร้างผู้ดูแลระบบคนแรก",
   import_teachers: "นำเข้าครู", reset_teacher_passwords: "รีเซ็ตรหัสผ่านครู", set_class_advisors: "กำหนดครูที่ปรึกษา", create_student_group: "สร้างกลุ่มนักเรียน", update_student_group: "แก้ไขกลุ่มนักเรียน", delete_student_group: "ลบกลุ่มนักเรียน",
+  save_award_rules: "แก้เกณฑ์ให้คะแนนและรางวัล", approve_award: "อนุมัติรางวัล", revoke_award: "ยกเลิกรางวัล", set_award_certificate: "เปลี่ยนแบบเกียรติบัตรรางวัล",
   pair_kiosk: "จับคู่ iPad", new_kiosk_pairing_code: "ออกรหัสจับคู่ iPad", reactivate_kiosk: "เปิดใช้ iPad เดิม",
 };

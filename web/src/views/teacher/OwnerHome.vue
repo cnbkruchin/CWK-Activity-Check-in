@@ -10,6 +10,7 @@
 
     <p v-if="mine && !mine.length" class="alert info">ยังไม่มีกิจกรรมที่กำหนดให้คุณเป็นผู้รับผิดชอบ เมื่อฝ่ายกิจการนักเรียนกำหนดให้แล้ว กิจกรรมจะแสดงที่หน้านี้</p>
 
+    <MyAwards />
     <TodayActivities :list="today" />
 
     <div class="cols">
@@ -58,6 +59,7 @@ import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
 import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
+import MyAwards from "../../components/MyAwards.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 
 const semester = ref(null);

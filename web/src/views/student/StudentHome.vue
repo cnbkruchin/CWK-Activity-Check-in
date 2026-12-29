@@ -19,6 +19,8 @@
       <RouterLink v-else class="btn ok xl block" :to="`/s/checkin/${a.id}?kind=out`">เช็กเอาต์</RouterLink>
     </section>
 
+    <MyAwards />
+
     <section v-if="result" class="card">
       <div class="row between">
         <h2>ชั่วโมงสาธารณประโยชน์ {{ semester?.label }}</h2>
@@ -40,6 +42,8 @@
         <li v-for="r in result.reasons" :key="r.code"><strong>{{ r.code }}</strong> {{ r.text }}</li>
       </ul>
     </section>
+
+    <RoomScore v-if="semester && state.claims.classId" :key="state.claims.classId" :class-id="state.claims.classId" :semester-id="semester.id" list />
 
     <h2>กิจกรรมวันนี้และที่กำลังจะมาถึง</h2>
     <div v-if="loading" class="card"><div class="skeleton"></div></div>
@@ -97,6 +101,8 @@ import { STATUS_CLASS } from "../../lib/labels";
 import { fmtNum, serverNow, thaiDateShort, thaiTime, thaiWeekday, toMs } from "../../lib/time";
 import { checkInState, checkOutState, windowTimes } from "../../lib/windows";
 import InstallHint from "../../components/InstallHint.vue";
+import MyAwards from "../../components/MyAwards.vue";
+import RoomScore from "../../components/RoomScore.vue";
 
 const router = useRouter();
 const student = computed(() => state.student);
@@ -196,7 +202,7 @@ async function load() {
 
 onMounted(load);
 // ผู้ดูแลระบบย้ายห้องระหว่างใช้งาน → โหลดกิจกรรมของห้องใหม่
-watch(() => state.claims.classId, load);
+watch(() => state.claims.classId, (c) => c && load()); // ออกจากระบบแล้วไม่มีห้อง ไม่ต้องโหลด
 </script>
 
 <style scoped>

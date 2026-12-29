@@ -228,11 +228,33 @@
 | orientation | `landscape` / `portrait` | แนวกระดาษ A4 |
 | background | `{kind: builtin/image, key, fit: stretch/contain}` | ฟอร์มสำเร็จรูป (`gold`, `royal`, `wave`, `simple`, `none`) หรือภาพของโรงเรียน |
 | thaiDigits | boolean | ใช้เลขไทย |
-| blocks[] | `{id, kind: text/logo, text, x, y, w, size, bold, fit, color, align, visible}` 1–20 รายการ | ข้อความ/โลโก้ ตำแหน่งเป็นพอยท์จากมุมซ้ายบนของ A4 · `fit` = ย่อให้พอดีบรรทัดเดียว |
+| blocks[] | `{id, kind: text/logo/sign, text, x, y, w, size, bold, fit, color, align, visible}` 1–20 รายการ | ข้อความ/โลโก้ ตำแหน่งเป็นพอยท์จากมุมซ้ายบนของ A4 · `fit` = ย่อให้พอดีบรรทัดเดียว |
 | createdBy, createdAt, updatedBy, updatedAt | | |
 
 ### `certificateImages/{id}` — ภาพฟอร์มของแบบเดียวกัน
 `data` (data URL ของ JPEG/PNG ไม่เกิน 1,000,000 ตัวอักษร ยกเว้นการทำดัชนี), `updatedAt` · แยกเก็บเพื่อให้โหลดรายการแบบได้เร็ว · ลบอัตโนมัติเมื่อลบแบบหรือเปลี่ยนไปใช้ฟอร์มสำเร็จรูป
+
+### `certificateSigns/{id}` — ภาพลายเซ็นของแบบเดียวกัน (อ่านได้เฉพาะฝ่ายกิจการฯ และผู้ดูแลระบบ)
+`signs` = `{รหัสรายการ: data URL}` ไม่เกิน 3 ภาพ (ยกเว้นการทำดัชนี), `updatedAt` · ผู้รับรางวัลได้ภาพผ่าน `getAwardCertificate` เฉพาะรางวัลที่อนุมัติแล้วของตน
+
+### `settings/awards` — เกณฑ์คะแนนห้องและรางวัล (CF: `saveAwardRules`)
+`minActivities`, `steadyPercent`, `minScore`, `weights.{room,student,advisor,organizer}` (แต่ละประเภทรวมได้ 100), `quota.{ประเภท} = {scope: class/grade/school, count}`, `titles.{ประเภท}`, `updatedAt`, `updatedBy` · ยังไม่เคยบันทึก = ใช้ค่าเริ่มต้นใน `functions/src/lib/awards.ts`
+
+### `awardScores/{semesterId}_{rooms|teachers|m1…m6}` (CF) — คะแนนและการเสนอชื่อ
+คำนวณใหม่พร้อมสรุปภาคเรียน (ทุกคืน เมื่อปิดกิจกรรม ประมวลผล หรือ `refreshAwardScores`) · `rooms` = ทุกห้อง, `m1`…`m6` = นักเรียนของระดับชั้น (`rows[]`), `teachers` = `advisor[]` และ `organizer[]`
+
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| semesterId, finalized, activities, updatedAt, rules | ภาคเรียน ปิดภาคแล้วหรือไม่ จำนวนกิจกรรมที่ใช้คิด และเกณฑ์ที่ใช้คิดคะแนนชุดนี้ |
+| แถว: id, name, score, parts | คะแนน 0–100 และร้อยละของแต่ละข้อ (`null` = ยังไม่มีข้อมูล ไม่นำมาคิด) |
+| แถว: rank, gradeRank, classRank | อันดับทั้งโรงเรียน ในระดับชั้น ในห้อง (คะแนนเท่ากันได้อันดับเดียวกัน) |
+| แถว: proposed, out | ระบบเสนอชื่อหรือไม่ · เหตุที่ไม่เสนอ `few`/`fraud`/`hours`/`low` |
+
+### `awards/{semesterId}_{kind}_{targetId}` (CF: `approveAwards`, `revokeAward`, `setAwardCertificate`) — รางวัลที่อนุมัติแล้ว
+`kind` (`room`/`student`/`advisor`/`organizer`), `title`, `targetId`, `name`, `studentId`, `teacherId`, `classId`, `number`, `rooms[]`, `advisors[]`, `position`, `department` (ข้อมูลผู้รับ ณ วันที่อนุมัติ), `semesterId`, `semesterLabel`, `score`, `rank`, `parts`, `proposed`, `note` (เหตุผลเมื่อระบบไม่ได้เสนอ), `certNo`, `templateId` (ว่าง = แบบรางวัลมาตรฐาน), `date`, `approvedBy`, `approvedByName`, `approvedAt` · ยกเลิกรางวัล = ลบเอกสาร ข้อมูลเดิมอยู่ใน `auditLogs`
+
+### `counters/awardCert_{ปีการศึกษา}` (CF เท่านั้น)
+`n` = เลขที่เกียรติบัตรล่าสุดของปีนั้น ไม่ใช้เลขซ้ำแม้ยกเลิกรางวัล
 
 ### `faceProfiles/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ความหมาย |

@@ -13,6 +13,19 @@ export const VARIABLES = {
   วันที่: "วันที่มอบ เช่น 27 ธันวาคม พ.ศ. 2569",
   โรงเรียน: "ชื่อโรงเรียน",
 };
+/** ใช้ได้เฉพาะเกียรติบัตรรางวัล (แบบที่มี {รางวัล}) */
+export const AWARD_VARIABLES = {
+  รางวัล: "ชื่อรางวัล เช่น นักเรียนดีเด่นด้านกิจกรรม",
+  ตำแหน่ง: "ชั้นของนักเรียน หรือตำแหน่งของครู เช่น นักเรียนชั้นมัธยมศึกษาปีที่ 1/3",
+  คะแนน: "คะแนนที่ได้รับการคัดเลือก (เต็ม 100)",
+  เลขที่เกียรติบัตร: "เลขที่ที่ระบบออกให้ เช่น 12/2569",
+};
+/** แบบที่ใช้พิมพ์รางวัล = มีชื่อรางวัลอยู่ในข้อความที่แสดง */
+export const isAwardTemplate = (t) => t.blocks.some((b) => b.visible && /\{\s*รางวัล\s*\}/.test(b.text ?? ""));
+export const variablesOf = (t) => {
+  if (!isAwardTemplate(t)) return VARIABLES;
+  return { ...Object.fromEntries(Object.entries(VARIABLES).filter(([k]) => k !== "ชั่วโมง")), ...AWARD_VARIABLES };
+};
 
 export const BACKGROUNDS = { gold: "กรอบทอง", royal: "ม่วง-ทอง", wave: "โค้งคลื่น", simple: "เรียบ", none: "กระดาษขาว" };
 
@@ -105,6 +118,27 @@ export function defaultBlocks(orientation = "landscape") {
   ].map((b) => ({ ...b, x: Math.round(b.x * 100) / 100, w: Math.round(b.w * 100) / 100, y: Math.min(b.y, h) }));
 }
 
+/** แบบรางวัลมาตรฐาน: ใช้เมื่อฝ่ายกิจการนักเรียนยังไม่ได้ออกแบบเอง */
+export function awardBlocks() {
+  const { w } = A4.landscape;
+  const body = { x: 110, w: w - 220 };
+  const base = Object.fromEntries(defaultBlocks("landscape").map((b) => [b.id, b]));
+  return [
+    base.logo,
+    block("certno", "เลขที่ {เลขที่เกียรติบัตร}", 60, 16, { x: 590, w: 180, align: "right" }),
+    base.school,
+    base.lead,
+    base.name,
+    block("class", "{ตำแหน่ง}", 262, 22, { ...body, fit: true }),
+    block("award", "ได้รับรางวัล{รางวัล}", 296, 30, { ...body, bold: true, fit: true, color: "#8a5a00" }),
+    block("body", "ประจำ{ภาคเรียน}\nขอให้รักษาคุณงามความดีนี้ไว้ และเป็นแบบอย่างที่ดีสืบไป", 342, 20, body),
+    { ...base.date, y: 404 },
+    { ...base.sign1, y: 456 },
+    { ...base.sign2, y: 456 },
+  ];
+}
+export const awardTemplate = () => ({ name: "แบบรางวัลมาตรฐาน", orientation: "landscape", background: { kind: "builtin", key: "royal", fit: "stretch" }, thaiDigits: true, blocks: awardBlocks() });
+
 export const defaultTemplate = () => ({
   name: "แบบมาตรฐาน",
   orientation: "landscape",
@@ -123,7 +157,7 @@ export function rotateTemplate(t, orientation) {
     ...t,
     orientation,
     blocks: t.blocks.map((x) => {
-      const w = x.kind === "logo" ? x.w : x.w * (b.w / a.w);
+      const w = x.kind === "text" ? x.w * (b.w / a.w) : x.w;
       const centre = (x.x + x.w / 2) * (b.w / a.w);
       return { ...x, w: r(w), x: r(Math.max(0, centre - w / 2)), y: r(x.y * (b.h / a.h)) };
     }),
@@ -144,19 +178,47 @@ export function certificateData(result, semester, date, schoolName) {
   };
 }
 
+/** ข้อความบนเกียรติบัตรรางวัล จากข้อมูลที่บันทึกไว้ ณ วันที่อนุมัติ */
+export function awardData(a, schoolName) {
+  const cls = a.classId ? classLabelFull(a.classId) : "";
+  const rooms = (a.rooms ?? []).map((c) => classLabelFull(c));
+  const role = {
+    student: `นักเรียนชั้น${cls}`,
+    room: a.advisors?.length ? `ครูที่ปรึกษา ${a.advisors.map(formalName).join(" และ ")}` : "",
+    advisor: rooms.length ? `ครูที่ปรึกษาชั้น${rooms.join(" และ ")}` : "ครูที่ปรึกษา",
+    organizer: [a.position || "ครู", a.department].filter(Boolean).join(" "),
+  };
+  return {
+    ชื่อ: a.kind === "room" ? `นักเรียนชั้น${cls}` : formalName(a.name),
+    ชั้น: cls || rooms.join(" และ "),
+    เลขที่: String(a.number ?? ""),
+    ภาคเรียน: a.semesterLabel ?? "",
+    วันที่: thaiDateFormal(`${a.date}T05:00:00Z`, { withEra: true }),
+    โรงเรียน: schoolName,
+    รางวัล: a.title,
+    ตำแหน่ง: role[a.kind] ?? "",
+    คะแนน: fmtNum(a.score),
+    เลขที่เกียรติบัตร: a.certNo ?? "",
+  };
+}
+
+export const sampleAward = (long = false) => ({
+  kind: "student", title: "นักเรียนดีเด่นด้านกิจกรรม", name: sampleResult(long).studentName, classId: "m1-3", number: 12, semesterLabel: "ภาคเรียนที่ 2 ปีการศึกษา 2569", score: 96.5, certNo: "12/2569",
+});
+
 export const sampleResult = (long = false) => ({ studentName: long ? "เด็กหญิงกมลวรรณพรรษา ศรีสุวรรณรุ่งเรืองกิจเจริญ" : "เด็กหญิงตัวอย่าง รักเรียน", classId: "m1-3", number: 12, awardedHours: 2.7 });
 
 export const fillText = (text, data) => String(text).replace(/\{([^{}]+)\}/g, (m, k) => data[k.trim()] ?? m);
 
 /** ตัวแปรในวงเล็บปีกกาที่ระบบไม่รู้จัก (พิมพ์ผิด) */
-export const unknownVariables = (t) => [...new Set(t.blocks.flatMap((b) => [...String(b.text).matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim())).filter((k) => !(k in VARIABLES)))];
+export const unknownVariables = (t) => [...new Set(t.blocks.flatMap((b) => [...String(b.text).matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim())).filter((k) => !(k in variablesOf(t))))];
 
 /**
  * สร้างหน้าเกียรติบัตร 1 ใบ
- * assets: { measure, image: ภาพฟอร์ม { src, w, h } | null, logo: { src, w, h } | null }
+ * assets: { measure, image: ภาพฟอร์ม { src, w, h } | null, logo: { src, w, h } | null, signs: { รหัสรายการ: { src, w, h } } }
  * boxes: กรอบของแต่ละรายการ ใช้ลากวางในหน้าออกแบบ
  */
-export function buildCertificate(t, data, { measure, image, logo }) {
+export function buildCertificate(t, data, { measure, image, logo, signs = {} }) {
   const { w, h } = A4[t.orientation];
   const items = [];
   const boxes = {};
@@ -176,6 +238,13 @@ export function buildCertificate(t, data, { measure, image, logo }) {
       const lh = logo ? (b.w * logo.h) / logo.w : b.w;
       if (logo) items.push({ k: "image", src: logo.src, x: b.x, y: b.y, w: b.w, h: lh, block: b.id });
       boxes[b.id] = { x: b.x, y: b.y, w: b.w, h: lh };
+      continue;
+    }
+    if (b.kind === "sign") {
+      const img = signs[b.id];
+      const sh = img ? (b.w * img.h) / img.w : b.w * 0.4;
+      if (img) items.push({ k: "image", src: img.src, x: b.x, y: b.y, w: b.w, h: sh, block: b.id });
+      boxes[b.id] = { x: b.x, y: b.y, w: b.w, h: sh };
       continue;
     }
     let text = fillText(b.text, data);

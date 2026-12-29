@@ -461,6 +461,8 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
       await db.doc(`studentSecrets/${sid}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
       Object.assign(patch, { faceStatus: "none", boundDeviceId: null, hasNationalId: false, "consent.withdrawnAt": FieldValue.serverTimestamp() });
     }
+    // กลับเข้าเรียน: ข้อมูลใบหน้าถูกลบไปแล้วตอนออก จึงถามความยินยอมใหม่ (ไม่นับว่านักเรียนเป็นผู้ถอนความยินยอม)
+    if (status === "active" && (s.status === "graduated" || s.status === "transferred")) patch.consent = null;
     if (status !== "active") {
       await rtdb.ref(`presence/${studentUid(sid)}`).remove();
       await auth.revokeRefreshTokens(studentUid(sid)).catch(() => undefined);

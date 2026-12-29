@@ -1,22 +1,12 @@
 // ทดสอบเกียรติบัตรและหนังสือขออนุญาตผู้ปกครอง โดยวัดตัวอักษรจากฟอนต์จริง (รันด้วย node --test)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { A4, CM, thaiDigits } from "../src/lib/paper.js";
 import { BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultBlocks, defaultTemplate, fillText, rotateTemplate, sampleResult, unknownVariables } from "../src/lib/certificate.js";
 import { formalName } from "../src/lib/labels.js";
+import { measure } from "./measure.mjs";
 import { buildConsentLetter, DEFAULT_LETTER, parseConsentText, SIGN } from "../src/lib/consentLetter.js";
 
-const fontkit = createRequire(import.meta.url)("fontkit");
-const font = (f) => fontkit.create(readFileSync(new URL(`../../functions/assets/fonts/THSarabunNew-${f}.ttf`, import.meta.url)));
-const [regular, bold] = [font("Regular"), font("Bold")];
-const cache = new Map();
-export const measure = (t, size, b) => {
-  const k = (b ? "1" : "0") + t;
-  if (!cache.has(k)) cache.set(k, (b ? bold : regular).layout(t).advanceWidth / 1000);
-  return cache.get(k) * size;
-};
 const right = (it) => it.x + measure(it.t, it.size, it.bold);
 const texts = (page) => page.items.filter((i) => i.k === "text");
 const joined = (page) => texts(page).map((i) => i.t).join("").replace(/\s/g, "");

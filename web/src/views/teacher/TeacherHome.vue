@@ -25,9 +25,13 @@
           <p class="small muted">อัตราเข้าร่วม {{ fmtNum(stats(c).rate ?? 0) }}% · คะแนนรวม {{ (stats(c).points ?? 0).toLocaleString("th-TH") }}</p>
         </template>
         <p v-else class="small muted">ยังไม่มีผลสรุปของภาคเรียนนี้</p>
+        <RoomScore v-if="semester" :class-id="c" :semester-id="semester.id" />
       </RouterLink>
     </section>
     <p v-if="summary && classes.length" class="small muted asof">ผลสรุป ณ {{ thaiDateTime(summary.updatedAt) }}</p>
+
+    <MyAwards />
+    <MyAwards v-if="classes.length" title="รางวัลของห้องและนักเรียนในห้อง" :classes="classes" />
 
     <div class="cols">
       <WorkList v-if="classes.length" title="งานที่ต้องทำ" :items="todo" :loading="loadingTodo" />
@@ -45,12 +49,15 @@ import { canSwitchTo, myClasses, ownsActivity, state } from "../../lib/state";
 import { classLabel } from "../../lib/labels";
 import { fmtNum, thaiDateTime, thaiWeekday } from "../../lib/time";
 import { activeSemester } from "../../lib/semester";
-import { activitiesToday, semesterSummary } from "../../lib/data";
+import { activitiesToday, semesterSummary, studentsOfClasses } from "../../lib/data";
+import { regTally } from "../../lib/registration";
 import { countOf } from "../../lib/work";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
 import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
+import MyAwards from "../../components/MyAwards.vue";
+import RoomScore from "../../components/RoomScore.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";
 
@@ -78,6 +85,7 @@ const todo = computed(() =>
     const note = classes.value.length > 1 ? `ห้อง ${classLabel(c)}` : "";
     const watchlist = stats(c) ? (stats(c).at_risk ?? 0) + (stats(c).fail ?? 0) : 0;
     return [
+      { key: `n${c}`, label: "ยังไม่ลงทะเบียนใบหน้า", icon: "student", tone: "warn", to: `/t/class/${c}?tab=register`, count: p.follow ?? 0, note: [note, "รวมผู้ที่ไม่อนุมัติและต้องส่งใหม่"].filter(Boolean).join(" · ") },
       { key: `f${c}`, label: "ใบหน้ารออนุมัติ", icon: "face", to: `/t/class/${c}?tab=faces`, count: p.faces ?? 0, note },
       { key: `l${c}`, label: "ใบลารออนุมัติ", icon: "letter", to: `/t/class/${c}?tab=leaves`, count: p.leaves ?? 0, note },
       { key: `d${c}`, label: "คำขอย้ายเครื่อง", icon: "device", to: `/t/class/${c}?tab=devices`, count: p.devices ?? 0, note },
@@ -92,12 +100,9 @@ async function loadClasses(list) {
   await Promise.all(
     list.map(async (c) => {
       const cls = where("classId", "==", c);
-      const [faces, leaves, devices] = await Promise.all([
-        countOf("students", cls, where("faceStatus", "==", "pending")),
-        countOf("leaves", cls, wait),
-        countOf("deviceRequests", cls, wait),
-      ]);
-      pending[c] = { faces, leaves, devices };
+      const [students, leaves, devices] = await Promise.all([studentsOfClasses([c]).catch(() => []), countOf("leaves", cls, wait), countOf("deviceRequests", cls, wait)]);
+      const reg = regTally(students);
+      pending[c] = { faces: reg.pending, follow: reg.follow, leaves, devices };
     }),
   );
   loadingTodo.value = false;

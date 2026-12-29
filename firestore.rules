@@ -168,6 +168,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // คะแนนห้องเปิดให้ครูและนักเรียนดูได้ · คะแนนรายคนของนักเรียนและครูเฉพาะผู้ดูแลทั้งโรงเรียน
+    match /awardScores/{scoreId} {
+      allow read: if schoolWide() || (scoreId.matches('.*_rooms') && (isStaff() || isStudent()));
+      allow write: if false;
+    }
+    // รางวัลที่อนุมัติแล้ว: ผู้รับเห็นของตน (รางวัลห้องเห็นทั้งห้อง) ครูที่ปรึกษาเห็นของนักเรียนในห้อง
+    match /awards/{awardId} {
+      allow read: if schoolWide()
+        || (isStudent() && (resource.data.studentId == sid() || (resource.data.kind == 'room' && resource.data.classId == myClass())))
+        || (isStaff() && resource.data.teacherId == tid())
+        || isHomeroomOf(resource.data.classId);
+      allow write: if false;
+    }
+
     // ---------- iPad ส่วนกลาง ----------
     match /kiosks/{kioskId} {
       // เครื่องอ่านเอกสารของตนได้เสมอ (เพื่อรู้ว่าถูกยกเลิก/จับคู่ใหม่แล้วและล้างข้อมูลในเครื่อง)
@@ -211,6 +225,11 @@ service cloud.firestore {
       allow read: if isStaff();
       allow write: if false;
     }
+    // ลายเซ็นบนเกียรติบัตร: ผู้รับรางวัลได้ภาพผ่าน Cloud Function เฉพาะรางวัลที่อนุมัติแล้ว
+    match /certificateSigns/{id} {
+      allow read: if isAffairs();
+      allow write: if false;
+    }
     match /exportBatches/{batchId} {
       allow read: if isAdmin();
       allow write: if false;
@@ -226,5 +245,6 @@ service cloud.firestore {
     match /kioskSecrets/{kioskId} { allow read, write: if false; }
     match /kioskItems/{itemId} { allow read, write: if false; }
     match /fcmTokens/{token} { allow read, write: if false; }
+    match /counters/{id} { allow read, write: if false; }
   }
 }

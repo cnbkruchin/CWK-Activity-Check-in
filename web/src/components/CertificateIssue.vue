@@ -14,6 +14,7 @@
         <RouterLink v-if="canDesign" class="btn sm" to="/t/certificates">ออกแบบ / เปลี่ยนภาพฟอร์ม</RouterLink>
       </div>
       <p v-if="err" class="err">{{ err }}</p>
+      <p v-if="assets?.signsHidden" class="alert info small">แบบนี้มีภาพลายเซ็น ซึ่งพิมพ์ได้เฉพาะฝ่ายกิจการนักเรียน ไฟล์ที่คุณพิมพ์จะเว้นช่องไว้ให้ลงนาม</p>
       <template v-if="page">
         <PaperPreview :page="page" :class="{ portrait: template.orientation === 'portrait' }" :label="`ตัวอย่างเกียรติบัตรของ ${current.studentName}`" />
         <div class="row between">
@@ -35,7 +36,7 @@
 <script setup>
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import PaperPreview from "./PaperPreview.vue";
-import { buildCertificate, certificateData, defaultTemplate } from "../lib/certificate";
+import { buildCertificate, certificateData, defaultTemplate, isAwardTemplate } from "../lib/certificate";
 import { certificateAssets, loadTemplates } from "../lib/paperAssets";
 import { errorText } from "../lib/api";
 import { classLabel } from "../lib/labels";
@@ -88,7 +89,7 @@ watch(() => props.passers, () => (index.value = 0));
 watch([templateId, loaded], () => loaded.value && loadAssets());
 onMounted(async () => {
   try {
-    templates.value = await loadTemplates();
+    templates.value = (await loadTemplates()).filter((t) => !isAwardTemplate(t)); // แบบรางวัลใช้ในหน้าคะแนนห้องและรางวัล
     templateId.value = templates.value[0]?.id ?? "";
   } catch (e) {
     toast(errorText(e), "bad");

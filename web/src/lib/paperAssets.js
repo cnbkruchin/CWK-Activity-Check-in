@@ -45,14 +45,34 @@ export async function loadFormImage(templateId) {
   return { src, w: img.naturalWidth, h: img.naturalHeight };
 }
 
-/** ทุกอย่างที่ใช้วาดเกียรติบัตรแบบนี้ */
+const hasSigns = (t) => t.blocks.some((b) => b.kind === "sign" && b.visible);
+/** ภาพลายเซ็นของแบบ (เฉพาะฝ่ายกิจการฯ และผู้ดูแลระบบ) → null เมื่อไม่มีสิทธิ์อ่าน */
+async function loadSigns(template) {
+  if (!template.id || !template.blocks.some((b) => b.kind === "sign")) return {};
+  try {
+    return (await getDoc(doc(db, `certificateSigns/${template.id}`))).get("signs") ?? {};
+  } catch (e) {
+    if (e?.code === "permission-denied") return null;
+    throw e;
+  }
+}
+const decodeAll = async (srcs) => Object.fromEntries((await Promise.all(Object.entries(srcs ?? {}).map(async ([k, src]) => [k, await loadImage(src)]))).filter(([, img]) => img));
+
+/** ทุกอย่างที่ใช้วาดเกียรติบัตรแบบนี้ · signsHidden = แบบมีลายเซ็น แต่ผู้ใช้คนนี้ไม่มีสิทธิ์เห็นภาพ */
 export async function certificateAssets(template) {
-  const [measure, logo, image] = await Promise.all([
+  const [measure, logo, image, signs] = await Promise.all([
     loadPaperFont(),
     loadLogo(),
     template.id && template.background.kind === "image" ? loadFormImage(template.id) : null,
+    loadSigns(template),
   ]);
-  return { measure, logo, image };
+  return { measure, logo, image, signs: await decodeAll(signs), signsHidden: signs === null && hasSigns(template) };
+}
+
+/** ภาพประกอบเกียรติบัตรรางวัล จากข้อมูลที่ได้จาก getAwardCertificate */
+export async function awardAssets({ image, signs }) {
+  const [measure, logo, form, sign] = await Promise.all([loadPaperFont(), loadLogo(), loadImage(image), decodeAll(signs)]);
+  return { measure, logo, image: form, signs: sign };
 }
 
 /** อ่านไฟล์ภาพฟอร์มจากเครื่อง ย่อให้พอดีพิมพ์ A4 และไม่เกินขนาดที่บันทึกได้ */

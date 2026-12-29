@@ -34,6 +34,7 @@ export { resetTeacherPasswords } from "./handlers/passwords";
 export { startEmailVerification, confirmEmail } from "./handlers/email";
 export { saveStudentGroup, deleteStudentGroup, previewTargets } from "./handlers/groups";
 export { saveCertificateTemplate, deleteCertificateTemplate, saveConsentLetter } from "./handlers/documents";
+export { saveAwardRules, refreshAwardScores, approveAwards, revokeAward, setAwardCertificate, getAwardCertificate } from "./handlers/awards";
 export { dailyReport, runDailyReport, exportBehaviorScores } from "./handlers/reports";
 export { autoCloseActivities, nightlyProcessing, dailyCleanup } from "./handlers/scheduled";
 export { serverTime, getAppSettings, registerPushToken, unregisterPushToken } from "./handlers/misc";

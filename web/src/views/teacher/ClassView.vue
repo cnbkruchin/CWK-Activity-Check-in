@@ -164,6 +164,12 @@
       </div>
     </section>
 
+    <!-- ติดตามการลงทะเบียนใบหน้า -->
+    <template v-if="tab === 'register'">
+      <p v-if="loadingStudents" class="center"><span class="spinner dark"></span></p>
+      <RegistrationPanel v-else :students="students" :advisors="{ [classId]: advisorNames }" faces-link :filename="`การลงทะเบียนใบหน้า-${classLabel(classId).replace('/', '-')}.xlsx`" />
+    </template>
+
     <!-- อนุมัติใบหน้า -->
     <section v-if="tab === 'faces'">
       <p v-if="loadingStudents" class="center"><span class="spinner dark"></span></p>
@@ -278,7 +284,9 @@ import { fmtNum, thaiDateShort, thaiDateTime, toMs } from "../../lib/time";
 import { awardedHours, hoursText, isShare, needHours, needsRepair, requiredHours, statusText, trainingText } from "../../lib/hours";
 import { askReason, askText } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
+import RegistrationPanel from "../../components/RegistrationPanel.vue";
 import StudentDetail from "../../components/StudentDetail.vue";
+import { needsFollow } from "../../lib/registration";
 
 const route = useRoute();
 const classId = computed(() => route.params.classId);
@@ -290,12 +298,14 @@ const tabs = {
   overview: "ภาพรวม",
   matrix: "การเข้าร่วมรายกิจกรรม",
   students: "สถานะรายคน",
+  register: "การลงทะเบียน",
   faces: "อนุมัติใบหน้า",
   devices: "ย้ายเครื่อง",
   leaves: "ใบลา",
   notes: "หมายเหตุ",
 };
-const tab = ref(typeof route.query.tab === "string" && tabs[route.query.tab] ? route.query.tab : "overview");
+const tabOf = (v) => (typeof v === "string" && tabs[v] ? v : "overview");
+const tab = ref(tabOf(route.query.tab));
 /** ผลประเมินเก่ากว่านี้จะคำนวณใหม่อัตโนมัติเมื่อเปิดหน้า */
 const STALE_MS = 30 * 60_000;
 const JOINED = ["attended", "partial", "no_checkout"];
@@ -399,6 +409,7 @@ const topPoints = computed(() =>
 const todo = computed(() => ({
   matrix: { n: watchList.value.filter((w) => w.missed.length).length, what: "นักเรียนที่ยังค้างซ่อมกิจกรรม", unit: "คน" },
   students: { n: summary.value.atRisk + summary.value.fail, what: "นักเรียนที่เสี่ยงหรือไม่ผ่านเกณฑ์", unit: "คน" },
+  register: { n: students.value.filter(needsFollow).length, what: "นักเรียนที่ยังไม่ลงทะเบียนหรือต้องลงทะเบียนใหม่", unit: "คน" },
   faces: { n: pendingFaces.value.length, what: "ใบหน้ารออนุมัติ", unit: "คน" },
   devices: { n: deviceReqs.value.length, what: "คำขอย้ายเครื่องรออนุมัติ", unit: "รายการ" },
   leaves: { n: leaves.value.filter((l) => l.status === "pending").length, what: "ใบลารออนุมัติ", unit: "รายการ" },
@@ -614,6 +625,8 @@ async function printCards() {
   }
 }
 
+// ลิงก์ภายในหน้าเดียวกัน (เช่น กดป้าย "รออนุมัติ" ในแท็บการลงทะเบียน)
+watch(() => route.query.tab, (v) => v && (tab.value = tabOf(v)));
 watch(classId, (c) => {
   selected.value = c;
   loadingStudents.value = true;

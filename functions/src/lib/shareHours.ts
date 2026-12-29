@@ -106,6 +106,7 @@ function rowOf(act: EvalInput["activities"][number], input: EvalInput): EvalActi
     remedial: act.isRemedial,
     counts: act.counts !== false,
     ...(act.remedialFor ? { remedialFor: act.remedialFor } : {}),
+    ...(att?.checkInAt ? { onTime: att.onTime === true } : {}),
     ...(inOut ? { presence: att?.presencePercent ?? null, full: att?.full !== false } : {}),
   };
 }

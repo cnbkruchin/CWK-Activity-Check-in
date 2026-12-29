@@ -177,6 +177,10 @@ describe("เข้าสู่ระบบนักเรียน (รหั�
     expect((await adb.doc("studentSecrets/40001").get()).get("nationalIdHash")).toBeUndefined();
     expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(false);
     expect((await adb.doc("studentSecrets/40001").get()).get("birthDateHash")).toBeTruthy();
+    // กลับเข้าเรียน → ถามความยินยอมใหม่ ไม่ถือว่านักเรียนถอนความยินยอมเอง
+    expect((await adb.doc("students/40001").get()).get("consent.withdrawnAt")).toBeTruthy();
+    await affairs.call("setStudentStatus", { studentIds: ["40001"], status: "active", reason: "ย้ายกลับ" });
+    expect((await adb.doc("students/40001").get()).data()).toMatchObject({ status: "active", consent: null, faceStatus: "none" });
   }, 120_000);
 });
 

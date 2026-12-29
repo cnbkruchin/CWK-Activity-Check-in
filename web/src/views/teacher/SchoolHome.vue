@@ -20,6 +20,14 @@
     <p v-if="summary" class="small muted asof">ผลการประเมินและอัตราเข้าร่วม ณ {{ thaiDateTime(summary.updatedAt) }}</p>
     <p v-else-if="!loading" class="small muted asof">ยังไม่มีผลสรุปของภาคเรียนนี้ ระบบสรุปให้ทุกคืนและเมื่อปิดกิจกรรม</p>
 
+    <RouterLink v-if="register" class="card register" to="/t/registration">
+      <span class="row between">
+        <strong>การลงทะเบียนใบหน้า</strong>
+        <span class="small">ลงทะเบียนแล้ว <b>{{ register.registered.toLocaleString("th-TH") }}</b> / {{ register.total.toLocaleString("th-TH") }} คน<template v-if="register.registeredPercent != null"> ({{ register.registeredPercent }}%)</template></span>
+      </span>
+      <RegisterMeter :totals="register" legend />
+    </RouterLink>
+
     <SetupList v-if="canManage && !loading" title="เตรียมงานกิจกรรมให้พร้อม" name="affairs" :load="setupItems" />
 
     <div class="cols">
@@ -51,12 +59,14 @@ import { classLabel } from "../../lib/labels";
 import { fmtNum, thaiDateTime, thaiWeekday } from "../../lib/time";
 import { activeSemester } from "../../lib/semester";
 import { activitiesToday, loadClasses, semesterSummary } from "../../lib/data";
+import { declinedOf, regTotals } from "../../lib/registration";
 import { countOf, refreshWork, work } from "../../lib/work";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
 import AppIcon from "../../components/AppIcon.vue";
 import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
+import RegisterMeter from "../../components/RegisterMeter.vue";
 import SetupList from "../../components/SetupList.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";
@@ -68,6 +78,7 @@ const classes = ref([]);
 const today = ref(null);
 const faces = ref(0);
 const devices = ref(0);
+const register = ref(null);
 const loading = ref(true);
 const loadingTodo = ref(true);
 
@@ -111,6 +122,22 @@ async function setupItems() {
   ];
 }
 
+/** ยอดการลงทะเบียนใบหน้า นับที่เซิร์ฟเวอร์ ไม่โหลดรายชื่อทั้งโรงเรียน */
+async function loadRegister() {
+  const active = where("status", "==", "active");
+  const face = (v, ...more) => countOf("students", active, where("faceStatus", "==", v), ...more);
+  const agree = where("consent.declined", "==", false);
+  const [approved, pending, rejected, none, refused, agreed, waiting] = await Promise.all([
+    ...["approved", "pending", "rejected", "none"].map((v) => face(v)),
+    face("none", where("consent.declined", "==", true)),
+    face("none", agree),
+    face("none", agree, where("consent.withdrawnAt", "==", null)),
+  ]);
+  if ([approved, pending, rejected, none].some((n) => n === null)) return;
+  const declined = Math.min(none, declinedOf({ refused, agreed, waiting }));
+  register.value = regTotals({ approved, pending, rejected, none: none - declined, declined });
+}
+
 function loadTodo() {
   loadingTodo.value = true;
   Promise.all([
@@ -123,6 +150,7 @@ function loadTodo() {
 watch(canManage, (v) => v && loadTodo(), { immediate: true });
 
 onMounted(async () => {
+  loadRegister();
   activitiesToday().then(
     (list) => (today.value = list),
     (e) => {
@@ -142,6 +170,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.register { display: grid; gap: 10px; color: inherit; text-decoration: none; }
+.register:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent); }
 .page-head .btn { gap: 6px; }
 .tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .tiles .kpi { color: inherit; text-decoration: none; display: grid; gap: 3px; align-content: start; }

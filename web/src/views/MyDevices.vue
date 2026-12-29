@@ -5,6 +5,7 @@
       <strong>{{ state.teacher.name }}</strong>
       <div class="small muted">{{ [state.teacher.position, state.teacher.department].filter(Boolean).join(" · ") }}</div>
     </section>
+    <MyAwards v-if="state.teacher" />
     <EmailCard v-if="state.teacher" />
     <section class="card">
       <h2>เครื่องที่ใช้งาน</h2>
@@ -30,6 +31,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { onValue, ref as dbRef } from "firebase/database";
 import EmailCard from "../components/EmailCard.vue";
+import MyAwards from "../components/MyAwards.vue";
 import { rtdb } from "../lib/rtdb";
 import { sessionId, state } from "../lib/state";
 import { call, errorText } from "../lib/api";

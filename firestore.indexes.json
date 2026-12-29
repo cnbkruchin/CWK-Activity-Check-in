@@ -266,6 +266,26 @@
       "indexes": []
     },
     {
+      "collectionGroup": "certificateSigns",
+      "fieldPath": "signs",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "awardScores",
+      "fieldPath": "rows",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "awardScores",
+      "fieldPath": "advisor",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "awardScores",
+      "fieldPath": "organizer",
+      "indexes": []
+    },
+    {
       "collectionGroup": "exportBatches",
       "fieldPath": "rows",
       "indexes": []

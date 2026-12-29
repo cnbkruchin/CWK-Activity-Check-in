@@ -9,10 +9,12 @@ export const MAX_TEMPLATES = 30;
 export const MAX_IMAGE_CHARS = 1_000_000;
 /** ตราครุฑอยู่ในเอกสารเดียวกับข้อความหนังสือ ซึ่งแอปนักเรียนโหลดด้วย จึงจำกัดให้เล็ก */
 export const MAX_EMBLEM_CHARS = 300_000;
+/** ลายเซ็นบนเกียรติบัตร 1 แบบ เก็บรวมในเอกสารเดียว */
+export const MAX_SIGNS = 3;
 
 export interface CertificateBlock {
   id: string;
-  kind: "text" | "logo";
+  kind: "text" | "logo" | "sign";
   text: string;
   x: number;
   y: number;
@@ -52,7 +54,7 @@ export function validateCertificateTemplate(v: unknown): CertificateTemplate {
     const id = str(b.id, `รหัส${label}`, { max: 40, pattern: /^[A-Za-z0-9_-]+$/ });
     if (ids.has(id)) fail("invalid-argument", `${label}มีรหัสซ้ำ`);
     ids.add(id);
-    const blockKind = oneOf(b.kind, ["text", "logo"] as const, `ชนิดของ${label}`);
+    const blockKind = oneOf(b.kind, ["text", "logo", "sign"] as const, `ชนิดของ${label}`);
     return {
       id,
       kind: blockKind,
@@ -68,6 +70,7 @@ export function validateCertificateTemplate(v: unknown): CertificateTemplate {
       visible: bool(b.visible, true),
     };
   });
+  if (blocks.filter((b) => b.kind === "sign").length > MAX_SIGNS) fail("invalid-argument", `ใส่ลายเซ็นได้ไม่เกิน ${MAX_SIGNS} ภาพ`);
   return {
     name: str(t.name, "ชื่อแบบเกียรติบัตร", { max: 80 }),
     orientation,
@@ -96,6 +99,20 @@ function imageData(v: unknown, label: string, max: number): string {
 export const validateFormImage = (v: unknown) => imageData(v, "ภาพฟอร์ม", MAX_IMAGE_CHARS);
 export const validateEmblem = (v: unknown) => imageData(v, "ภาพตราครุฑ", MAX_EMBLEM_CHARS);
 export const validateSignature = (v: unknown) => imageData(v, "ภาพลายเซ็น", MAX_EMBLEM_CHARS);
+
+/**
+ * ภาพลายเซ็นของแบบเกียรติบัตร: ภาพที่ส่งมาใหม่ทับภาพเดิม ภาพของรายการที่ลบไปแล้วไม่เก็บไว้
+ * ทุกรายการชนิดลายเซ็นต้องมีภาพ
+ */
+export function mergeSigns(blocks: CertificateBlock[], incoming: unknown, saved: Record<string, string>): Record<string, string> {
+  const next = incoming === undefined || incoming === null ? {} : obj(incoming);
+  const out: Record<string, string> = {};
+  for (const b of blocks.filter((x) => x.kind === "sign")) {
+    out[b.id] = next[b.id] === undefined || next[b.id] === null ? saved[b.id] : validateSignature(next[b.id]);
+    if (!out[b.id]) fail("invalid-argument", "กรุณาเลือกไฟล์ภาพลายเซ็น หรือลบรายการลายเซ็นที่ไม่ใช้");
+  }
+  return out;
+}
 
 export interface ConsentLetter {
   department: string;

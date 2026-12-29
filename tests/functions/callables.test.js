@@ -457,6 +457,28 @@ describe("ส่งออกคะแนนพฤติกรรม", () => {
 });
 
 describe("iPad ส่วนกลาง (รูปแบบ D)", () => {
+  it("ฝ่ายกิจการนักเรียนที่ไม่ใช่ผู้ดูแลระบบ เพิ่ม ออกรหัสใหม่ และยกเลิก iPad ได้เอง หน้าที่อื่นทำไม่ได้", async () => {
+    const office = await seedTeacher("t-office", { roles: ["affairs"], name: "งานกิจการ" });
+    const boss = await seedTeacher("t-boss", { roles: ["executive"], name: "ผู้บริหาร" });
+    const made = await office.call("createKiosk", { name: "iPad-A1", exitPin: "1234" });
+    expect(made).toMatchObject({ kioskId: "ipad-a1", pairGen: 0 });
+    expect((await adb.doc("kiosks/ipad-a1").get()).data()).toMatchObject({ status: "unpaired", createdBy: "t-office" });
+    const next = await office.call("newKioskPairingCode", { kioskId: "ipad-a1" });
+    expect(next.code).not.toBe(made.code);
+    for (const c of [owner, boss]) {
+      await expectError(c.call("createKiosk", { name: "iPad-A2", exitPin: "1234" }), /ไม่มีสิทธิ์/);
+      await expectError(c.call("newKioskPairingCode", { kioskId: "ipad-a1" }), /ไม่มีสิทธิ์/);
+      await expectError(c.call("revokeKiosk", { kioskId: "ipad-a1", reason: "ทดสอบ" }), /ไม่มีสิทธิ์/);
+    }
+    // จำนวนสูงสุดยังเป็นของผู้ดูแลระบบ
+    await expectError(office.call("saveSettings", { maxKiosks: 100 }), /ไม่มีสิทธิ์/);
+    await office.call("revokeKiosk", { kioskId: "ipad-a1", reason: "ทดสอบยกเลิก" });
+    expect((await adb.doc("kiosks/ipad-a1").get()).get("status")).toBe("revoked");
+    const logs = await adb.collection("auditLogs").where("target", "==", "kiosks/ipad-a1").get();
+    expect(logs.docs.map((d) => d.get("action")).sort()).toEqual(["create_kiosk", "new_kiosk_pairing_code", "revoke_kiosk"]);
+    expect(logs.docs.every((d) => d.get("actorName") === "งานกิจการ")).toBe(true);
+  });
+
   it("จับคู่เครื่อง เปิดกิจกรรมด้วย PIN สแกนใบหน้า 1:N และกันส่งซ้ำ", async () => {
     const created = await affairs.call("createKiosk", { name: "iPad-K1", exitPin: "1234" });
     const keys = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);

@@ -1,5 +1,4 @@
 // รางวัลที่อนุมัติแล้ว: อ่านรายการของผู้ใช้ คะแนนห้อง และสร้างไฟล์เกียรติบัตร
-import { computed } from "vue";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { call } from "./api";
@@ -7,15 +6,13 @@ import { certOrder } from "./awards";
 import { awardData, awardTemplate, buildCertificate } from "./certificate";
 import { codeText, qrPanel } from "./certQr";
 import { awardAssets } from "./paperAssets";
-import { compareVersions } from "./semver";
 import { state } from "./state";
-import { serverVersion } from "./version";
+import { serverSince } from "./version";
 
-/** ระบบหลังบ้านรองรับคะแนนและรางวัลแล้ว (หน้าเว็บบน GitHub Pages อัปเดตก่อนระบบหลังบ้านได้) */
-const since = (v) => computed(() => !!serverVersion.value && compareVersions(serverVersion.value, v) >= 0);
-export const awardsReady = since("1.13.0");
+/** ระบบหลังบ้านรองรับคะแนนและรางวัลแล้ว */
+export const awardsReady = serverSince("1.13.0");
 /** คะแนนสด ประเมินกิจกรรม รายงาน บันทึกความดี ความเห็นครูที่ปรึกษา ประกาศผล และทะเบียนคุมเกียรติบัตร */
-export const followUpReady = since("1.14.0");
+export const followUpReady = serverSince("1.14.0");
 
 const listOf = async (...conds) => (await getDocs(query(collection(db, "awards"), ...conds))).docs.map((d) => ({ id: d.id, ...d.data() }));
 

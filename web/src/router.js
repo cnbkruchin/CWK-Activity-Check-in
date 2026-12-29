@@ -54,6 +54,7 @@ const routes = [
   { path: "/t/results", component: () => import("./views/teacher/Results.vue"), meta: { roles: AFFAIRS, title: "ผลการประเมิน" } },
   { path: "/t/semesters", component: () => import("./views/teacher/Semesters.vue"), meta: { roles: AFFAIRS, title: "ภาคเรียนและเกณฑ์", busy: true } },
   { path: "/t/groups", component: () => import("./views/teacher/StudentGroups.vue"), meta: { roles: AFFAIRS, title: "กลุ่มนักเรียน", busy: true } },
+  { path: "/t/kiosks", component: () => import("./views/admin/Kiosks.vue"), meta: { roles: AFFAIRS, title: "iPad ส่วนกลาง" } },
   { path: "/t/dashboard", component: () => import("./views/teacher/Dashboard.vue"), meta: { roles: SCHOOL, title: "แดชบอร์ด" } },
   { path: "/t/executive", component: () => import("./views/teacher/ExecutiveReport.vue"), meta: { roles: SCHOOL, title: "รายงานผู้บริหาร" } },
   { path: "/led", component: () => import("./views/LedBoard.vue"), meta: { roles: SCHOOL, title: "จอแสดงผล LED", full: true, busy: true } },

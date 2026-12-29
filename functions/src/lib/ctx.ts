@@ -136,11 +136,11 @@ export async function requireKiosk(ctx: Ctx): Promise<{ id: string; data: Record
   if (!ctx.kioskId) fail("permission-denied", MSG.forbidden);
   const snap = await db.doc(`kiosks/${ctx.kioskId}`).get();
   if (!snap.exists || snap.get("status") !== "active") {
-    fail("permission-denied", "เครื่อง iPad นี้ถูกยกเลิกแล้ว กรุณาติดต่อผู้ดูแลระบบ");
+    fail("permission-denied", "เครื่อง iPad นี้ถูกยกเลิกแล้ว กรุณาติดต่อฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบ");
   }
   // token จากการจับคู่ครั้งก่อน (เครื่องเดิม/เครื่องอื่นที่จับคู่ใหม่ไปแล้ว) ใช้ไม่ได้
   if ((ctx.kioskGen ?? 0) !== ((snap.get("pairGen") as number | undefined) ?? 0)) {
-    fail("permission-denied", "เครื่อง iPad นี้ถูกจับคู่ใหม่แล้ว กรุณาจับคู่ด้วยรหัสใหม่จากผู้ดูแลระบบ");
+    fail("permission-denied", "เครื่อง iPad นี้ถูกจับคู่ใหม่แล้ว กรุณาจับคู่ด้วยรหัสใหม่จากฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบ");
   }
   return { id: snap.id, data: snap.data() ?? {} };
 }

@@ -67,14 +67,14 @@ async function assertKioskQuota(): Promise<void> {
   const settings = await getSettings();
   const active = await db.collection("kiosks").where("status", "in", ["active", "unpaired"]).count().get();
   if (active.data().count >= settings.maxKiosks) {
-    fail("resource-exhausted", `มีเครื่องครบ ${settings.maxKiosks} เครื่องตามที่ตั้งค่าไว้แล้ว (แก้ไขได้ที่หน้าตั้งค่า หรือยกเลิกเครื่องที่ไม่ใช้ก่อน)`);
+    fail("resource-exhausted", `มีเครื่องครบ ${settings.maxKiosks} เครื่องตามที่ตั้งค่าไว้แล้ว (ยกเลิกเครื่องที่ไม่ใช้ก่อน หรือให้ผู้ดูแลระบบเพิ่มจำนวนที่หน้าตั้งค่าระบบ)`);
   }
 }
 
-/** ผู้ดูแลระบบสร้างเครื่อง iPad ส่วนกลาง (ไม่เกิน settings.maxKiosks) */
+/** ฝ่ายกิจการฯ หรือผู้ดูแลระบบสร้างเครื่อง iPad ส่วนกลาง (ไม่เกิน settings.maxKiosks ซึ่งผู้ดูแลระบบกำหนด) */
 export const createKiosk = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  const t = await requireTeacher(ctx, "admin");
+  const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
   const name = str(d.name, "ชื่อเครื่อง", { max: 40 });
   const exitPin = str(d.exitPin, "PIN ออกจากโหมด kiosk", { pattern: RE.pin });
@@ -106,7 +106,7 @@ export const createKiosk = onCall(callOpts(), async (req) => {
  */
 export const newKioskPairingCode = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  const t = await requireTeacher(ctx, "admin");
+  const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
   const kioskId = str(d.kioskId, "เครื่อง", { pattern: RE.docId });
   const ref = db.doc(`kiosks/${kioskId}`);
@@ -147,7 +147,7 @@ export const kioskPair = onCall(callOpts(), async (req) => {
   const pRef = db.doc(`kioskPairings/${code}`);
   const { kioskId, gen } = await db.runTransaction(async (tx) => {
     const p = await tx.get(pRef);
-    if (!p.exists) fail("not-found", "รหัสจับคู่ไม่ถูกต้อง ถูกใช้ไปแล้ว หรือถูกแทนที่ด้วยรหัสใหม่ กรุณาใช้รหัสล่าสุดจากผู้ดูแลระบบ");
+    if (!p.exists) fail("not-found", "รหัสจับคู่ไม่ถูกต้อง ถูกใช้ไปแล้ว หรือถูกแทนที่ด้วยรหัสใหม่ กรุณาใช้รหัสล่าสุดจากฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบ");
     if ((p.get("expiresAt") as Timestamp).toMillis() < Date.now()) {
       tx.delete(pRef);
       return { kioskId: "", gen: -1 };
@@ -157,7 +157,7 @@ export const kioskPair = onCall(callOpts(), async (req) => {
     const k = await tx.get(kRef);
     const others = await tx.get(pairingCodesOf(id));
     if (!k.exists || k.get("status") === "revoked") {
-      fail("failed-precondition", "เครื่องนี้ถูกยกเลิกแล้ว กรุณาให้ผู้ดูแลระบบกด “ใช้เครื่องเดิมอีกครั้ง” เพื่อออกรหัสใหม่");
+      fail("failed-precondition", "เครื่องนี้ถูกยกเลิกแล้ว กรุณาให้ฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบกด “ใช้เครื่องเดิมอีกครั้ง” เพื่อออกรหัสใหม่");
     }
     // รหัสนี้และรหัสอื่นที่ค้างของเครื่องนี้ใช้ไม่ได้อีก — การจับคู่ครั้งถัดไปต้องออกรหัสใหม่
     tx.delete(pRef);
@@ -173,7 +173,7 @@ export const kioskPair = onCall(callOpts(), async (req) => {
     });
     return { kioskId: id, gen: next };
   });
-  if (gen < 0) fail("deadline-exceeded", "รหัสจับคู่หมดอายุแล้ว กรุณาให้ผู้ดูแลระบบออกรหัสใหม่");
+  if (gen < 0) fail("deadline-exceeded", "รหัสจับคู่หมดอายุแล้ว กรุณาให้ฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบออกรหัสใหม่");
   const uid = `kiosk_${kioskId}`;
   try {
     const u = await auth.getUser(uid);
@@ -192,10 +192,10 @@ export const kioskPair = onCall(callOpts(), async (req) => {
   return { token, kioskId, name: k.get("name"), exitPin: secrets.get("exitPin"), pairGen: gen };
 });
 
-/** ผู้ดูแลระบบยกเลิกเครื่องได้ทันที */
+/** ฝ่ายกิจการฯ หรือผู้ดูแลระบบยกเลิกเครื่องได้ทันที */
 export const revokeKiosk = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  const t = await requireTeacher(ctx, "admin");
+  const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
   const kioskId = str(d.kioskId, "เครื่อง", { pattern: RE.docId });
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });

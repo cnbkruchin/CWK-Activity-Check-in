@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { store } from "./platform";
 import { compareVersions, parseVersion } from "./semver";
 
@@ -18,6 +18,8 @@ if (!justUpdated.value) rememberVersion();
 
 /** เวอร์ชันของระบบหลังบ้าน: undefined = ยังไม่ได้ตรวจ, null = รุ่นก่อนที่จะบอกเลขได้ */
 export const serverVersion = ref(undefined);
+/** ระบบหลังบ้านเป็นรุ่นนี้ขึ้นไปแล้ว (หน้าเว็บบน GitHub Pages อัปเดตก่อนระบบหลังบ้านได้) */
+export const serverSince = (v) => computed(() => !!serverVersion.value && compareVersions(serverVersion.value, v) >= 0);
 
 /** เวอร์ชันล่าสุดบนเว็บนี้ (เลี่ยงแคช) · null = ตรวจไม่ได้ */
 export async function fetchLatest() {

@@ -107,8 +107,10 @@ test("เมนูแต่ละหน้าที่ไม่ปนกัน",
   const ctx = { classes: ["m1-1"] };
   assert.ok(pathsOf("admin").every((to) => to.startsWith("/t/admin") || to === "/t/devices"));
   for (const g of GROUP_IDS.filter((x) => x !== "admin")) assert.ok(!pathsOf(g, ctx).some((to) => to.startsWith("/t/admin")), g);
-  const affairsOnly = ["/t/approvals", "/t/semesters", "/t/results", "/t/certificates", "/t/classes", "/t/groups"];
+  const affairsOnly = ["/t/approvals", "/t/semesters", "/t/results", "/t/certificates", "/t/classes", "/t/groups", "/t/kiosks"];
   for (const g of GROUP_IDS.filter((x) => x !== "affairs")) assert.ok(!pathsOf(g, ctx).some((to) => affairsOnly.includes(to)), g);
+  // iPad ส่วนกลางอยู่ในเมนูของทั้ง 2 กลุ่ม คนละที่อยู่ จึงไม่สลับหน้าที่ให้เอง
+  assert.ok(pathsOf("affairs").includes("/t/kiosks") && pathsOf("admin").includes("/t/admin/kiosks"));
   assert.deepEqual(pathsOf("advisor", ctx), ["/t", "/t/contest", "/t/class/m1-1", "/t/reports", "/t/consent-letter", "/t/devices"]);
   assert.deepEqual(pathsOf("owner"), ["/t/owner", "/t/activities", "/t/reports", "/t/contest", "/t/devices"]);
   assert.deepEqual(pathsOf("executive"), ["/t/overview", "/t/dashboard", "/t/executive", "/t/reports", "/t/registration", "/t/contest", "/t/awards", "/t/certificate-register", "/t/activities", "/led", "/t/devices"]);

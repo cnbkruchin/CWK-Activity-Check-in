@@ -2,11 +2,12 @@
   <main class="container">
     <h1>iPad ส่วนกลาง</h1>
     <p class="small muted">
-      ใช้งานได้สูงสุด {{ maxKiosks }} เครื่อง (แก้ได้ที่หน้าตั้งค่า) · iPad ไม่นับรวมในลิมิตจำนวนเครื่องของผู้ใช้ ·
+      ใช้งานได้สูงสุด {{ maxKiosks }} เครื่อง ({{ hasRole("admin") ? "แก้ได้ที่หน้าตั้งค่า" : "ผู้ดูแลระบบกำหนดที่หน้าตั้งค่า" }}) · iPad ไม่นับรวมในลิมิตจำนวนเครื่องของผู้ใช้ ·
       ใช้เครื่องเดิมซ้ำได้เสมอ แต่<strong>ทุกครั้งที่จับคู่ต้องออกรหัสใหม่</strong> (รหัสใช้ได้ครั้งเดียว 15 นาที รหัสเก่าถูกยกเลิกทันทีเมื่อออกรหัสใหม่)
     </p>
 
-    <form class="card stack" @submit.prevent="create">
+    <p v-if="serverVersion !== undefined && !ready" class="alert warn">ฝ่ายกิจการนักเรียนจัดการ iPad ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.15.0 ระหว่างนี้ดูสถานะเครื่องได้</p>
+    <form v-if="ready" class="card stack" @submit.prevent="create">
       <h2>เพิ่มเครื่อง</h2>
       <div class="grid-2">
         <label class="field">ชื่อเครื่อง (อังกฤษ/ตัวเลข)<input v-model="name" placeholder="iPad-01" required maxlength="40" /></label>
@@ -50,7 +51,7 @@
     <section class="card">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>เครื่อง</th><th>สถานะ</th><th>การจับคู่</th><th>ความเร็วจริง (ใบหน้า/QR)</th><th>ออนไลน์ล่าสุด</th><th>กิจกรรม</th><th></th></tr></thead>
+          <thead><tr><th>เครื่อง</th><th>สถานะ</th><th>การจับคู่</th><th>ความเร็วจริง (ใบหน้า/QR)</th><th>ออนไลน์ล่าสุด</th><th>กิจกรรม</th><th v-if="ready"></th></tr></thead>
           <tbody>
             <tr v-for="k in kiosks" :key="k.id">
               <td><strong>{{ k.name }}</strong><br /><small class="muted">{{ k.id }} {{ k.deviceLabel }}</small></td>
@@ -62,7 +63,7 @@
               <td>{{ k.measuredRate?.face ?? "-" }} / {{ k.measuredRate?.qr ?? "-" }} คน/นาที</td>
               <td>{{ k.stats?.lastSeen ? thaiDateTime(k.stats.lastSeen) : "-" }}</td>
               <td class="small">{{ k.stats?.activityId ?? "-" }}</td>
-              <td class="row">
+              <td v-if="ready" class="row">
                 <button v-if="k.status !== 'revoked'" class="btn sm" type="button" :disabled="busy" @click="newCode(k)">ออกรหัสจับคู่ใหม่</button>
                 <button v-else class="btn sm primary" type="button" :disabled="busy" @click="newCode(k)">ใช้เครื่องเดิมอีกครั้ง</button>
                 <button v-if="k.status !== 'revoked'" class="btn sm danger" type="button" :disabled="busy" @click="revoke(k)">ยกเลิกเครื่อง</button>
@@ -81,11 +82,15 @@ import QRCode from "qrcode";
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
-import { state } from "../../lib/state";
+import { canSwitchTo, hasRole, state } from "../../lib/state";
 import { thaiDateTime, thaiTime } from "../../lib/time";
 import { askReason, askText, confirmBox } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
+import { serverSince, serverVersion } from "../../lib/version";
 
+const kioskReady = serverSince("1.15.0");
+// ระบบหลังบ้านรุ่นก่อน 1.15.0 รับเฉพาะบัญชีที่เป็นผู้ดูแลระบบด้วย
+const ready = computed(() => kioskReady.value || canSwitchTo("admin"));
 const STATUS = { active: "ใช้งาน", unpaired: "รอจับคู่", revoked: "ยกเลิกแล้ว" };
 const kiosks = ref([]);
 const name = ref("");

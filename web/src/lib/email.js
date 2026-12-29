@@ -5,12 +5,11 @@ import { firebaseConfig, useEmulators } from "../firebase";
 import { adoptToken, state } from "./state";
 import { call, errorText } from "./api";
 import { emailInfo } from "./emailStatus";
-import { compareVersions } from "./semver";
-import { serverVersion } from "./version";
+import { serverSince } from "./version";
 import { toast } from "./toast";
 
 /** ระบบหลังบ้านรองรับการยืนยันอีเมลแล้ว (หน้าเว็บบน GitHub Pages อัปเดตก่อนระบบหลังบ้านได้) */
-export const emailReady = computed(() => !!serverVersion.value && compareVersions(serverVersion.value, "1.12.0") >= 0);
+export const emailReady = serverSince("1.12.0");
 
 export const myKind = computed(() => (state.kind === "student" ? "student" : "teacher"));
 export const myDoc = computed(() => (state.kind === "student" ? state.student : state.teacher));

@@ -9,7 +9,7 @@
 
     <template v-if="tab === 'requests'">
       <div v-if="loading" class="card"><div class="skeleton tall"></div></div>
-      <p v-else-if="!requestsReady" class="alert warn">ครูส่งคำขอจัดกิจกรรมได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.16.0</p>
+      <BackendNotice v-else-if="!requestsReady" need="1.16.0" text="ครูส่งคำขอจัดกิจกรรมได้" />
       <RequestReview v-else :list="requests" @changed="load" />
     </template>
 
@@ -54,6 +54,7 @@ import { useRoute } from "vue-router";
 import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { db } from "../../firebase";
+import BackendNotice from "../../components/BackendNotice.vue";
 import RequestReview from "../../components/RequestReview.vue";
 import { storage } from "../../lib/storage";
 import { call, errorText } from "../../lib/api";

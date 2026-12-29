@@ -1,7 +1,7 @@
 <template>
   <main class="container narrow">
     <h1>{{ id ? "แก้ไขคำขอจัดกิจกรรม" : "ขอจัดกิจกรรม" }}</h1>
-    <p v-if="serverVersion !== undefined && !requestsReady" class="alert warn">หน้านี้ใช้ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.16.0</p>
+    <BackendNotice v-if="serverVersion !== undefined && !requestsReady" need="1.16.0" />
     <div v-else-if="!ready" class="card"><div class="skeleton tall"></div></div>
     <form v-else class="stack" @submit.prevent="save">
       <p v-if="returned" class="alert warn"><strong>ฝ่ายกิจการนักเรียนขอให้แก้ไข</strong><br />{{ returned }}</p>
@@ -78,6 +78,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ref as sref, uploadBytes } from "firebase/storage";
+import BackendNotice from "../../components/BackendNotice.vue";
 import RequestCheck from "../../components/RequestCheck.vue";
 import TargetPicker from "../../components/TargetPicker.vue";
 import { formOfSaved, isOpen, lastNote, MAX_FILE_MB, MAX_FILES, NEEDS } from "../../lib/activityRequest";

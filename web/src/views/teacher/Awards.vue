@@ -14,7 +14,7 @@
       </div>
     </header>
 
-    <p v-if="serverVersion !== undefined && !awardsReady" class="alert warn">หน้านี้ใช้ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.13.0</p>
+    <BackendNotice v-if="serverVersion !== undefined && !awardsReady" need="1.13.0" />
     <p v-else-if="semester && semester.status === 'active'" class="alert info small">ภาคเรียนนี้ยังไม่ปิด คะแนนและอันดับยังเปลี่ยนได้ ควรอนุมัติรางวัลหลัง “ประมวลผลปลายภาค” แล้ว</p>
 
     <div class="tabs">
@@ -129,6 +129,7 @@
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
+import BackendNotice from "../../components/BackendNotice.vue";
 import AwardRules from "../../components/AwardRules.vue";
 import { AWARD_LABEL, awardId, awardNote, awardSheets, certOrder, groupLabel, groupOf, KIND_LABEL, KIND_UNIT, KINDS, METRIC_HINT, oldRuleKinds, OUT_LABEL, overQuota, PROPOSAL_CLASS, PROPOSAL_LABEL, proposalStates, rankOf, rowNote, rulesOf, SCOPE_LABEL, scoreText, usedMetrics } from "../../lib/awards";
 import { awardsReady, downloadAwards, followUpReady, semesterAwards } from "../../lib/awardFiles";

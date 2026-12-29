@@ -8,7 +8,7 @@
       <RouterLink v-if="requestsReady" class="btn primary" to="/t/requests/new"><AppIcon name="plus" size="18" />ขอจัดกิจกรรมใหม่</RouterLink>
     </header>
 
-    <p v-if="serverVersion !== undefined && !requestsReady" class="alert warn">หน้านี้ใช้ได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.16.0</p>
+    <BackendNotice v-if="serverVersion !== undefined && !requestsReady" need="1.16.0" />
     <div v-else-if="loading" class="card"><div class="skeleton tall"></div></div>
     <section v-else-if="!list.length" class="card stack">
       <h2>ยังไม่มีคำขอ</h2>
@@ -34,6 +34,7 @@
 
 <script setup>
 import { ref, watch } from "vue";
+import BackendNotice from "../../components/BackendNotice.vue";
 import AppIcon from "../../components/AppIcon.vue";
 import RequestCard from "../../components/RequestCard.vue";
 import { isOpen } from "../../lib/activityRequest";

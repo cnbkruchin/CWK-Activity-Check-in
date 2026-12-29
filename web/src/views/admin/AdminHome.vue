@@ -72,6 +72,7 @@ import { thaiDateTime, thaiWeekday } from "../../lib/time";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { store } from "../../lib/platform";
 import { backendStatus } from "../../lib/semver";
+import { recheckBackend } from "../../lib/backend";
 import { RELEASE, serverVersion } from "../../lib/version";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
@@ -122,6 +123,7 @@ function hideNote() {
 }
 
 onMounted(async () => {
+  if (outdated.value) recheckBackend(); // เปิดแอปค้างไว้ก่อนอัปเดตระบบหลังบ้าน
   getDocs(query(collection(db, "auditLogs"), orderBy("at", "desc"), limit(6))).then(
     (s) => (logs.value = s.docs.map((d) => ({ id: d.id, ...d.data() }))),
     () => (logs.value = []),

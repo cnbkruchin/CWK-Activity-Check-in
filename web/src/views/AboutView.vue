@@ -67,7 +67,7 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import releases from "../releases.json";
-import { call } from "../lib/api";
+import { recheckBackend } from "../lib/backend";
 import { state } from "../lib/state";
 import { backendStatus, compareVersions } from "../lib/semver";
 import { thaiDate, thaiDateMid } from "../lib/time";
@@ -106,7 +106,7 @@ onMounted(async () => {
   rememberVersion();
   await Promise.all([
     fetchLatest().then((v) => (latest.value = v)),
-    call("serverTime", {}, { timeout: 10_000 }).then((r) => (serverVersion.value = r.version ?? null), () => undefined),
+    recheckBackend({ maxAge: 0 }),
   ]);
   checking.value = false;
 });

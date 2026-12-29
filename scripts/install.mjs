@@ -74,6 +74,48 @@ export function withIamMember(policy, role, member) {
   };
 }
 
+/**
+ * ฟังก์ชันที่แอปเรียก (callable) จากรายการ Cloud Functions ของโปรเจกต์ → [{ name, service }]
+ * ฟังก์ชันพวกนี้ต้องเรียกได้จากทุกที่ แล้วตรวจผู้ใช้และบทบาทในโค้ดเอง
+ */
+export const callableServices = (functions) =>
+  (functions ?? [])
+    .filter((f) => f.labels?.["deployment-callable"] === "true" && (f.labels["firebase-functions-codebase"] ?? "default") === "default" && f.serviceConfig?.service)
+    .map((f) => ({ name: f.name.split("/").pop(), service: f.serviceConfig.service }));
+
+export const INVOKER_ROLE = "roles/run.invoker";
+export const openCallableCommand = (project, name) =>
+  `gcloud functions add-invoker-policy-binding ${name} --region=${REGION} --member=allUsers --project=${project}`;
+
+/** ตรวจว่าแอปเรียกใช้ callable ได้ทุกตัว ตัวที่ขาดสิทธิ์เติมให้โดยไม่แตะสิทธิ์อื่น */
+export async function openCallables(gapi, project) {
+  const all = [];
+  let pageToken;
+  do {
+    const r = await gapi("functions", "GET", `/projects/${project}/locations/${REGION}/functions`, { query: { pageSize: "200", ...(pageToken ? { pageToken } : {}) } });
+    all.push(...(r.functions ?? []));
+    pageToken = r.nextPageToken;
+  } while (pageToken);
+  const list = callableServices(all);
+  const queue = [...list];
+  const fixed = [];
+  const failed = [];
+  const worker = async () => {
+    for (let f = queue.shift(); f; f = queue.shift()) {
+      try {
+        const next = withIamMember(await gapi("run", "GET", `/${f.service}:getIamPolicy`), INVOKER_ROLE, "allUsers");
+        if (!next) continue;
+        await gapi("run", "POST", `/${f.service}:setIamPolicy`, { body: { policy: next } });
+        fixed.push(f.name);
+      } catch (e) {
+        failed.push({ name: f.name, error: e.message });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, worker));
+  return { total: list.length, fixed: fixed.sort(), failed };
+}
+
 /** คำสั่งให้สิทธิ์ลงลายมือชื่อ token ด้วยตนเอง (ใช้เมื่อตัวติดตั้งทำให้ไม่สำเร็จ) */
 export function tokenSignerCommand(project) {
   return (
@@ -481,6 +523,21 @@ export async function runInstall(o, io) {
     if (!ok) throw new Error("deploy ไม่สำเร็จ 3 ครั้ง อ่านข้อความผิดพลาดด้านบน แก้ไขแล้วรันคำสั่งติดตั้งอีกครั้ง (ขั้นที่เสร็จแล้วจะถูกข้าม)");
     done.push("deploy Cloud Functions, Rules, Indexes และหน้าเว็บ");
 
+    // firebase deploy ตั้งสิทธิ์เรียกใช้เฉพาะตอนสร้างฟังก์ชัน ถ้าพลาดครั้งนั้น deploy ซ้ำก็ไม่แก้ให้ ปุ่มในแอปจะขึ้นข้อผิดพลาดตลอด
+    try {
+      const r = await io.openCallables(project);
+      if (r.fixed.length) {
+        io.ok(`เติมสิทธิ์เรียกใช้ฟังก์ชันที่ขาดอยู่: ${r.fixed.join(", ")}`);
+        done.push(`เติมสิทธิ์เรียกใช้ฟังก์ชัน ${r.fixed.length} รายการ`);
+      } else if (!r.failed.length) io.ok(`แอปเรียกใช้ฟังก์ชันได้ครบ ${r.total} รายการ`);
+      for (const f of r.failed) {
+        io.warn(`เติมสิทธิ์เรียกใช้ ${f.name} ไม่สำเร็จ (${f.error})`);
+        todo.push(`(จำเป็น) เปิดให้แอปเรียกใช้ ${f.name}: รันใน Cloud Shell ด้วยบัญชี Owner: ${openCallableCommand(project, f.name)}`);
+      }
+    } catch (e) {
+      io.warn(`ตรวจสิทธิ์เรียกใช้ฟังก์ชันไม่สำเร็จ (${e.message}) ถ้าปุ่มใดในแอปขึ้นข้อผิดพลาด ให้รันคำสั่งติดตั้งอีกครั้ง`);
+    }
+
     // ไม่มีสิทธิ์นี้ นักเรียนเข้าสู่ระบบด้วยรหัสประจำตัวและจับคู่ iPad ไม่ได้ (ขึ้น "เกิดข้อผิดพลาดภายในระบบ")
     try {
       const r = await io.allowTokenSigning(project, app.appId);
@@ -509,6 +566,7 @@ const SERVICES = {
   appcheck: ["https://firebaseappcheck.googleapis.com", "v1"],
   iam: ["https://iam.googleapis.com", "v1"],
   functions: ["https://cloudfunctions.googleapis.com", "v2"],
+  run: ["https://run.googleapis.com", "v1"],
 };
 
 function realIo(o) {
@@ -700,6 +758,7 @@ function realIo(o) {
       if (next) await gapi("iam", "POST", `${path}:setIamPolicy`, { body: { policy: next } });
       return { email, changed: !!next };
     },
+    openCallables: (p) => openCallables(gapi, p),
     ensureBudget: async (p, account, amount) => {
       const list = (await gapi("budgets", "GET", `/${account}/budgets`)).budgets ?? [];
       if (list.some((b) => b.displayName === BUDGET_NAME)) return false;

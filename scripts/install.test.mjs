@@ -3,13 +3,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BILLED_APIS,
+  callableServices,
   detectProject,
   FREE_APIS,
   INSTALL_CONFIG,
   defaultBudget,
   functionsEnvFile,
   installConfig,
+  INVOKER_ROLE,
   isValidProjectId,
+  openCallableCommand,
+  openCallables,
   parseArgs,
   projectNumberFromAppId,
   runInstall,
@@ -90,6 +94,12 @@ function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ proje
       const changed = !s.signer;
       s.signer = true;
       return { email: "123456789-compute@developer.gserviceaccount.com", changed };
+    },
+    openCallables: async (p) => {
+      calls.push(["openCallables", p]);
+      const fixed = s.closed ?? [];
+      s.closed = [];
+      return { total: 86, fixed, failed: [] };
     },
     fb: (args, opts = {}) => {
       calls.push(["fb", args.join(" "), opts]);
@@ -235,6 +245,55 @@ test("ให้สิทธิ์ออก token ไม่สำเร็จ: �
   };
   const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
   assert.ok(r.todo.some((t) => t.startsWith("(จำเป็น)") && t.includes(tokenSignerCommand(P))));
+});
+
+test("เติมสิทธิ์เรียกใช้ฟังก์ชันที่ขาดหลัง deploy ทุกครั้ง และบอกเฉพาะเมื่อเติมจริง", async () => {
+  const { s, io, calls } = fakeProject({ fresh: true });
+  s.closed = ["reviewActivityRequest"];
+  const r = await runInstall(parseArgs(["--auto"]), io);
+  const opened = calls.findIndex((c) => c[0] === "openCallables");
+  assert.ok(opened > calls.findLastIndex((c) => c[0] === "fb" && c[1].startsWith("deploy")));
+  assert.ok(r.done.some((d) => d.includes("สิทธิ์เรียกใช้ฟังก์ชัน 1 รายการ")));
+  const again = await runInstall(parseArgs(["--auto"]), io);
+  assert.ok(!again.done.some((d) => d.includes("สิทธิ์เรียกใช้ฟังก์ชัน")));
+});
+
+test("เติมสิทธิ์เรียกใช้ไม่สำเร็จ: ติดตั้งจบ และบอกคำสั่งที่ต้องรันเอง", async () => {
+  const { io } = fakeProject({ fresh: false });
+  io.openCallables = async () => ({ total: 2, fixed: [], failed: [{ name: "saveActivityRequest", error: "denied" }] });
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.ok(r.todo.some((t) => t.startsWith("(จำเป็น)") && t.includes(openCallableCommand(P, "saveActivityRequest"))));
+  io.openCallables = async () => {
+    throw new Error("network");
+  };
+  assert.ok((await runInstall(parseArgs(["--project", P, "--yes"]), io)).url);
+});
+
+test("callableServices: เฉพาะฟังก์ชันที่แอปเรียก ไม่เปิดงานตั้งเวลาหรือฟังก์ชันของระบบอื่น", () => {
+  const fn = (name, labels, service = `projects/p/locations/r/services/${name.toLowerCase()}`) => ({ name: `projects/p/locations/r/functions/${name}`, labels, serviceConfig: { service } });
+  const on = { "deployment-callable": "true" };
+  assert.deepEqual(callableServices([fn("saveX", on), fn("dailyCleanup", { "deployment-scheduled": "true" }), fn("other", { ...on, "firebase-functions-codebase": "shop" }), fn("half", on, null), fn("plain")]), [
+    { name: "saveX", service: "projects/p/locations/r/services/savex" },
+  ]);
+  assert.deepEqual(callableServices(undefined), []);
+});
+
+test("openCallables: อ่านครบทุกหน้า เติมเฉพาะตัวที่ขาด คงสิทธิ์เดิม และรายงานตัวที่ทำไม่ได้", async () => {
+  const fn = (name) => ({ name: `projects/${P}/locations/r/functions/${name}`, labels: { "deployment-callable": "true" }, serviceConfig: { service: `svc/${name}` } });
+  const open = { role: INVOKER_ROLE, members: ["allUsers"] };
+  const kept = { role: "roles/run.viewer", members: ["user:a@b.c"] };
+  const policies = { "svc/a": { bindings: [open] }, "svc/b": { etag: "x", bindings: [kept] }, "svc/c": {}, "svc/d": null };
+  const sets = [];
+  const gapi = async (service, method, path, { query, body } = {}) => {
+    if (service === "functions") return query.pageToken ? { functions: [fn("c"), fn("d")] } : { functions: [fn("a"), fn("b")], nextPageToken: "2" };
+    const [name, action] = path.slice(1).split(":");
+    if (!policies[name]) throw new Error("denied");
+    if (action === "getIamPolicy") return policies[name];
+    sets.push([name, body.policy]);
+    return {};
+  };
+  assert.deepEqual(await openCallables(gapi, P), { total: 4, fixed: ["b", "c"], failed: [{ name: "d", error: "denied" }] });
+  assert.deepEqual(sets.sort(), [["svc/b", { etag: "x", bindings: [kept, open] }], ["svc/c", { bindings: [open] }]]);
 });
 
 test("withIamMember: เพิ่มสิทธิ์โดยไม่ลบสิทธิ์เดิม", () => {

@@ -87,6 +87,13 @@ service cloud.firestore {
       }
     }
 
+    // คำขอจัดกิจกรรมของครู: ผู้ขอและครูผู้ร่วมจัดเห็นของตน ผู้ดูแลทั้งโรงเรียนเห็นทั้งหมด · เขียนผ่าน Cloud Functions เท่านั้น
+    match /activityRequests/{requestId} {
+      allow read: if schoolWide()
+        || (isStaff() && (resource.data.teacherId == tid() || resource.data.coTeachers.hasAny([tid()])));
+      allow write: if false;
+    }
+
     // ประวัติการเข้าร่วมของนักเรียนข้ามกิจกรรม (collection group)
     match /{path=**}/attendance/{studentId} {
       allow read: if isStaff() || (isStudent() && resource.data.studentId == sid());

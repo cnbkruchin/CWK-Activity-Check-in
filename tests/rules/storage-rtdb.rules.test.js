@@ -85,6 +85,24 @@ describe("Storage: ไฟล์แนบใบลา", () => {
   });
 });
 
+describe("Storage: เอกสารแนบคำขอจัดกิจกรรม", () => {
+  it("ครูอัปโหลดเข้าโฟลเดอร์พักของตนได้ · ไฟล์ที่เก็บแล้วไม่มีใครเขียนทับได้ · ผู้ขอและผู้ดูแลทั้งโรงเรียนเปิดดูได้ ครูอื่นและนักเรียนไม่ได้", async () => {
+    const path = "requestUploads/t-home/plan.pdf";
+    const pdf = { contentType: "application/pdf" };
+    await assertSucceeds(uploadBytes(ref(storageAs("u1", HOMEROOM), path), img(), pdf));
+    await assertFails(uploadBytes(ref(storageAs("u2", OWNER), "requestUploads/t-home/x.pdf"), img(), pdf));
+    await assertFails(uploadBytes(ref(storageAs("u1", HOMEROOM), "requestUploads/t-home/x.html"), img(), { contentType: "text/html" }));
+    await assertFails(uploadBytes(ref(storageAs("u1", HOMEROOM), "requestUploads/t-home/big.pdf"), img(6 * 1024 * 1024), pdf));
+    const kept = "activityRequests/t-home/plan.pdf";
+    await env.withSecurityRulesDisabled((ctx) => uploadBytes(ref(ctx.storage(), kept), img(), pdf));
+    for (const [uid, c] of [["u1", HOMEROOM], ["u3", EXEC], ["u4", ADMIN]]) {
+      await assertSucceeds(getBytes(ref(storageAs(uid, c), kept)));
+      await assertFails(uploadBytes(ref(storageAs(uid, c), kept), img(2048), pdf));
+    }
+    for (const [uid, c] of [["u5", OWNER], ["stu_10001", STUDENT]]) await assertFails(getBytes(ref(storageAs(uid, c), kept)));
+  });
+});
+
 describe("Storage: รูปกิจกรรม รายงาน และโลโก้", () => {
   it("เฉพาะครูผู้รับผิดชอบกิจกรรมนั้นอัปโหลดรูปได้", async () => {
     await assertSucceeds(uploadBytes(ref(storageAs("own", OWNER), "activities/act1/photos/p1.jpg"), img(), { contentType: "image/jpeg" }));

@@ -1,7 +1,7 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { REGION } from "../config";
-import { auth, db, FieldValue, rtdb, Timestamp } from "../lib/firebase";
+import { auth, bucket, db, FieldValue, rtdb, Timestamp } from "../lib/firebase";
 import { getSettings } from "../lib/settings";
 import { isActiveSession, type SessionRec } from "../lib/sessions";
 import { canAutoClose } from "../lib/activityEdit";
@@ -99,6 +99,11 @@ export const dailyCleanup = onSchedule(
     const pairings = await purge("kioskPairings", "expiresAt", Timestamp.fromMillis(now));
     const attempts = await purge("loginAttempts", "updatedAt", Timestamp.fromMillis(now - 86_400_000));
 
+    // ไฟล์แนบที่อัปโหลดแล้วแต่ไม่ได้ส่งคำขอจัดกิจกรรม
+    const [uploads] = await bucket().getFiles({ prefix: "requestUploads/" });
+    const unsent = uploads.filter((f) => now - Date.parse(String(f.metadata.timeCreated)) > 86_400_000);
+    await Promise.all(unsent.map((f) => f.delete({ ignoreNotFound: true })));
+
     // 4) บัญชี Google ชั่วคราวที่ไม่ได้ผูก (ไม่มี claims) อายุเกิน 1 วัน
     let tempUsers = 0;
     let pageToken: string | undefined;
@@ -117,6 +122,6 @@ export const dailyCleanup = onSchedule(
       pageToken = page.pageToken;
     } while (pageToken);
 
-    logger.info("ทำความสะอาดข้อมูลประจำวันเสร็จ", { expired, faces, kioskItems, pairings, attempts, tempUsers });
+    logger.info("ทำความสะอาดข้อมูลประจำวันเสร็จ", { expired, faces, kioskItems, pairings, attempts, tempUsers, unsent: unsent.length });
   },
 );

@@ -360,6 +360,27 @@ describe("ฝ่ายกิจการฯ ผู้บริหาร แล�
   });
 });
 
+describe("คำขอจัดกิจกรรมของครู", () => {
+  it("ผู้ขอ ครูผู้ร่วมจัด และผู้ดูแลทั้งโรงเรียนอ่านได้ · ครูอื่นและนักเรียนอ่านไม่ได้ · ไม่มีใครเขียนตรงได้", async () => {
+    const r = { teacherId: "t-home", coTeachers: ["t-owner"], status: "pending", semesterId: "2569-2", name: "ค่าย" };
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "activityRequests/r1"), r));
+    for (const [uid, c] of [["u1", HOMEROOM], ["u2", OWNER], ["u3", AFFAIRS], ["u4", EXEC], ["u5", ADMIN]]) await assertSucceeds(getDoc(doc(as(uid, c), "activityRequests/r1")));
+    for (const [uid, c] of [["u6", OTHER_OWNER], ["stu_10001", STUDENT], ["k", KIOSK]]) await assertFails(getDoc(doc(as(uid, c), "activityRequests/r1")));
+    await assertFails(getDoc(doc(anon(), "activityRequests/r1")));
+    // คำสั่งค้นที่หน้าเว็บใช้
+    const list = (db, ...w) => getDocs(query(collection(db, "activityRequests"), ...w));
+    await assertSucceeds(list(as("u1", HOMEROOM), where("teacherId", "==", "t-home")));
+    await assertSucceeds(list(as("u2", OWNER), where("coTeachers", "array-contains", "t-owner")));
+    await assertSucceeds(list(as("u3", AFFAIRS), where("status", "==", "pending")));
+    await assertSucceeds(list(as("u4", EXEC), where("semesterId", "==", "2569-2")));
+    await assertFails(list(as("u1", HOMEROOM), where("status", "==", "pending")));
+    for (const [uid, c] of [["u1", HOMEROOM], ["u3", AFFAIRS], ["u5", ADMIN]]) {
+      await assertFails(updateDoc(doc(as(uid, c), "activityRequests/r1"), { status: "approved" }));
+      await assertFails(setDoc(doc(as(uid, c), "activityRequests/r2"), r));
+    }
+  });
+});
+
 describe("iPad ส่วนกลาง (kiosk)", () => {
   it("อ่านกิจกรรมได้ อัปเดตเฉพาะสถิติของเครื่องตนเอง", async () => {
     const db = as("kiosk_ipad-01", KIOSK);

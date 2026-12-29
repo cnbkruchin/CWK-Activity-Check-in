@@ -63,6 +63,8 @@ export interface ActivityDoc {
   reopenedAt?: unknown;
   /** ล้างผลการเช็กอินทั้งกิจกรรมครั้งล่าสุด (รายการค้างใน iPad ที่บันทึกก่อนเวลานี้จะไม่ถูกนำเข้า) */
   attendanceClearedAt?: Timestamp | null;
+  /** เปิดระบบให้จากคำขอจัดกิจกรรมของครู */
+  requestId?: string;
 }
 
 export async function loadActivity(id: string): Promise<ActivityDoc> {

@@ -81,6 +81,14 @@ export async function sendToHomeroom(classId: string, m: PushMessage): Promise<v
   await sendToUids(uids, m);
 }
 
+/** ส่งแจ้งเตือนถึงครูตามรหัสครู (ทุกบัญชีที่ผูกไว้) */
+export async function sendToTeachers(teacherIds: string[], m: PushMessage): Promise<void> {
+  const ids = [...new Set(teacherIds)].filter(Boolean);
+  if (!ids.length) return;
+  const snaps = await db.getAll(...ids.map((id) => db.doc(`teachers/${id}`)));
+  await sendToUids(snaps.filter((s) => s.get("active") === true).flatMap((s) => (s.get("authUids") as string[] | undefined) ?? []), m);
+}
+
 export function topicsFor(roles: string[], classId?: string): string[] {
   const t = roles.map((r) => `role_${r}`);
   if (classId) t.push(`class_${classId}`);

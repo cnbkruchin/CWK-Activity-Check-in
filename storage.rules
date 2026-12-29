@@ -43,6 +43,17 @@ service firebase.storage {
         || (hasAnyRole(['homeroom']) && request.auth.token.get('hc', []).hasAny([studentClass(studentId)]));
     }
 
+    // เอกสารแนบคำขอจัดกิจกรรม (ไม่เกิน 5 MB): ครูอัปโหลดเข้าโฟลเดอร์พัก แล้ว Cloud Function ย้ายไปเก็บเมื่อส่งคำขอ
+    // ไฟล์ที่เก็บแล้วเขียนทับไม่ได้ ผู้พิจารณาจึงเห็นฉบับเดียวกับที่ส่ง
+    match /requestUploads/{teacherId}/{file} {
+      allow create: if hasAnyRole(['homeroom', 'activity_owner']) && request.auth.token.get('tid', '') == teacherId
+        && request.resource.size < 5 * 1024 * 1024 && isImageOrPdf();
+    }
+    match /activityRequests/{teacherId}/{file} {
+      allow read: if hasAnyRole(['affairs', 'executive', 'admin']) || (isStaff() && request.auth.token.get('tid', '') == teacherId);
+      allow write: if false;
+    }
+
     // ครูผู้รับผิดชอบหลัก (owner) หรือครูผู้รับผิดชอบร่วม (owners)
     function ownsActivity(activityId) {
       let a = firestore.get(/databases/(default)/documents/activities/$(activityId)).data;

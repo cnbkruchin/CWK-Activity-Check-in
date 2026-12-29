@@ -20,15 +20,15 @@ export const countText = (rows) => {
 
 /** คอลัมน์ของไฟล์ส่งออก (xlsx = ความกว้างใน Excel, pdf = ความกว้างใน A4 แนวนอน) */
 export const COLUMNS = [
-  { label: "เลขที่", xlsx: 10, pdf: 42, of: (r) => r.certNo },
-  { label: "ผู้รับ", xlsx: 32, pdf: 125, of: (r) => r.name },
+  { label: "เลขที่", xlsx: 10, pdf: 38, of: (r) => r.certNo },
+  { label: "ผู้รับ", xlsx: 32, pdf: 108, of: (r) => r.name },
   { label: "รายละเอียด", xlsx: 36, pdf: "*", of: (r) => awardNote(r) },
-  { label: "รางวัล", xlsx: 34, pdf: 125, of: (r) => r.title },
-  { label: "ภาคเรียน", xlsx: 28, pdf: 72, of: (r) => r.semesterLabel.replace("ภาคเรียนที่ ", "").replace(" ปีการศึกษา ", "/") },
-  { label: "วันที่มอบ", xlsx: 14, pdf: 52, of: (r) => thaiDateShort(`${r.date}T05:00:00Z`) },
-  { label: "ผู้อนุมัติ", xlsx: 28, pdf: 92, of: (r) => r.approvedByName },
-  { label: "รหัสตรวจสอบ", xlsx: 18, pdf: 82, of: (r) => codeText(r.code) },
-  { label: "สถานะ", xlsx: 40, pdf: 72, of: (r) => (r.status === "revoked" ? `ยกเลิก ${thaiDateShort(r.revokedAt)}${r.revokeReason ? `: ${r.revokeReason}` : ""}` : STATUS.valid) },
+  { label: "รางวัล", xlsx: 34, pdf: 100, of: (r) => r.title },
+  { label: "ภาคเรียน", xlsx: 28, pdf: 38, of: (r) => r.semesterLabel.replace("ภาคเรียนที่ ", "").replace(" ปีการศึกษา ", "/") },
+  { label: "วันที่มอบ", xlsx: 14, pdf: 46, of: (r) => thaiDateShort(`${r.date}T05:00:00Z`) },
+  { label: "ผู้อนุมัติ", xlsx: 28, pdf: 90, of: (r) => r.approvedByName },
+  { label: "รหัสตรวจสอบ", xlsx: 18, pdf: 78, of: (r) => codeText(r.code) },
+  { label: "สถานะ", xlsx: 40, pdf: 64, of: (r) => (r.status === "revoked" ? `ยกเลิก ${thaiDateShort(r.revokedAt)}${r.revokeReason ? `: ${r.revokeReason}` : ""}` : STATUS.valid) },
 ];
 export const registerSheet = (rows, year) => ({
   name: `ทะเบียน ${year}`,

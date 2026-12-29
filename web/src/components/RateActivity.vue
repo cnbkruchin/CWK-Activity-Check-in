@@ -34,7 +34,7 @@ async function send(a) {
   busy.value = a.id;
   try {
     await call("rateActivity", { activityId: a.id, stars: stars[a.id], comment: notes[a.id] ?? "" });
-    toast("ส่งผลประเมินแล้ว ขอบคุณที่ช่วยประเมิน", "ok");
+    toast("ส่งผลประเมินแล้ว คะแนน “ร่วมประเมิน” จะเพิ่มในรอบสรุปคืนนี้", "ok");
     emit("rated", a.id);
   } catch (e) {
     toast(errorText(e), "bad", 6000);

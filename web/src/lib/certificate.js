@@ -215,6 +215,7 @@ export const unknownVariables = (t) => [...new Set(t.blocks.flatMap((b) => [...S
 
 /** กว้าง 62 พอยท์ (2.2 ซม.) สแกนจากกระดาษได้ด้วยกล้องมือถือทั่วไป */
 export const QR_WIDTH = 62;
+const QR_MIN = 57; // 2 ซม. เล็กกว่านี้สแกนจากกระดาษได้ยาก
 const qrHeight = (w) => w * 1.34;
 
 /** ที่ว่างสำหรับ QR เมื่อแบบไม่ได้กำหนดตำแหน่งไว้: ล่างกลาง → มุมล่าง → มุมบน เลือกจุดแรกที่ไม่ทับข้อความ */
@@ -234,7 +235,8 @@ function freeSpot({ w, h, items }, measure) {
 }
 
 function addQr(page, box, { panel, code }, measure) {
-  const [w, h] = [box.w, qrHeight(box.w)];
+  const w = Math.max(box.w, QR_MIN);
+  const h = qrHeight(w);
   const x = Math.min(box.x, page.w - w);
   const y = Math.min(box.y, page.h - h);
   page.items.push({ k: "svg", svg: panel(w, h), x, y, w, h, block: "qr" });

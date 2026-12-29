@@ -6,14 +6,14 @@
       <p class="small muted">ให้ความเห็นต่อการเสนอชื่อได้ ฝ่ายกิจการนักเรียนเห็นก่อนอนุมัติ นักเรียนไม่เห็น</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th class="right">อันดับ</th><th>ชื่อ</th><th class="right">คะแนน</th><th v-for="[m, label] in metrics" :key="m" class="right">{{ label }}</th><th>ความเห็นครูที่ปรึกษา</th></tr></thead>
+          <thead><tr><th class="right">อันดับ</th><th>ชื่อ</th><th class="right">คะแนน</th><th v-for="[m, label] in metrics" :key="m" class="right part">{{ label }}</th><th>ความเห็นครูที่ปรึกษา</th></tr></thead>
           <tbody>
             <tr v-for="r in shown" :key="r.id">
               <td class="right">{{ r.classRank ?? "-" }}</td>
               <td class="who"><strong>{{ r.name }}</strong><div class="small muted">{{ rowNote("student", r).split(" · ").slice(1).join(" · ") }}</div><span v-if="r.proposed" class="badge info">ระบบเสนอ</span><span v-else-if="r.out" class="small muted">{{ OUT_LABEL[r.out] }}</span></td>
               <td class="right"><strong>{{ scoreText(r.score) }}</strong></td>
-              <td v-for="[m] in metrics" :key="m" class="right">{{ scoreText(r.parts[m]) }}</td>
-              <td>
+              <td v-for="[m] in metrics" :key="m" class="right part">{{ scoreText(r.parts[m]) }}</td>
+              <td class="op">
                 <span v-if="approved.has(r.id)" class="badge ok">อนุมัติรางวัลแล้ว</span>
                 <template v-else>
                   <span class="ask" role="group" :aria-label="`ความเห็นต่อ ${r.name}`">
@@ -80,4 +80,11 @@ onMounted(async () => {
 .who { min-width: 170px; }
 .ask { display: inline-flex; gap: 6px; }
 .ask .btn { white-space: nowrap; }
+/* มือถือ: ปุ่มให้ความเห็นอยู่ใต้ชื่อ ไม่ต้องเลื่อนตารางไปด้านข้าง (ร้อยละแต่ละข้ออยู่ใต้ชื่อแล้ว) */
+@media (max-width: 720px) {
+  thead, .part { display: none; }
+  tr { display: grid; grid-template-columns: 2.2em 1fr auto; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  td { border: 0; padding: 4px 6px; }
+  .op { grid-column: 2 / -1; }
+}
 </style>

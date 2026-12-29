@@ -4,7 +4,7 @@
   <p v-else-if="err" class="alert bad">{{ err }} <button class="btn sm" type="button" @click="load">ลองใหม่</button></p>
   <template v-else>
     <p v-if="data.finalized" class="alert info small">ปิดภาคเรียนแล้ว คะแนนนี้เป็นคะแนนสุดท้าย</p>
-    <p v-else class="small muted">เห็นเฉพาะคะแนนของตนเอง · ปรับทุกครั้งที่กิจกรรมปิดและสรุปผลแล้ว<template v-if="updated"> · ล่าสุด {{ thaiDateTime(updated) }}</template></p>
+    <p v-else class="small muted">เห็นเฉพาะคะแนนของตนเอง · ปรับเมื่อปิดกิจกรรม และทุกคืน<template v-if="updated"> · ล่าสุด {{ thaiDateTime(updated) }}</template></p>
     <ScoreCard v-if="hasRole('student')" kind="student" title="นักเรียนดีเด่น" :data="data.student" :rules="rules" :open="open" />
     <ScoreCard v-if="hasRole('homeroom')" kind="advisor" title="ครูที่ปรึกษาดีเด่น" :data="data.advisor" :rules="rules" :open="open" empty-text="ยังไม่มีคะแนน คะแนนเริ่มแสดงหลังห้องที่ปรึกษามีกิจกรรมที่ปิดแล้ว" />
     <ScoreCard v-if="hasRole('activity_owner')" kind="organizer" title="ครูผู้จัดกิจกรรมดีเด่น" :data="data.organizer" :rules="rules" :open="open" empty-text="ยังไม่มีคะแนน คะแนนเริ่มแสดงหลังกิจกรรมที่รับผิดชอบปิดแล้ว" />

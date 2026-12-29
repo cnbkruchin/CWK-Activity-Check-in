@@ -24,7 +24,7 @@
           <dt>วันที่มอบ</dt><dd>{{ thaiDate(`${r.date}T05:00:00Z`) }}</dd>
           <dt>รหัสตรวจสอบ</dt><dd class="mono">{{ codeText(r.code) }}</dd>
         </dl>
-        <p class="alert small" :class="r.valid ? 'info' : 'bad'">เทียบชื่อ รางวัล และเลขที่ด้านบนกับใบที่ถืออยู่ ถ้าไม่ตรงกัน แสดงว่าใบนั้นถูกแก้ไข</p>
+        <p v-if="r.valid" class="alert info small">เทียบชื่อ รางวัล และเลขที่ด้านบนกับใบที่ถืออยู่ ถ้าไม่ตรงกัน แสดงว่าใบนั้นถูกแก้ไข</p>
       </template>
       <template v-else>
         <h2>ไม่พบในทะเบียน</h2>
@@ -40,7 +40,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { call, errorText } from "../lib/api";
 import { codeText, readCode } from "../lib/certQr";
-import { classLabelFull } from "../lib/labels";
+import { classLabelFull, formalName } from "../lib/labels";
 import { state } from "../lib/state";
 import { thaiDate } from "../lib/time";
 
@@ -51,7 +51,7 @@ const r = ref(null);
 const err = ref("");
 const bad = ref(false);
 const busy = ref(false);
-const who = computed(() => (r.value.kind === "room" ? `นักเรียนชั้น${classLabelFull(r.value.classId)}` : r.value.name));
+const who = computed(() => (r.value.kind === "room" ? `นักเรียนชั้น${classLabelFull(r.value.classId)}` : formalName(r.value.name))); // คำนำหน้าเต็มเหมือนบนเกียรติบัตร
 const detail = computed(() => {
   const c = r.value;
   if (c.kind === "student") return `นักเรียนชั้น${classLabelFull(c.classId)}`;

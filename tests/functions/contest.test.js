@@ -1,3 +1,4 @@
+import { getStorage } from "firebase-admin/storage";
 import { beforeAll, describe, expect, it } from "vitest";
 import { aauth, adb, artdb, clearAll, clientFor, expectError, seedStudent, seedTeacher, Timestamp } from "./helpers.js";
 
@@ -215,6 +216,15 @@ describe("ครูที่ปรึกษาอยู่ร่วมกิจ�
     await affairs.call("refreshAwardScores", { semesterId: SEM });
     expect(await org()).toMatchObject({ reports: before.reports + 1, toReport: before.toReport });
     expect((await teachers()).advisor.find((r) => r.id === "t-advisor")).toMatchObject({ present: 1, duty: 2 }); // rated, duty (live ยังเปิดอยู่)
+  }, 60_000);
+
+  it("ภาพในรายงาน A4: ครูทุกคนขอได้ นักเรียนขอไม่ได้ · ข้ามไฟล์ที่ฝังใน PDF ไม่ได้", async () => {
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const file = (n, body, contentType) => getStorage().bucket().file(`activities/duty/photos/${n}`).save(body, { contentType, resumable: false });
+    await Promise.all([file("a.jpg", jpg, "image/jpeg"), file("b.webp", jpg, "image/webp"), file("c.jpg", Buffer.alloc(1_300_000), "image/jpeg")]);
+    await adb.doc("activities/duty").update({ photos: ["gone.jpg", "a.jpg", "b.webp", "c.jpg"].map((n) => `activities/duty/photos/${n}`) });
+    expect(await boss.call("getActivityPhotos", { activityId: "duty" })).toEqual({ images: [`data:image/jpeg;base64,${jpg.toString("base64")}`], total: 4 });
+    await expectError(students["30002"].call("getActivityPhotos", { activityId: "duty" }), /ไม่มีสิทธิ์/);
   }, 60_000);
 
   it("นักเรียนที่ประเมินแล้วได้คะแนนร่วมประเมิน · คนที่ยังไม่ประเมินแต่ยังไม่ครบ 7 วันยังไม่ถูกหัก", async () => {

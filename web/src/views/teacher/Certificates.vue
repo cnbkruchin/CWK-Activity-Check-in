@@ -87,7 +87,7 @@
           <fieldset v-if="sel" class="stack">
             <legend>{{ { logo: "โลโก้โรงเรียน", sign: "ภาพลายเซ็น", qr: "QR ตรวจสอบ" }[sel.kind] ?? "แก้ไขข้อความที่เลือก" }}</legend>
             <p v-if="sel.kind === 'logo'" class="small muted">{{ assets?.logo ? "ใช้โลโก้จากหน้าตั้งค่าระบบ" : "ยังไม่ได้ตั้งโลโก้ ผู้ดูแลระบบเพิ่มได้ที่หน้าตั้งค่าระบบ" }}</p>
-            <p v-else-if="sel.kind === 'qr'" class="small muted">ลากไปวางบนพื้นที่ว่าง · ไม่ควรเล็กกว่า 2 ซม. เพราะสแกนจากกระดาษได้ยาก · ลบแล้วระบบวางให้อัตโนมัติเหมือนเดิม</p>
+            <p v-else-if="sel.kind === 'qr'" class="small muted">ลากไปวางบนพื้นที่ว่าง · เล็กสุด 2 ซม. เพื่อให้สแกนจากกระดาษได้</p>
             <template v-else-if="sel.kind === 'sign'">
               <p class="small muted">ลากวางเหนือเส้นลงนาม · ลากจุดด้านขวาเพื่อปรับขนาด</p>
               <label class="btn sm" :class="{ disabled: busy }">เปลี่ยนภาพลายเซ็น
@@ -111,7 +111,7 @@
             </template>
             <div class="row">
               <button class="btn sm" type="button" @click="centre(sel)">วางกลางหน้า</button>
-              <button v-if="sel.kind !== 'logo' && tpl.blocks.length > 1" class="btn sm danger" type="button" @click="removeBlock">{{ { sign: "ลบลายเซ็นนี้", qr: "ให้ระบบวางให้" }[sel.kind] ?? "ลบข้อความนี้" }}</button>
+              <button v-if="sel.kind !== 'logo' && tpl.blocks.length > 1" class="btn sm" :class="{ danger: sel.kind !== 'qr' }" type="button" @click="removeBlock">{{ { sign: "ลบลายเซ็นนี้", qr: "ให้ระบบวางให้" }[sel.kind] ?? "ลบข้อความนี้" }}</button>
             </div>
           </fieldset>
           <p v-if="unknown" class="alert warn small">ใช้ {{ unknown }} กับแบบนี้ไม่ได้ จะพิมพ์ออกมาตามนั้น กรุณาใช้ปุ่มแทรกข้อมูลด้านบน</p>

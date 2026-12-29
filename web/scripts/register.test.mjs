@@ -54,7 +54,9 @@ test("แบบที่กำหนดตำแหน่ง QR เอง วา
   const p = page(t);
   assert.deepEqual(p.items.filter((i) => i.k === "svg" && i.block === "qr").map((i) => [i.x, i.y, i.w]), [[70, 60, 80]]);
   assert.deepEqual([p.boxes.qr.x, p.boxes.qr.w], [70, 80]);
-  assert.ok(QR_WIDTH >= 57); // อย่างน้อย 2 ซม. บนกระดาษ
+  t.blocks.at(-1).w = 20;
+  assert.equal(page(t).boxes.qr.w, 57); // อย่างน้อย 2 ซม. บนกระดาษ แม้ย่อเล็กกว่านั้น
+  assert.ok(QR_WIDTH >= 57);
   const plain = buildCertificate(awardTemplate(), awardData({ ...sampleAward(), date: "2027-03-20" }, "รร"), { measure, image: null, logo: null });
   assert.ok(!plain.boxes.qr);
 });
@@ -67,6 +69,9 @@ test("ทะเบียน: เรียงตามเลขที่ ค้�
   assert.deepEqual(ids(), [1, 2, 10]);
   assert.deepEqual([ids({ find: "10/2569" }), ids({ find: "aaaa-bbbb" }), ids({ find: "ม.1/3" }), ids({ kind: "room" }), ids({ status: "revoked" }), ids({ find: "ไม่มี" })], [[10], [2], [1, 10], [2], [1], []]);
   assert.match(countText(rows), /รวม 3 ใบ · ใช้ได้ 2 · ยกเลิก 1/);
+  // กว้างรวมต้องไม่เกิน A4 แนวนอน (เหลือให้ช่องรายละเอียดอย่างน้อย 60 พอยท์)
+  const fixed = COLUMNS.reduce((n, c) => n + (typeof c.pdf === "number" ? c.pdf : 60) + 16, 0);
+  assert.ok(fixed <= 842 - 72, `กว้าง ${fixed}`);
   const sheet = registerSheet(filterRegister(rows), 2569);
   assert.equal(sheet.rows.length, 4);
   for (const r of sheet.rows) assert.equal(r.length, sheet.widths.length);

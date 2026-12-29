@@ -3,7 +3,7 @@
     <div class="row between">
       <h2>รายงานผลการจัดกิจกรรม</h2>
       <span class="row">
-        <span class="badge" :class="report ? 'ok' : ended ? 'warn' : ''">{{ report ? "ส่งรายงานแล้ว" : ended ? "ยังไม่ส่งรายงาน" : "ส่งได้หลังกิจกรรมจบ" }}</span>
+        <span class="badge" :class="sent ? 'ok' : ended ? 'warn' : ''">{{ sent ? "ส่งรายงานแล้ว" : ended ? "ยังไม่ส่งรายงาน" : "ส่งได้หลังกิจกรรมจบ" }}</span>
         <span class="badge" :class="activity.photos?.length ? 'ok' : ended ? 'warn' : ''">{{ activity.photos?.length ? `ภาพ ${activity.photos.length} ภาพ` : "ยังไม่มีภาพ" }}</span>
       </span>
     </div>
@@ -22,9 +22,9 @@
     </template>
 
     <div class="row acts">
-      <button v-if="ready && canManage && ended && !editing" class="btn" :class="{ primary: !report }" type="button" @click="edit">{{ report ? "แก้ไขรายงาน" : "เขียนรายงาน" }}</button>
+      <button v-if="ready && canManage && ended && !editing" class="btn" :class="{ primary: !sent }" :disabled="!loaded" type="button" @click="edit">{{ sent ? "แก้ไขรายงาน" : "เขียนรายงาน" }}</button>
       <label v-if="canManage" class="btn" :class="{ disabled: uploading }">{{ uploading ? "กำลังส่งภาพ…" : "ส่งภาพกิจกรรม" }}<input type="file" accept="image/*" multiple hidden :disabled="uploading" @change="upload" /></label>
-      <button class="btn" type="button" :disabled="busy" @click="pdf">รายงาน A4 (PDF)</button>
+      <button class="btn" type="button" :disabled="busy || !loaded" @click="pdf">รายงาน A4 (PDF)</button>
     </div>
 
     <template v-if="ratings">
@@ -72,6 +72,8 @@ const props = defineProps({
   perClass: { type: Array, default: () => [] },
 });
 const report = ref(null);
+const loaded = ref(false); // รอรายงานเดิมมาก่อนจึงเขียนหรือออกไฟล์ได้ ไม่เช่นนั้นจะทับของเดิม
+const sent = computed(() => !!(report.value ?? (loaded.value ? null : props.activity.reportedAt)));
 const ratings = ref(null);
 const photos = ref([]);
 const editing = ref(false);
@@ -118,7 +120,10 @@ watch(
 );
 let off = () => {};
 onMounted(() => {
-  off = onSnapshot(doc(db, `activityReports/${props.activity.id}`), (s) => (report.value = s.data({ serverTimestamps: "estimate" }) ?? null), () => undefined);
+  off = onSnapshot(doc(db, `activityReports/${props.activity.id}`), (s) => {
+    report.value = s.data({ serverTimestamps: "estimate" }) ?? null;
+    loaded.value = true;
+  }, () => (loaded.value = true));
 });
 onBeforeUnmount(() => off());
 watch(

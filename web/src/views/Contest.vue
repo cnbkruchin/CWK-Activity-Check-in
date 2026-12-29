@@ -8,7 +8,7 @@
       <select v-if="semesters.length > 1" v-model="semesterId" class="sem" aria-label="ภาคเรียน"><option v-for="s in semesters" :key="s.id" :value="s.id">{{ s.label }}{{ s.status === "active" ? " (ปัจจุบัน)" : "" }}</option></select>
     </header>
 
-    <div class="tabs">
+    <div ref="bar" class="tabs">
       <button v-for="(label, k) in tabs" :key="k" type="button" :class="{ active: tab === k }" @click="tab = k">{{ label }}</button>
     </div>
 
@@ -22,7 +22,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -45,6 +45,12 @@ const myRooms = computed(() => (isStudent.value ? [state.claims.classId] : hasRo
 const tabs = computed(() => ({ rooms: "คะแนนห้อง", ...(hasRole("student", "homeroom", "activity_owner") ? { mine: "คะแนนของฉัน" } : {}), rules: "เกณฑ์", results: "ประกาศผล" }));
 const tab = ref("rooms");
 watch(() => route.query.tab, (t) => (tab.value = tabs.value[t] ? t : "rooms"), { immediate: true });
+
+// มือถือ: แท็บที่เลือกอยู่ต้องไม่ถูกตัดขอบเมื่อเปิดจากลิงก์
+const bar = ref(null);
+const showTab = () => nextTick(() => bar.value?.querySelector(".active")?.scrollIntoView({ inline: "center", block: "nearest" }));
+watch(tab, showTab);
+onMounted(showTab);
 
 const semesters = ref([]);
 const semesterId = ref("");

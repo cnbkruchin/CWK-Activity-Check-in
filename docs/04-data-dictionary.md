@@ -238,7 +238,7 @@
 `signs` = `{รหัสรายการ: data URL}` ไม่เกิน 3 ภาพ (ยกเว้นการทำดัชนี), `updatedAt` · ผู้รับรางวัลได้ภาพผ่าน `getAwardCertificate` เฉพาะรางวัลที่อนุมัติแล้วของตน
 
 ### `settings/awards` — เกณฑ์คะแนนห้องและรางวัล (CF: `saveAwardRules`)
-`minActivities`, `steadyPercent`, `minScore`, `weights.{room,student,advisor,organizer}` (แต่ละประเภทรวมได้ 100), `quota.{ประเภท} = {scope: class/grade/school, count}`, `titles.{ประเภท}`, `updatedAt`, `updatedBy` · ยังไม่เคยบันทึก = ใช้ค่าเริ่มต้นใน `functions/src/lib/awards.ts`
+`minActivities`, `steadyPercent`, `minScore`, `weights.{room,student,advisor,organizer}` (แต่ละประเภทรวมได้ 100 · ข้อที่ไม่มีในค่าที่บันทึกไว้ = 0), `quota.{ประเภท} = {scope: class/grade/school, count}`, `titles.{ประเภท}`, `updatedAt`, `updatedBy` · ยังไม่เคยบันทึก = ใช้ค่าเริ่มต้นใน `functions/src/lib/awards.ts`
 
 ### `awardScores/{semesterId}_{rooms|teachers|m1…m6}` (CF) — คะแนนและการเสนอชื่อ
 คำนวณใหม่พร้อมสรุปภาคเรียน (ทุกคืน เมื่อปิดกิจกรรม ประมวลผล หรือ `refreshAwardScores`) · `rooms` = ทุกห้อง, `m1`…`m6` = นักเรียนของระดับชั้น (`rows[]`), `teachers` = `advisor[]` และ `organizer[]`
@@ -246,12 +246,46 @@
 | ฟิลด์ | ความหมาย |
 | --- | --- |
 | semesterId, finalized, activities, updatedAt, rules | ภาคเรียน ปิดภาคแล้วหรือไม่ จำนวนกิจกรรมที่ใช้คิด และเกณฑ์ที่ใช้คิดคะแนนชุดนี้ |
+| trackedSince | เวลา (ms) ที่เริ่มนับการประเมิน การเช็กอินของครูที่ปรึกษา และรายงาน (จาก `counters/contest.since`) |
+| แถวของห้อง: prevRank | อันดับในชั้นก่อนปิดกิจกรรมล่าสุด (ใช้แสดง ▲▼) |
 | แถว: id, name, score, parts | คะแนน 0–100 และร้อยละของแต่ละข้อ (`null` = ยังไม่มีข้อมูล ไม่นำมาคิด) |
 | แถว: rank, gradeRank, classRank | อันดับทั้งโรงเรียน ในระดับชั้น ในห้อง (คะแนนเท่ากันได้อันดับเดียวกัน) |
 | แถว: proposed, out | ระบบเสนอชื่อหรือไม่ · เหตุที่ไม่เสนอ `few`/`fraud`/`hours`/`low` |
 
 ### `awards/{semesterId}_{kind}_{targetId}` (CF: `approveAwards`, `revokeAward`, `setAwardCertificate`) — รางวัลที่อนุมัติแล้ว
-`kind` (`room`/`student`/`advisor`/`organizer`), `title`, `targetId`, `name`, `studentId`, `teacherId`, `classId`, `number`, `rooms[]`, `advisors[]`, `position`, `department` (ข้อมูลผู้รับ ณ วันที่อนุมัติ), `semesterId`, `semesterLabel`, `score`, `rank`, `parts`, `proposed`, `note` (เหตุผลเมื่อระบบไม่ได้เสนอ), `certNo`, `templateId` (ว่าง = แบบรางวัลมาตรฐาน), `date`, `approvedBy`, `approvedByName`, `approvedAt` · ยกเลิกรางวัล = ลบเอกสาร ข้อมูลเดิมอยู่ใน `auditLogs`
+`kind` (`room`/`student`/`advisor`/`organizer`), `title`, `targetId`, `name`, `studentId`, `teacherId`, `classId`, `number`, `rooms[]`, `advisors[]`, `position`, `department` (ข้อมูลผู้รับ ณ วันที่อนุมัติ), `semesterId`, `semesterLabel`, `score`, `rank`, `parts`, `proposed`, `note` (เหตุผลเมื่อระบบไม่ได้เสนอ), `certNo`, `templateId` (ว่าง = แบบรางวัลมาตรฐาน), `date`, `code` (รหัสตรวจสอบ = รหัสเอกสารใน `certRegister`), `approvedBy`, `approvedByName`, `approvedAt` · ยกเลิกรางวัล = ลบเอกสาร ข้อมูลเดิมอยู่ใน `auditLogs`
+
+### `certRegister/{รหัสตรวจสอบ}` (CF เท่านั้น) — ทะเบียนคุมเกียรติบัตรดีเด่น
+1 รายการต่อ 1 เลขที่ ไม่มีการลบ · รหัสสุ่ม 12 ตัว (60 บิต ไม่มี I L O U)
+
+| ฟิลด์ | ความหมาย |
+| --- | --- |
+| code, certNo, n, year | รหัสตรวจสอบ เลขที่ (`12/2569`) ลำดับ และปีการศึกษา |
+| awardId, semesterId, semesterLabel, kind, title, date | รางวัล ภาคเรียน และวันที่มอบ |
+| targetId, name, classId, rooms, advisors, position, department | ผู้รับ ณ วันที่อนุมัติ |
+| approvedBy, approvedByName, approvedAt | ผู้อนุมัติ |
+| status, revokedAt, revokedByName, revokeReason | `valid` \| `revoked` และการยกเลิก |
+| prints, lastPrintAt | จำนวนครั้งที่ออกไฟล์ และครั้งล่าสุด |
+
+บุคคลทั่วไปตรวจทีละใบผ่าน `verifyCertificate` ซึ่งไม่ส่งรหัสนักเรียน ผู้อนุมัติ หรือเหตุผลที่ยกเลิกกลับไป
+
+### `awardBoards/{semesterId}` (CF: `announceAwards`) — ประกาศผลรางวัล
+`winners.{room,student,advisor,organizer}[]` = `{name, title, classId, rooms, advisors, department, score}`, `count`, `semesterLabel`, `announcedAt`, `announcedByName` · ไม่มีเอกสาร = ยังไม่ประกาศ · ปรับเองเมื่ออนุมัติหรือยกเลิกรางวัลหลังประกาศ
+
+### `awardOpinions/{semesterId}_{studentId}` (CF: `saveAwardOpinion`) — ความเห็นครูที่ปรึกษา
+`semesterId`, `studentId`, `classId`, `opinion` (`support`/`object`), `note` (บังคับเมื่อไม่เห็นด้วย), `by`, `byName`, `at` · นักเรียนอ่านไม่ได้
+
+### `advisorPresence/{activityId}` (CF: `advisorCheckIn`, `setAdvisorPresence`) — ครูที่ปรึกษาที่อยู่ร่วมกิจกรรม
+`people.{teacherId}` = `{name, rooms[], at, by ("self" หรือรหัสครูที่บันทึกให้), byName, distanceM}`
+
+### `activityReports/{activityId}` (CF: `saveActivityReport`) — รายงานผลการจัดกิจกรรม
+`result`, `problems`, `suggestions`, `createdAt`, `createdByName`, `updatedAt`, `updatedByName` · เวลาที่ส่งครั้งแรกอยู่ใน `activities.reportedAt` ด้วย
+
+### `activityRatings/{สุ่ม}` และ `ratingSums/{activityId}` (CF: `rateActivity`) — ผลประเมินกิจกรรม
+`activityRatings` = `activityId`, `semesterId`, `stars` (1–5), `comment` **ไม่มีชื่อ รหัส หรือเวลาของผู้ประเมิน** · `ratingSums` = `n`, `sum`, `s1`…`s5` · เอกสารการเช็กอินเก็บเพียง `ratedAt` ว่าประเมินแล้ว ไม่เก็บจำนวนดาว · ครูเห็นผลเมื่อมีผู้ประเมิน 5 คนขึ้นไป
+
+### `counters/contest` (CF เท่านั้น)
+`since` = เวลาที่คิดคะแนนครั้งแรกหลังอัปเดตเป็น 1.14.0
 
 ### `counters/awardCert_{ปีการศึกษา}` (CF เท่านั้น)
 `n` = เลขที่เกียรติบัตรล่าสุดของปีนั้น ไม่ใช้เลขซ้ำแม้ยกเลิกรางวัล
@@ -280,7 +314,7 @@
 | studentId, classId, semesterId | |
 | activityId, activityName | null เมื่อปรับด้วยมือ |
 | points | คะแนน (ติดลบได้ เมื่อหักคืน) |
-| source | `attendance`, `ontime_bonus`, `streak_bonus`, `manual`, `reversal`, `correction` (ส่วนต่างเมื่อแก้คะแนนกิจกรรมหลังส่งออกแล้ว) |
+| source | `attendance`, `ontime_bonus`, `streak_bonus`, `merit` (บันทึกความดี), `manual`, `reversal`, `correction` (ส่วนต่างเมื่อแก้คะแนนกิจกรรมหลังส่งออกแล้ว) |
 | reason, createdAt, createdBy | ที่มา |
 | exportedBatchId, exportedAt | ชุดการส่งออกคะแนนพฤติกรรม (null = ยังไม่ส่ง) |
 | reversalOf | อ้างถึงรายการเดิมที่หักคืน |

@@ -173,6 +173,7 @@
 | isRemedial | boolean | กิจกรรมซ่อม |
 | remedialFor | activityId \| null | กิจกรรมซ่อมนี้ซ่อมให้กิจกรรมใด (null = ชั่วโมงซ่อมทั่วไป) |
 | photos | string[] | ตำแหน่งรูปใน Storage |
+| reportedAt | timestamp | ส่งรายงานผลการจัดกิจกรรมครั้งแรกเมื่อใด (ไม่มี = ยังไม่ส่ง) |
 | actual | map | สถิติหลังปิด: checkedIn, checkedOut, completed, onTime, late, kioskUsers, kioskSharePercent, kioskRates, perClass |
 | createdBy, createdAt, updatedBy, updatedAt, closedAt, closedBy, cancelledAt, cancelReason | | ถูกลบเมื่อเปิดอีกครั้ง: closedAt, closedBy, cancelledAt, cancelReason |
 | reopenedAt, reopenedBy | Timestamp, teacherId | เปิดอีกครั้งล่าสุด (เหตุผลอยู่ใน `auditLogs`) |
@@ -199,6 +200,8 @@
 | flags | string[] | `shared_device`, `manual`, `backdated` (ครูบันทึกหลังเลยเวลา ใช้เวลาเริ่ม/จบของกิจกรรม), `teacher_scan`, `no_checkout`, `fraud_confirmed`, `offline_sync`, `card_visual_check`, `face_1to1`, `appeal`, `hours_adjusted`, `kiosk_far_from_site` |
 | deviceId | string \| null | เครื่องที่ใช้ |
 | fraudReason | string \| null | |
+| ratedAt | Timestamp | ประเมินกิจกรรมแล้วเมื่อใด (ไม่เก็บจำนวนดาว) |
+| merit | map | บันทึกความดี `{type, note, byName}` |
 
 #### `activities/{id}/private/secrets` (CF) — `kioskPin` (PIN เปิดกิจกรรมบน iPad)
 
@@ -273,10 +276,10 @@
 `winners.{room,student,advisor,organizer}[]` = `{name, title, classId, rooms, advisors, department, score}`, `count`, `semesterLabel`, `announcedAt`, `announcedByName` · ไม่มีเอกสาร = ยังไม่ประกาศ · ปรับเองเมื่ออนุมัติหรือยกเลิกรางวัลหลังประกาศ
 
 ### `awardOpinions/{semesterId}_{studentId}` (CF: `saveAwardOpinion`) — ความเห็นครูที่ปรึกษา
-`semesterId`, `studentId`, `classId`, `opinion` (`support`/`object`), `note` (บังคับเมื่อไม่เห็นด้วย), `by`, `byName`, `at` · นักเรียนอ่านไม่ได้
+`semesterId`, `studentId`, `studentName`, `classId`, `opinion` (`support`/`object`), `note` (บังคับเมื่อไม่เห็นด้วย), `by`, `byName`, `at` · นักเรียนอ่านไม่ได้
 
 ### `advisorPresence/{activityId}` (CF: `advisorCheckIn`, `setAdvisorPresence`) — ครูที่ปรึกษาที่อยู่ร่วมกิจกรรม
-`people.{teacherId}` = `{name, rooms[], at, by ("self" หรือรหัสครูที่บันทึกให้), byName, distanceM}`
+`activityId`, `semesterId`, `people.{teacherId}` = `{name, rooms[], at, by ("self" หรือรหัสครูที่บันทึกให้), byName, distanceM}`
 
 ### `activityReports/{activityId}` (CF: `saveActivityReport`) — รายงานผลการจัดกิจกรรม
 `result`, `problems`, `suggestions`, `createdAt`, `createdByName`, `updatedAt`, `updatedByName` · เวลาที่ส่งครั้งแรกอยู่ใน `activities.reportedAt` ด้วย
@@ -382,6 +385,9 @@
 | online | boolean | Client (`onDisconnect`) | ออนไลน์อยู่หรือไม่ |
 
 session ที่ยังใช้งาน = มี `deviceId` และ `lastActive` ไม่เกิน `sessionTtlDays` · เครื่อง iPad ไม่ลงทะเบียน session
+
+### `/roomLive/{semesterId}/{activityId}` (CF เท่านั้น)
+ยอดรายห้องของกิจกรรมที่กำลังจัด ใช้แสดงคะแนนห้องแบบเรียลไทม์ มีแต่จำนวน ไม่มีชื่อหรือรหัสนักเรียน · ลบเมื่อปิดกิจกรรมและคิดคะแนนจริงแล้ว
 
 ---
 

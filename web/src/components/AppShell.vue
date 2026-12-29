@@ -106,7 +106,7 @@ const accountPath = computed(() => (isStudent.value ? "/s/profile#email" : "/t/d
 
 const HOMES = Object.values(GROUPS).map((g) => g.home);
 const isActive = (n) => route.path === n.to || (!HOMES.includes(n.to) && route.path.startsWith(`${n.to}/`));
-const badge = (n) => (n.badge === "approvals" ? (work.appeals ?? 0) + (work.leaves ?? 0) : 0);
+const badge = (n) => (n.badge === "approvals" ? (work.requests ?? 0) + (work.appeals ?? 0) + (work.leaves ?? 0) : 0);
 
 // ตัวเลขงานค้างบนเมนู อัปเดตเมื่อเปลี่ยนหน้า (ไม่เกินนาทีละครั้ง)
 watch(

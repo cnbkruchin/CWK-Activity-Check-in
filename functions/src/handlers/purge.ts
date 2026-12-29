@@ -10,6 +10,8 @@ import { finalizeActivity } from "../lib/finalize";
 import { recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
 import { writeAudit } from "../lib/audit";
+import { releaseRequests } from "../lib/activityRequest";
+import { sendToTeachers } from "../lib/notify";
 import { dateKey } from "../lib/time";
 
 /**
@@ -69,6 +71,10 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
     await recomputeResults(a.semesterId, { classIds: a.targets ?? [], studentIds: [...new Set([...(a.targetStudents ?? []), ...students])] });
     await rebuildSemesterSummary(a.semesterId);
     await rebuildDaySummary(day);
+  }
+  // เปิดระบบให้ตามคำขอของครู: คำขอกลับไปรอพิจารณา ไม่ค้างว่าเปิดให้แล้วทั้งที่ไม่มีกิจกรรม
+  for (const r of await releaseRequests(id, t, reason)) {
+    await sendToTeachers([r.data.teacherId], { title: `กิจกรรมถูกลบ: ${a.name}`, body: `คำขอกลับไปรอพิจารณา · ${reason}`, link: "/t/requests" });
   }
   await db.recursiveDelete(ref);
   return { ok: true, ...found };

@@ -30,6 +30,7 @@
     </section>
     <p v-if="summary && classes.length" class="small muted asof">ผลสรุป ณ {{ thaiDateTime(summary.updatedAt) }}</p>
 
+    <MyRequestsNote />
     <MyAwards />
     <MyAwards v-if="classes.length" title="รางวัลของห้องและนักเรียนในห้อง" :classes="classes" />
 
@@ -57,6 +58,7 @@ import { errorText } from "../../lib/api";
 import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
 import MyAwards from "../../components/MyAwards.vue";
+import MyRequestsNote from "../../components/MyRequestsNote.vue";
 import RoomScore from "../../components/RoomScore.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";

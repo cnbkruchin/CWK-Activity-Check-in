@@ -57,6 +57,8 @@ export interface AppSettings {
   maxDevicesByRole: Record<string, number>;
   sessionTtlDays: number;
   maxKiosks: number;
+  /** ครูต้องส่งคำขอจัดกิจกรรมล่วงหน้ากี่วันทำการ (0 = ไม่กำหนด) ส่งช้ากว่านี้ต้องบอกเหตุผล */
+  requestLeadDays: number;
   kiosk: {
     rateFacePerMin: number;
     rateQrPerMin: number;
@@ -126,6 +128,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   sessionTtlDays: 7,
   maxKiosks: 10,
+  requestLeadDays: 3,
   kiosk: {
     rateFacePerMin: 8,
     rateQrPerMin: 12,

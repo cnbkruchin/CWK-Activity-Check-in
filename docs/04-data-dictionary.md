@@ -49,6 +49,7 @@
 | maxDevicesByRole | map role → number | student 1, homeroom 2, activity_owner 2, affairs 3, executive 3, admin 3 | จำนวนเครื่องพร้อมกัน |
 | sessionTtlDays | number | 7 | session ไม่ใช้งานเกินกี่วันหมดอายุ |
 | maxKiosks | number | 10 | จำนวน iPad สูงสุด |
+| requestLeadDays | number 0–30 | 3 | ครูต้องส่งคำขอจัดกิจกรรมล่วงหน้ากี่วันทำการ (0 = ไม่กำหนด) น้อยกว่านี้ต้องบอกเหตุผล |
 | kiosk.{rateFacePerMin, rateQrPerMin, defaultSharePercent, spare, historyMinActivities, utilization} | number | 8, 12, 10, 1, 5, 0.8 | ค่าเริ่มต้นของสูตร iPad |
 | behaviorExport.columns.{studentId, fullName, classLabel, number, points, detail, dateRange} | string | ชื่อคอลัมน์ภาษาไทย | การจับคู่คอลัมน์ส่งออกคะแนนพฤติกรรม |
 | behaviorExport.sheetName | string | คะแนนพฤติกรรม | ชื่อชีต |
@@ -179,9 +180,29 @@
 | reopenedAt, reopenedBy | Timestamp, teacherId | เปิดอีกครั้งล่าสุด (เหตุผลอยู่ใน `auditLogs`) |
 | reopenUntil | Timestamp \| null | เปิดอีกครั้งหลังเลยเวลา: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้ว `autoCloseActivities` ปิดให้ (null = ปิดตามเวลาปกติ) |
 | copiedFrom | activityId | กิจกรรมต้นฉบับ (เมื่อสร้างด้วยการคัดลอก) |
+| requestId | requestId | เปิดระบบจากคำขอจัดกิจกรรมใด (ดู `activityRequests`) |
 | attendanceClearedAt | Timestamp | ล้างผลการเช็กอินทั้งกิจกรรมครั้งล่าสุด (รายการออฟไลน์ของ iPad ที่บันทึกก่อนเวลานี้ไม่ถูกนำเข้า) |
 
 `purgeActivity` ลบเอกสารกิจกรรมพร้อม subcollection ทั้งหมด `leaves`, `appeals`, `pointsLedger` ของกิจกรรม และไฟล์รูป/ไฟล์แนบ · คะแนนที่ส่งออกแล้วคงรายการเดิม (`revoked`) คู่กับรายการ `reversal` · จำนวนที่ลบอยู่ใน `auditLogs` (`delete_activity`, `clear_attendance`)
+
+### `activityRequests/{auto}` — คำขอจัดกิจกรรมของครู (CF: `saveActivityRequest`, `withdrawActivityRequest`, `reviewActivityRequest`, `upsertActivity`, `purgeActivity`)
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| teacherId, teacherName, department, position | string | ครูผู้ขอ |
+| coTeachers, coTeacherNames | string[] (≤ 9) | ครูผู้ร่วมจัด |
+| name, objective, locationName | string | ชื่อ วัตถุประสงค์ สถานที่ |
+| start, end | Timestamp | วันเวลาที่ขอจัด |
+| targetSpec, targets, targetStudents, targetGroupNames, targetLabel, targetCount | | นักเรียนที่เข้าร่วม (ความหมายเหมือน `activities`) |
+| needs, needsNote | ("qr"\|"cards"\|"ipad")[], string | สิ่งที่ขอให้เตรียม |
+| files | `{path, name}[]` (≤ 3) | ไฟล์แนบใน Storage `activityRequests/` |
+| leadDays, late, exceptionReason | number, boolean, string | ส่งล่วงหน้ากี่วันทำการ น้อยกว่าที่กำหนดหรือไม่ และเหตุผลที่ครูแจ้ง |
+| semesterId | string | ภาคเรียนของวันที่จัด |
+| status | `pending` \| `returned` \| `approved` \| `rejected` \| `withdrawn` | รอพิจารณา / ส่งกลับให้แก้ไข / เปิดระบบแล้ว / ไม่อนุมัติ / ถอนคำขอ |
+| rev | number | เพิ่มทุกครั้งที่คำขอเปลี่ยน ใช้กันการพิจารณาข้อมูลชุดเก่า |
+| activityId | activityId \| null | กิจกรรมที่เปิดให้ |
+| director | `{by, byName, at}` \| null | ผู้ที่ยืนยันว่าผู้อำนวยการอนุญาตแล้ว |
+| history | `{at, by, byName, step, note}[]` | ทุกขั้นตอนของคำขอ |
+| reviewedBy, reviewerName, reviewedAt, createdAt, updatedAt | | |
 
 #### `activities/{id}/attendance/{studentId}` (CF เท่านั้น)
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -399,6 +420,8 @@ session ที่ยังใช้งาน = มี `deviceId` และ `last
 | `leaves/{studentId}/{file}` | ไฟล์แนบใบลา (รูป/PDF ≤5 MB) | นักเรียน |
 | `appeals/{studentId}/{file}` | หลักฐานคำร้อง | นักเรียน |
 | `activities/{activityId}/photos/{file}` | รูปกิจกรรม (≤10 MB) | ครูผู้รับผิดชอบ/ฝ่ายกิจการฯ |
+| `requestUploads/{teacherId}/{file}` | ไฟล์แนบคำขอจัดกิจกรรมที่เพิ่งอัปโหลด (รูป/PDF ≤5 MB) ย้ายไป `activityRequests/` เมื่อส่งคำขอ ที่ไม่ได้ส่งลบเองใน 1 วัน | ครูผู้ขอ |
+| `activityRequests/{teacherId}/{file}` | ไฟล์แนบคำขอจัดกิจกรรมที่ส่งแล้ว | CF |
 | `reports/daily/{YYYY-MM-DD}.pdf` | รายงานประจำวัน 17:00 น. | CF |
 | `branding/{file}` | โลโก้ (ทางเลือก) | ผู้ดูแลระบบ |
 

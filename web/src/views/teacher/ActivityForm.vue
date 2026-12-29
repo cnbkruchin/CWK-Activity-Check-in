@@ -1,6 +1,11 @@
 <template>
   <main class="container narrow">
-    <h1>{{ id ? "แก้ไขกิจกรรม" : from ? "คัดลอกกิจกรรม" : "สร้างกิจกรรม" }}</h1>
+    <h1>{{ id ? "แก้ไขกิจกรรม" : from ? "คัดลอกกิจกรรม" : asked ? "เปิดระบบให้กิจกรรม" : "สร้างกิจกรรม" }}</h1>
+    <div v-if="ready && request" class="alert info">
+      คำขอของ <strong>{{ request.teacherName }}</strong> · เติมข้อมูลจากคำขอให้แล้ว
+      <br />ยังต้องกำหนด: ปักหมุดสถานที่ และตรวจชั่วโมง คะแนน กับรูปแบบการเช็กอิน
+      <template v-if="needsText(request)"><br /><span class="small">ครูขอให้เตรียม: {{ needsText(request) }}</span></template>
+    </div>
     <div v-if="ready && from" class="alert info">
       คัดลอกจาก <strong>{{ source.name }}</strong> ({{ thaiDateShort(source.start) }}) · <strong>เลือกวันที่ใหม่</strong> แล้วตรวจข้อมูลก่อนบันทึก
       <br /><span class="small">ไม่คัดลอกรายชื่อผู้เข้าร่วม รูป และ PIN ของ iPad · กิจกรรมเดิมไม่เปลี่ยน</span>
@@ -63,6 +68,7 @@
             <option v-for="t in ownerChoices" :key="t.id" :value="t.id">{{ t.name }}{{ t.department ? ` · ${t.department}` : "" }}</option>
           </select>
         </label>
+        <p v-if="newDuty.length" class="alert info small">เมื่อเปิดระบบ บัญชีของ {{ newDuty.map((t) => t.name).join(", ") }} จะได้หน้าที่ “ครูผู้รับผิดชอบกิจกรรม” เพิ่ม และจัดการได้เฉพาะกิจกรรมที่รับผิดชอบ</p>
         <p class="small muted">ครูผู้รับผิดชอบทุกคนเปิดจอ QR สแกนบัตร ดูรายชื่อ และปิดกิจกรรมได้ (รายชื่อนี้แสดงเฉพาะครูที่มีบทบาท “ครูผู้รับผิดชอบกิจกรรม”)</p>
       </section>
 
@@ -166,9 +172,11 @@
         <label v-else class="field">สถานะ
           <select v-model="f.status"><option value="draft">ฉบับร่าง (ยังไม่แสดงให้นักเรียน)</option><option value="published">เผยแพร่</option></select>
         </label>
+        <RequestCheck v-if="check?.clashes.length" :check="check" :day="f.date" />
+        <label v-if="request" class="check"><input v-model="director" type="checkbox" required /> <strong>ผู้อำนวยการอนุญาตแล้ว</strong> (ในบันทึกข้อความ)</label>
         <p v-if="err" class="alert bad">{{ err }}</p>
-        <button class="btn primary xl block" :disabled="busy">{{ !ended ? "บันทึกกิจกรรม" : reopening ? "บันทึกและเปิดอีกครั้ง" : "บันทึกการแก้ไข" }}</button>
-        <RouterLink class="btn ghost block" :to="id || from ? `/t/activities/${id || from}` : '/t/activities'">ยกเลิก</RouterLink>
+        <button class="btn primary xl block" :disabled="busy">{{ request ? "อนุมัติและเปิดระบบให้" : !ended ? "บันทึกกิจกรรม" : reopening ? "บันทึกและเปิดอีกครั้ง" : "บันทึกการแก้ไข" }}</button>
+        <RouterLink class="btn ghost block" :to="asked ? '/t/approvals?tab=requests' : id || from ? `/t/activities/${id || from}` : '/t/activities'">ยกเลิก</RouterLink>
       </section>
     </form>
   </main>
@@ -180,8 +188,11 @@ import { useRoute, useRouter } from "vue-router";
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import MapPicker from "../../components/MapPicker.vue";
+import RequestCheck from "../../components/RequestCheck.vue";
 import TargetPicker from "../../components/TargetPicker.vue";
+import { activityFormOf, needsText, newOwnersOf } from "../../lib/activityRequest";
 import { call, errorText } from "../../lib/api";
+import { loadRequest, useRequestCheck } from "../../lib/requests";
 import { state } from "../../lib/state";
 import { allSemesters } from "../../lib/semester";
 import { loadClasses, loadTeachers } from "../../lib/data";
@@ -193,11 +204,15 @@ import { studentsToRepair } from "../../lib/hours";
 import { copyOfForm, formOfActivity, isEnded, keepOpenOptions, replaceMissingGroups } from "../../lib/activityForm";
 import { windowOver } from "../../lib/activityActions";
 import { toast } from "../../lib/toast";
+import { refreshWork } from "../../lib/work";
 
 const route = useRoute();
 const router = useRouter();
 const id = route.params.id ?? "";
 const from = id ? "" : String(route.query.from ?? ""); // คัดลอกจากกิจกรรมนี้
+const asked = id || from ? "" : String(route.query.request ?? ""); // เปิดระบบให้ตามคำขอของครู
+const request = ref(null);
+const director = ref(!!asked && !!history.state?.directorApproved);
 const source = ref(null); // กิจกรรมเดิมที่กำลังแก้ไขหรือคัดลอก
 const notes = ref([]);
 const semesters = ref([]);
@@ -247,6 +262,7 @@ const f = reactive({
   keepOpenDays: "1",
 });
 
+const ready = ref(false); // แก้ไขกิจกรรม: แสดงฟอร์มเมื่อค่าเดิมมาครบแล้ว กันการบันทึกทับด้วยค่าเริ่มต้น
 const ended = computed(() => !!id && isEnded(source.value));
 const reopening = computed(() => ended.value && f.status === "published");
 const keepOptions = keepOpenOptions(serverNow());
@@ -267,10 +283,18 @@ const targetSummaryClass = computed(() => {
   return targetPreview.value && targetPreview.value.targetCount === 0 ? "warn" : "info";
 });
 const teacherName = (tid) => teachers.value.find((t) => t.id === tid)?.name ?? source.value?.ownerNames?.[(source.value.owners ?? []).indexOf(tid)] ?? tid;
+const newDuty = computed(() => (request.value ? newOwnersOf(request.value, teachers.value).filter((t) => f.owners.includes(t.id)) : []));
 const ownerChoices = computed(() => owners.value.filter((t) => !f.owners.includes(t.id)));
 function addOwner(id) {
   if (id && !f.owners.includes(id)) f.owners = [...f.owners, id];
 }
+
+// เวลาทับกับกิจกรรมหรือคำขออื่นของนักเรียนกลุ่มเดียวกัน (เตือนเท่านั้น ยังบันทึกได้)
+const { check } = useRequestCheck(() =>
+  ready.value && (!ended.value || reopening.value) && !over.value && f.date && f.endTime > f.startTime && !isEmptySpec(f.spec)
+    ? { start: bangkokIso(f.date, f.startTime), end: bangkokIso(f.date, f.endTime), targetSpec: f.spec, locationName: f.locationName, ...(asked ? { id: asked } : {}), ...(id ? { activityId: id } : {}) }
+    : null,
+);
 
 // กิจกรรมที่ซ่อมให้ได้: กิจกรรมปกติของภาคเรียนเดียวกันที่ใช้คิดชั่วโมง
 const originals = ref([]);
@@ -334,6 +358,7 @@ function payload(dryRun = false) {
     status: f.status,
     ...(ended.value ? { reason: f.reason, keepOpenDays: reopening.value && over.value ? Number(f.keepOpenDays) : undefined } : {}),
     ...(from ? { copiedFrom: from } : {}),
+    ...(request.value ? { requestId: request.value.id, requestRev: request.value.rev, directorApproved: director.value } : {}),
   };
 }
 const groupIds = () => groups.value.map((g) => g.id);
@@ -390,7 +415,8 @@ async function save() {
     // แก้ย้อนหลังหรือเปิดให้ครูบันทึกแทน ไม่ได้ใช้ iPad แล้ว
     if (r.plan?.shortage && (!ended.value || (reopening.value && !over.value))) toast(r.plan.message, "warn", 9000);
     const n = r.recordsUpdated;
-    toast(`${reopening.value ? "บันทึกและเปิดกิจกรรมอีกครั้งแล้ว" : "บันทึกกิจกรรมแล้ว"}${n?.hours || n?.points ? ` · ปรับชั่วโมง ${n.hours} คน คะแนน ${n.points} คน` : ""}`, "ok", 6000);
+    toast(`${request.value ? "เปิดระบบให้แล้ว ครูผู้ขอได้รับแจ้งเตือน" : reopening.value ? "บันทึกและเปิดกิจกรรมอีกครั้งแล้ว" : "บันทึกกิจกรรมแล้ว"}${n?.hours || n?.points ? ` · ปรับชั่วโมง ${n.hours} คน คะแนน ${n.points} คน` : ""}`, "ok", 6000);
+    if (request.value) refreshWork({ maxAge: 0 }); // จำนวนคำขอที่เหลือบนเมนู
     router.replace(`/t/activities/${r.id}`);
   } catch (e) {
     err.value = errorText(e);
@@ -399,12 +425,26 @@ async function save() {
   }
 }
 
-const ready = ref(false); // แก้ไขกิจกรรม: แสดงฟอร์มเมื่อค่าเดิมมาครบแล้ว กันการบันทึกทับด้วยค่าเริ่มต้น
 onMounted(async () => {
   [semesters.value, classes.value, teachers.value, groups.value] = await Promise.all([allSemesters(), loadClasses(), loadTeachers(), loadGroups().catch(() => [])]);
   owners.value = teachers.value.filter((t) => t.active && t.roles?.some((r) => ["activity_owner", "affairs", "admin"].includes(r)));
   if (!id && !from) f.owners = f.owners.filter((o) => owners.value.some((t) => t.id === o));
   f.semesterId = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
+  if (asked) {
+    const r = await loadRequest(asked).catch(() => null);
+    if (r?.status !== "pending") {
+      toast("คำขอนี้ไม่ได้รอพิจารณาแล้ว", "warn");
+      router.replace("/t/approvals?tab=requests");
+      return;
+    }
+    const live = replaceMissingGroups(r.targetSpec, r, groupIds());
+    if (live.missing.length) notes.value.push(`กลุ่มนักเรียนถูกลบไปแล้ว: ${live.missing.join(", ")} · ใช้รายชื่อตอนที่ครูส่งคำขอแทน`);
+    const form = activityFormOf({ ...r, targetSpec: live.spec }, f);
+    const closed = form.owners.filter((o) => !teachers.value.some((t) => t.id === o && t.active));
+    if (closed.length) notes.value.push(`นำครูที่ปิดบัญชีแล้วออก: ${closed.map((o) => (o === r.teacherId ? r.teacherName : r.coTeacherNames[r.coTeachers.indexOf(o)])).join(", ")}`);
+    Object.assign(f, form, { owners: form.owners.filter((o) => !closed.includes(o)), semesterId: r.semesterId || f.semesterId });
+    request.value = r;
+  }
   if (id || from) {
     const snap = await getDoc(doc(db, `activities/${id || from}`)).catch(() => null);
     if (!snap?.exists()) {

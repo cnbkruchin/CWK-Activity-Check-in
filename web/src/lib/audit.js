@@ -3,6 +3,7 @@ export const AUDIT_LABEL = {
   manual_check_in: "เช็กอินแทน", manual_check_out: "เช็กเอาต์แทน", attendance_clear_in: "ลบการเข้าร่วม", attendance_clear_out: "ลบเช็กเอาต์",
   attendance_mark_fraud: "ยืนยันทุจริต", attendance_unmark_fraud: "ยกเลิกทุจริต", attendance_set_hours: "ปรับชั่วโมง", adjust_points: "ปรับคะแนน",
   create_activity: "สร้างกิจกรรม", update_activity: "แก้ไขกิจกรรม", activity_close: "ปิดกิจกรรม", activity_cancel: "ยกเลิกกิจกรรม", activity_publish: "เผยแพร่กิจกรรม", activity_reopen: "เปิดกิจกรรมใหม่", delete_activity: "ลบกิจกรรม", clear_attendance: "ล้างผลการเช็กอิน",
+  activity_request_submit: "ส่งคำขอจัดกิจกรรม", activity_request_edit: "แก้ไขคำขอจัดกิจกรรม", activity_request_resubmit: "แก้คำขอจัดกิจกรรมแล้วส่งใหม่", activity_request_withdraw: "ถอนคำขอจัดกิจกรรม", activity_request_return: "ส่งคำขอจัดกิจกรรมกลับให้แก้ไข", activity_request_reject: "ไม่อนุมัติคำขอจัดกิจกรรม", grant_activity_owner: "เพิ่มหน้าที่ครูผู้รับผิดชอบกิจกรรม",
   extend_activity: "ขยายเวลา", set_kiosk_override: "ปรับจำนวน iPad", regenerate_kiosk_pin: "สร้าง PIN ใหม่",
   approve_face: "อนุมัติใบหน้า", reject_face: "ไม่อนุมัติใบหน้า", consent_given: "ให้ความยินยอม", consent_declined: "ไม่ยินยอม", consent_withdrawn: "ถอนความยินยอม",
   approve_device_transfer: "อนุมัติย้ายเครื่อง", reject_device_transfer: "ไม่อนุมัติย้ายเครื่อง", reset_student_device: "ล้างการผูกเครื่อง", flag_shared_device: "ธงเครื่องใช้ร่วม",

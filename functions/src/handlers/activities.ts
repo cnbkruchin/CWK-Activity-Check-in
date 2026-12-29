@@ -10,7 +10,9 @@ import { bool, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { isValidLatLng } from "../lib/geo";
 import { computeWindowTimes } from "../lib/windows";
 import { writeAudit } from "../lib/audit";
-import { sendToTopic } from "../lib/notify";
+import { sendToTeachers, sendToTopic } from "../lib/notify";
+import { syncTeacherClaims } from "../lib/claims";
+import { approveInTx, canOwn, peopleOf, requestRef, requirePending, type ActivityRequestDoc } from "../lib/activityRequest";
 import { loadActivity, requireActivityManager, type ActivityDoc, type ActivityStatus, type CheckMode } from "../lib/activity";
 import { assignKiosks, availableKiosks, countTargets, planContext, type PlanContext } from "../lib/kioskAssign";
 import { currentSlot, signActivityToken } from "../lib/qr";
@@ -125,6 +127,14 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   const windows = parseWindows(d.windows, settings.windows, reopening && rescheduled ? undefined : prev?.windows);
   const copiedFrom = str(d.copiedFrom, "กิจกรรมต้นฉบับ", { optional: true, pattern: RE.docId });
 
+  // เปิดระบบให้ตามคำขอของครู: คำขอเปลี่ยนเป็น "เปิดระบบให้แล้ว" พร้อมกับสร้างกิจกรรม
+  const requestId = id ? "" : str(d.requestId, "คำขอจัดกิจกรรม", { optional: true, pattern: RE.docId });
+  const requestRev = requestId ? num(d.requestRev, "รุ่นของคำขอ", { int: true, min: 1 }) : 0;
+  const readRequest = (snap: { data(): unknown }) => requirePending(snap.data() as ActivityRequestDoc | undefined, requestRev);
+  const request = requestId ? readRequest(await requestRef(requestId).get()) : null;
+  if (request && !dryRun && !bool(d.directorApproved)) fail("failed-precondition", "กรุณายืนยันว่าผู้อำนวยการอนุญาตแล้วก่อนเปิดระบบ");
+  const requesters = request ? peopleOf(request) : [];
+
   const [semSnap, original, ...ownerSnaps] = await Promise.all([
     db.doc(`semesters/${semesterId}`).get(),
     remedialFor ? db.doc(`activities/${remedialFor}`).get() : null,
@@ -133,6 +143,7 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   if (!semSnap.exists) fail("invalid-argument", "ไม่พบภาคเรียนที่เลือก");
   if (original) checkOriginal(original.data() as ActivityDoc | undefined, original.id === id, semesterId);
   const ownerNames: string[] = [];
+  const newOwners: { id: string; data: TeacherDoc }[] = []; // ครูในคำขอที่จะได้หน้าที่ครูผู้รับผิดชอบกิจกรรมเพิ่ม
   const prevOwners = prev?.owners ?? (prev?.owner ? [prev.owner] : []);
   for (const os of ownerSnaps) {
     // แก้ข้อมูลย้อนหลังโดยไม่เปิดใหม่ ครูคนเดิมที่ย้ายหรือปิดบัญชีแล้วยังเป็นชื่อผู้รับผิดชอบได้
@@ -145,8 +156,9 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
       fail("invalid-argument", `ไม่พบครูผู้รับผิดชอบ${name ? ` ${name}` : ""} หรือบัญชีถูกปิดใช้งาน`);
     }
     const od = os.data() as TeacherDoc;
-    if (!od.roles.some((r) => ["activity_owner", "affairs", "admin"].includes(r))) {
-      fail("invalid-argument", `${od.name} ยังไม่มีบทบาท 'ครูผู้รับผิดชอบกิจกรรม' กรุณาให้ผู้ดูแลระบบเพิ่มบทบาทก่อน`);
+    if (!canOwn(od)) {
+      if (requesters.includes(os.id)) newOwners.push({ id: os.id, data: { ...od, roles: [...od.roles, "activity_owner"] } });
+      else fail("invalid-argument", `${od.name} ยังไม่มีบทบาท 'ครูผู้รับผิดชอบกิจกรรม' กรุณาให้ผู้ดูแลระบบเพิ่มบทบาทก่อน`);
     }
     ownerNames.push(od.name);
   }
@@ -207,6 +219,8 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   // คงปิด/ยกเลิกไว้ตามเดิม ไม่ต้องจอง iPad ใหม่
   const booking = !ended || reopening;
   const out = await db.runTransaction(async (tx) => {
+    // อ่านซ้ำใน transaction กันสองคนเปิดระบบจากคำขอเดียวกัน หรือครูแก้คำขอพอดี
+    const asked = requestId ? readRequest(await tx.get(requestRef(requestId))) : null;
     const avail = booking ? await availableKiosks(tx, windowStart, windowEnd, ref.id) : [];
     const { plan, assigned } = assignKiosks({
       ctx: pctx,
@@ -261,6 +275,11 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
     };
     if (!prev) {
       if (copiedFrom) doc.copiedFrom = copiedFrom;
+      if (asked) {
+        doc.requestId = requestId;
+        approveInTx(tx, requestId, asked, t, ref.id, semesterId);
+        for (const o of newOwners) tx.update(db.doc(`teachers/${o.id}`), { roles: FieldValue.arrayUnion("activity_owner"), updatedAt: FieldValue.serverTimestamp() });
+      }
       doc.photos = [];
       doc.createdAt = FieldValue.serverTimestamp();
       doc.createdBy = t.id;
@@ -271,6 +290,10 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
     }
     return { plan, assigned };
   });
+  for (const o of newOwners) {
+    await syncTeacherClaims(o.id, o.data);
+    await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "grant_activity_owner", target: `teachers/${o.id}`, reason: `เปิดระบบตามคำขอ: ${name}`, after: { name: o.data.name, roles: o.data.roles } });
+  }
 
   await writeAudit({
     actorUid: ctx.uid,
@@ -279,7 +302,7 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
     target: `activities/${ref.id}`,
     reason,
     before: prev ? { name: prev.name, start: prev.start?.toMillis(), end: prev.end?.toMillis(), status: prev.status, semesterId: prev.semesterId, hours: prev.hours, points: prev.points, countsHours: prev.countsHours !== false, targets: prev.targets, owners: prevOwners } : undefined,
-    after: { name, start, end, status, semesterId, hours, points, countsHours, ...(remedialFor ? { remedialFor } : {}), targets, targetLabel: expanded.targetLabel, owners, kioskCount: booking ? out.assigned.length : (prev?.assignedKiosks ?? []).length, ...(copiedFrom && !prev ? { copiedFrom } : {}), ...(changed.hours || changed.points ? { recordsUpdated: changed } : {}) },
+    after: { name, start, end, status, semesterId, hours, points, countsHours, ...(remedialFor ? { remedialFor } : {}), targets, targetLabel: expanded.targetLabel, owners, kioskCount: booking ? out.assigned.length : (prev?.assignedKiosks ?? []).length, ...(copiedFrom && !prev ? { copiedFrom } : {}), ...(request ? { requestId, requestedBy: request.teacherName, directorApproved: true } : {}), ...(changed.hours || changed.points ? { recordsUpdated: changed } : {}) },
   });
   if (reopen && prev) {
     await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "activity_reopen", target: `activities/${ref.id}`, reason, before: { status: prev.status }, after: { until: reopen.until } });
@@ -293,6 +316,18 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
       body: `${thaiDateShort(start)} เวลา ${thaiTime(start)} ณ ${locationName || "จุดกิจกรรม"}`,
       link: "/s",
     });
+  }
+  if (request) {
+    await sendToTeachers(requesters, {
+      title: status === "published" ? `เปิดระบบให้แล้ว: ${name}` : `อนุมัติแล้ว: ${name}`,
+      body: status === "published" ? `${thaiDateShort(start)} เวลา ${thaiTime(start)} ณ ${locationName || "จุดกิจกรรม"}` : "ฝ่ายกิจการนักเรียนกำลังเตรียมกิจกรรมในระบบ",
+      link: "/t/requests",
+    });
+  }
+  if (status === "published") {
+    // ผู้รับผิดชอบที่ยังไม่รู้: ทุกคนเมื่อเพิ่งเผยแพร่ หรือเฉพาะคนที่เพิ่มเข้ามาทีหลัง
+    const told = [t.id, ...requesters, ...(prev?.status === "published" ? prevOwners : [])];
+    await notifyOwners(ref.id, { name, start }, owners.filter((o) => !told.includes(o)));
   }
   return { id: ref.id, plan: booking ? out.plan : (prev?.kioskPlan ?? null), assigned: booking ? out.assigned : (prev?.assignedKiosks ?? []), targetCount, recordsUpdated: changed, ...(reopen ? { reopenUntil: reopen.until } : {}) };
 });
@@ -343,6 +378,9 @@ async function kioskFields(tx: Transaction, id: string, a: ActivityDoc, pctx: Pl
   return { ...r, fields: { kioskCountOverride: override, kioskCountAuto: r.plan.total, assignedKiosks: r.assigned, kioskPlan: r.plan } };
 }
 
+const notifyOwners = (id: string, a: { name: string; start: number }, owners: string[]) =>
+  sendToTeachers(owners, { title: `คุณรับผิดชอบกิจกรรม: ${a.name}`, body: `${thaiDateShort(a.start)} เวลา ${thaiTime(a.start)}`, link: `/t/activities/${id}` });
+
 async function notifyTargets(classIds: string[], m: { title: string; body: string; link: string }) {
   await Promise.all(classIds.map((c) => sendToTopic(`class_${c}`, m)));
 }
@@ -372,6 +410,7 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
       body: `${thaiDateShort(a.start.toMillis())} เวลา ${thaiTime(a.start.toMillis())}`,
       link: "/s",
     });
+    await notifyOwners(id, { name: a.name, start: a.start.toMillis() }, (a.owners ?? [a.owner]).filter((o) => o !== t.id));
   } else if (action === "close") {
     if (a.status !== "published") fail("failed-precondition", "ปิดได้เฉพาะกิจกรรมที่เผยแพร่อยู่");
     await ref.update({ status: "closed", closedAt: FieldValue.serverTimestamp(), closedBy: t.id, reopenUntil: null });
@@ -383,6 +422,7 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
     await ref.update({ status: "cancelled", assignedKiosks: [], cancelledAt: FieldValue.serverTimestamp(), cancelReason: reason, reopenUntil: null });
     // ฉบับร่างนักเรียนยังไม่เคยเห็น ไม่ต้องแจ้ง
     if (a.status === "published") await notifyTargets(a.targets, { title: `ยกเลิกกิจกรรม: ${a.name}`, body: reason, link: "/s" });
+    await sendToTeachers((a.owners ?? [a.owner]).filter((o) => o !== t.id), { title: `ยกเลิกกิจกรรม: ${a.name}`, body: reason, link: `/t/activities/${id}` });
   } else {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");
     if (a.status !== "closed" && a.status !== "cancelled") fail("failed-precondition", "เปิดใหม่ได้เฉพาะกิจกรรมที่ปิดหรือยกเลิกแล้ว");

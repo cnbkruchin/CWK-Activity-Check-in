@@ -1,3 +1,3 @@
 // สร้างจาก web/src/releases.json ด้วย npm run release ห้ามแก้ไฟล์นี้โดยตรง
 /** เวอร์ชันล่าสุดที่แก้ระบบหลังบ้าน หน้าเว็บใช้ตรวจว่าติดตั้งตรงรุ่นกันหรือไม่ */
-export const VERSION = "1.15.0";
+export const VERSION = "1.16.0";

@@ -513,6 +513,7 @@ function validateSettings(input: Record<string, unknown>, cur: AppSettings): App
     ),
     sessionTtlDays: n(s.sessionTtlDays, "อายุ session (วัน)", 1, 90, true),
     maxKiosks: n(s.maxKiosks, "จำนวน iPad สูงสุด", 0, 100, true),
+    requestLeadDays: n(s.requestLeadDays, "จำนวนวันทำการที่ต้องส่งคำขอล่วงหน้า", 0, 30, true),
     kiosk: {
       rateFacePerMin: n(s.kiosk.rateFacePerMin, "ความเร็วใบหน้า (คน/นาที)", 1, 60),
       rateQrPerMin: n(s.kiosk.rateQrPerMin, "ความเร็ว QR (คน/นาที)", 1, 60),

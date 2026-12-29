@@ -106,7 +106,8 @@ const watchRooms = computed(() =>
 );
 
 const todo = computed(() => [
-  { label: "คำร้องรอพิจารณา", icon: "inbox", to: "/t/approvals", count: work.appeals ?? 0 },
+  { label: "ครูขอจัดกิจกรรม", icon: "calendar", to: "/t/approvals?tab=requests", count: work.requests ?? 0, note: "ตรวจคำขอแล้วเปิดระบบให้" },
+  { label: "คำร้องรอพิจารณา", icon: "inbox", to: "/t/approvals?tab=appeals", count: work.appeals ?? 0 },
   { label: "ใบลารอพิจารณา", icon: "letter", to: "/t/approvals?tab=leaves", count: work.leaves ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
   { label: "ใบหน้ารออนุมัติ", icon: "face", to: "/t/classes?show=pending", count: faces.value ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
   { label: "คำขอย้ายเครื่อง", icon: "device", to: "/t/classes?show=pending", count: devices.value ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },

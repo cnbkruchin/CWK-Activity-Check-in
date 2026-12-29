@@ -1,6 +1,7 @@
 import { reactive } from "vue";
 import { collection, getCountFromServer, query, where } from "firebase/firestore";
 import { db } from "../firebase";
+import { serverSince } from "./version";
 
 /** จำนวนเอกสารตามเงื่อนไข (นับที่เซิร์ฟเวอร์ ไม่ดาวน์โหลดเอกสาร) · null = นับไม่สำเร็จ */
 export async function countOf(name, ...conds) {
@@ -12,15 +13,16 @@ export async function countOf(name, ...conds) {
 }
 
 /** งานรอพิจารณาทั้งโรงเรียน (ตัวเลขบนเมนูและหน้าภาพรวมของผู้ดูแลระบบ) */
-export const work = reactive({ appeals: null, leaves: null, at: 0 });
+export const work = reactive({ requests: null, appeals: null, leaves: null, at: 0 });
+const requestsReady = serverSince("1.16.0"); // ก่อนหน้านี้ยังไม่มีคำขอจัดกิจกรรม
 let running = null;
 
 export function refreshWork({ maxAge = 60_000 } = {}) {
   if (running) return running;
   if (Date.now() - work.at < maxAge) return Promise.resolve();
   const pending = where("status", "==", "pending");
-  running = Promise.all([countOf("appeals", pending), countOf("leaves", pending)])
-    .then(([appeals, leaves]) => Object.assign(work, { appeals, leaves, at: Date.now() }))
+  running = Promise.all([requestsReady.value ? countOf("activityRequests", pending) : null, countOf("appeals", pending), countOf("leaves", pending)])
+    .then(([requests, appeals, leaves]) => Object.assign(work, { requests, appeals, leaves, at: Date.now() }))
     .finally(() => (running = null));
   return running;
 }

@@ -17,6 +17,7 @@ export {
   regenerateKioskPin,
 } from "./handlers/activities";
 export { purgeActivity } from "./handlers/purge";
+export { checkActivityRequest, saveActivityRequest, withdrawActivityRequest, reviewActivityRequest } from "./handlers/activityRequests";
 export { getCheckInContext, checkIn, checkOut, teacherCheckIn, editAttendance, getStudentCards } from "./handlers/checkin";
 export {
   createKiosk,

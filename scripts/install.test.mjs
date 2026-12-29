@@ -16,7 +16,10 @@ import {
   openCallables,
   parseArgs,
   projectNumberFromAppId,
+  REFRESH_BATCH,
+  RELEASE_ENV,
   runInstall,
+  staleFunctions,
   TOKEN_SIGNER_ROLE,
   tokenSignerCommand,
   webEnvFile,
@@ -95,6 +98,11 @@ function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ proje
       s.signer = true;
       return { email: "123456789-compute@developer.gserviceaccount.com", changed };
     },
+    functionsDigest: () => s.source ?? "source-1",
+    staleFunctions: async (p, release) => {
+      calls.push(["staleFunctions", p, release]);
+      return { total: 89, stale: (s.stale ?? []).map((name) => ({ name, reason: "" })), unknown: [] };
+    },
     openCallables: async (p) => {
       calls.push(["openCallables", p]);
       const fixed = s.closed ?? [];
@@ -135,6 +143,8 @@ function fakeProject({ fresh = true, blazeAfterPause = true, projects = [{ proje
           s.secret = true;
           return { ok: true, out: "" };
         case "deploy":
+          // ฟังก์ชันที่ค้างอัปเดตได้เฉพาะเมื่อระบุชื่อ เหมือน firebase deploy จริง
+          for (const m of args.join(" ").matchAll(/functions:(\w+)/g)) s.stale = (s.stale ?? []).filter((n) => n !== m[1] || s.stuck?.includes(n));
           return { ok: true };
         default:
           return err(`unexpected ${cmd}`);
@@ -267,6 +277,70 @@ test("เติมสิทธิ์เรียกใช้ไม่สำเ�
     throw new Error("network");
   };
   assert.ok((await runInstall(parseArgs(["--project", P, "--yes"]), io)).url);
+});
+
+test("ฟังก์ชันที่ค้างเป็นรุ่นก่อน: อัปเดตเฉพาะตัวที่ค้างทีละชุดหลัง deploy ทั้งระบบ", async () => {
+  const { s, io, calls } = fakeProject({ fresh: false });
+  s.stale = Array.from({ length: REFRESH_BATCH + 3 }, (_, i) => `fn${i}`);
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  const only = calls.filter((c) => c[0] === "fb" && c[1].includes("--only functions:")).map((c) => c[1].match(/functions:\w+/g).length);
+  assert.deepEqual(only, [REFRESH_BATCH, 3]);
+  assert.ok(r.done.some((d) => d.includes(`รุ่นก่อน ${REFRESH_BATCH + 3} รายการ`)));
+  assert.ok(!r.todo.some((t) => t.includes("รุ่นก่อน")));
+  assert.ok(calls.findIndex((c) => c[0] === "openCallables") > calls.findLastIndex((c) => c[0] === "staleFunctions"), "ตรวจสิทธิ์หลังอัปเดตครบ");
+});
+
+test("ฟังก์ชันที่อัปเดตไม่ผ่านซ้ำ ๆ: ลองจำกัดรอบ แล้วแจ้งชื่อเป็นสิ่งที่ต้องทำ", async () => {
+  const { s, io, calls } = fakeProject({ fresh: false });
+  s.stale = ["serverTime", "saveSettings"];
+  s.stuck = ["serverTime"];
+  const r = await runInstall(parseArgs(["--project", P, "--yes"]), io);
+  assert.equal(calls.filter((c) => c[0] === "fb" && c[1].includes("functions:serverTime")).length, 3);
+  assert.equal(calls.filter((c) => c[0] === "fb" && c[1].includes("functions:saveSettings")).length, 1);
+  assert.ok(r.todo.some((t) => t.startsWith("(จำเป็น)") && t.includes("serverTime") && !t.includes("saveSettings")));
+  io.staleFunctions = async () => {
+    throw new Error("network");
+  };
+  assert.ok((await runInstall(parseArgs(["--project", P, "--yes"]), io)).url, "ตรวจไม่ได้ก็ติดตั้งจนจบ");
+});
+
+test("ตัวระบุรุ่นของฟังก์ชัน: เท่าเดิมเมื่อไม่มีอะไรเปลี่ยน เปลี่ยนเมื่อโค้ดเปลี่ยน", async () => {
+  const { s, io, files } = fakeProject({ fresh: false });
+  const mark = async () => {
+    await runInstall(parseArgs(["--project", P, "--yes"]), io);
+    return files[`functions/.env.${P}`].match(new RegExp(`^${RELEASE_ENV}=([0-9a-f]{12})$`, "m"))[1];
+  };
+  const a = await mark();
+  assert.equal(await mark(), a);
+  s.source = "source-2";
+  assert.notEqual(await mark(), a);
+});
+
+test("staleFunctions: ดูจาก revision ที่รับงานอยู่จริง ไม่ใช่ป้ายบนฟังก์ชัน", async () => {
+  const fn = (name, labels = { "deployment-tool": "cli-firebase" }) => ({ name: `projects/${P}/locations/r/functions/${name}`, state: "ACTIVE", labels, serviceConfig: { service: `svc/${name}` } });
+  const env = (v) => ({ containers: [{ env: [{ name: "APP_URL", value: "x" }, ...(v ? [{ name: RELEASE_ENV, value: v }] : [])] }] });
+  const latest = (revision) => [{ type: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", percent: 100, ...(revision ? { revision } : {}) }];
+  const api = {
+    "/svc/good": { latestReadyRevision: "svc/good/revisions/g2", trafficStatuses: latest() },
+    "/svc/good/revisions/g2": env("new"),
+    // อัปเดตไม่ผ่าน: revision ใหม่ไม่พร้อม งานยังไปที่ตัวเดิม
+    "/svc/failed": { latestCreatedRevision: "f2", latestReadyRevision: "svc/failed/revisions/f1", trafficStatuses: latest("f1"), terminalCondition: { state: "CONDITION_FAILED", message: "Quota exceeded" } },
+    "/svc/failed/revisions/f1": env("old"),
+    // revision ใหม่พร้อมแล้ว แต่งานยังถูกส่งไปตัวเก่า
+    "/svc/pinned": { latestReadyRevision: "svc/pinned/revisions/p2", trafficStatuses: [{ revision: "p1", percent: 100 }, { revision: "p2", tag: "t" }] },
+    "/svc/pinned/revisions/p1": env(null),
+    "/svc/never": {},
+  };
+  const gapi = async (service, _m, path) => {
+    if (service === "functions") return { functions: [fn("pinned"), fn("good"), fn("failed"), fn("never"), fn("denied"), fn("byHand", {}), fn("other", { "deployment-tool": "cli-firebase", "firebase-functions-codebase": "shop" })] };
+    if (!api[path]) throw new Error("denied");
+    return api[path];
+  };
+  assert.deepEqual(await staleFunctions(gapi, P, "new"), {
+    total: 5,
+    stale: [{ name: "failed", reason: "Quota exceeded" }, { name: "never", reason: "" }, { name: "pinned", reason: "" }],
+    unknown: [{ name: "denied", error: "denied" }],
+  });
 });
 
 test("callableServices: เฉพาะฟังก์ชันที่แอปเรียก ไม่เปิดงานตั้งเวลาหรือฟังก์ชันของระบบอื่น", () => {

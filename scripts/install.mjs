@@ -8,10 +8,10 @@
 // สร้าง Web app, Firestore, Realtime Database, Storage, Hosting site, secret ของ QR, App Check,
 // Budget alert, เปิด Google/อีเมล Sign-in, เขียนไฟล์ค่า .env และ deploy ทั้งระบบ
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -87,32 +87,103 @@ export const INVOKER_ROLE = "roles/run.invoker";
 export const openCallableCommand = (project, name) =>
   `gcloud functions add-invoker-policy-binding ${name} --region=${REGION} --member=allUsers --project=${project}`;
 
-/** ตรวจว่าแอปเรียกใช้ callable ได้ทุกตัว ตัวที่ขาดสิทธิ์เติมให้โดยไม่แตะสิทธิ์อื่น */
-export async function openCallables(gapi, project) {
+/** อ่านรายการครบทุกหน้าของ Google API */
+async function listAll(gapi, service, path, key, pageSize) {
   const all = [];
   let pageToken;
   do {
-    const r = await gapi("functions", "GET", `/projects/${project}/locations/${REGION}/functions`, { query: { pageSize: "200", ...(pageToken ? { pageToken } : {}) } });
-    all.push(...(r.functions ?? []));
+    const r = await gapi(service, "GET", path, { query: { pageSize, ...(pageToken ? { pageToken } : {}) } });
+    all.push(...(r[key] ?? []));
     pageToken = r.nextPageToken;
   } while (pageToken);
-  const list = callableServices(all);
-  const queue = [...list];
+  return all;
+}
+
+/** ทำงานกับทุกรายการ พร้อมกันไม่เกิน size รายการ */
+async function pool(items, size, work) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length) await work(queue.shift());
+  };
+  await Promise.all(Array.from({ length: size }, worker));
+}
+
+/** ตัวแปรที่ติดไปกับทุกฟังก์ชัน ใช้ดูว่ารุ่นที่รับงานอยู่จริงมาจากการติดตั้งครั้งใด */
+export const RELEASE_ENV = "CWK_RELEASE";
+/** ตัวระบุรุ่นจากโค้ดและค่าตั้งค่า: เปลี่ยนเมื่ออย่างใดอย่างหนึ่งเปลี่ยน */
+export const releaseMarker = (...parts) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
+
+/**
+ * ฟังก์ชันที่ Cloud Run ยังส่งงานให้โค้ดรุ่นก่อน → { total, stale: [{ name, reason }], unknown: [{ name, error }] }
+ * ดูจาก revision ที่รับงานอยู่จริง เพราะเมื่ออัปเดตล้มเหลวกลางทาง ตัวฟังก์ชันจะติดป้ายรุ่นใหม่และสถานะ ACTIVE ทั้งที่ยังทำงานด้วยโค้ดเดิม
+ */
+export async function staleFunctions(gapi, project, release) {
+  const list = (await listAll(gapi, "functions", `/projects/${project}/locations/${REGION}/functions`, "functions", "200")).filter(
+    (f) => f.labels?.["deployment-tool"]?.startsWith("cli-firebase") && (f.labels["firebase-functions-codebase"] ?? "default") === "default",
+  );
+  const stale = [];
+  const unknown = [];
+  await pool(list, 8, async (f) => {
+    const name = f.name.split("/").pop();
+    try {
+      const path = f.serviceConfig?.service;
+      const s = path ? await gapi("run2", "GET", `/${path}`) : {};
+      // revision ที่รับงาน: ถ้าตั้งให้ใช้ตัวล่าสุด Cloud Run อาจไม่บอกชื่อ จึงใช้ latestReadyRevision แทน
+      const serving = [...new Set((s.trafficStatuses ?? []).filter((t) => t.percent > 0).map((t) => t.revision || s.latestReadyRevision))];
+      if (!serving.length) serving.push(s.latestReadyRevision);
+      for (const r of serving) {
+        const rev = r && (await gapi("run2", "GET", `/${path}/revisions/${r.split("/").pop()}`));
+        const mark = (rev?.containers ?? []).flatMap((c) => c.env ?? []).find((e) => e.name === RELEASE_ENV)?.value;
+        if (mark === release) continue;
+        const why = s.terminalCondition?.state === "CONDITION_FAILED" ? s.terminalCondition.message : f.stateMessages?.find((m) => m.severity === "ERROR")?.message;
+        stale.push({ name, reason: why ?? "" });
+        break;
+      }
+    } catch (e) {
+      unknown.push({ name, error: e.message });
+    }
+  });
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return { total: list.length, stale: stale.sort(byName), unknown: unknown.sort(byName) };
+}
+
+/** จำนวนฟังก์ชันที่อัปเดตพร้อมกันตอนซ่อม: deploy ทั้งระบบเริ่มพร้อมกัน 40 ตัว ซึ่งชนโควตา CPU ของโปรเจกต์ใหม่ได้ */
+export const REFRESH_BATCH = 12;
+
+/**
+ * อัปเดตฟังก์ชันที่ยังเป็นโค้ดรุ่นก่อนให้ครบ โดยระบุชื่อใน --only
+ * (firebase deploy ทั้งระบบจะข้ามฟังก์ชันที่ติดป้ายรุ่นใหม่แล้ว รันซ้ำกี่ครั้งก็ไม่อัปเดตให้)
+ */
+export async function refreshFunctions(io, project, release, rounds = 3) {
+  let r = await io.staleFunctions(project, release);
+  const before = r.stale.length;
+  for (let round = 1; round <= rounds && r.stale.length; round++) {
+    if (round > 1) await io.sleep(60_000);
+    io.warn(`${r.stale.length} จาก ${r.total} ฟังก์ชันยังทำงานด้วยโค้ดรุ่นก่อน กำลังอัปเดตครั้งละ ${REFRESH_BATCH} รายการ (รอบที่ ${round})`);
+    for (let i = 0; i < r.stale.length; i += REFRESH_BATCH) {
+      const only = r.stale.slice(i, i + REFRESH_BATCH).map((f) => `functions:${f.name}`).join(",");
+      io.fb(["deploy", "--only", only, "--config", INSTALL_CONFIG, "--project", project, "--force"], { inherit: true });
+    }
+    r = await io.staleFunctions(project, release);
+  }
+  return { ...r, fixed: before - r.stale.length };
+}
+
+/** ตรวจว่าแอปเรียกใช้ callable ได้ทุกตัว ตัวที่ขาดสิทธิ์เติมให้โดยไม่แตะสิทธิ์อื่น */
+export async function openCallables(gapi, project) {
+  const list = callableServices(await listAll(gapi, "functions", `/projects/${project}/locations/${REGION}/functions`, "functions", "200"));
   const fixed = [];
   const failed = [];
-  const worker = async () => {
-    for (let f = queue.shift(); f; f = queue.shift()) {
-      try {
-        const next = withIamMember(await gapi("run", "GET", `/${f.service}:getIamPolicy`), INVOKER_ROLE, "allUsers");
-        if (!next) continue;
-        await gapi("run", "POST", `/${f.service}:setIamPolicy`, { body: { policy: next } });
-        fixed.push(f.name);
-      } catch (e) {
-        failed.push({ name: f.name, error: e.message });
-      }
+  await pool(list, 5, async (f) => {
+    try {
+      const next = withIamMember(await gapi("run", "GET", `/${f.service}:getIamPolicy`), INVOKER_ROLE, "allUsers");
+      if (!next) return;
+      await gapi("run", "POST", `/${f.service}:setIamPolicy`, { body: { policy: next } });
+      fixed.push(f.name);
+    } catch (e) {
+      failed.push({ name: f.name, error: e.message });
     }
-  };
-  await Promise.all(Array.from({ length: 5 }, worker));
+  });
   return { total: list.length, fixed: fixed.sort(), failed };
 }
 
@@ -204,12 +275,13 @@ export function webEnvFile(cfg, { recaptchaKey = "", vapidKey = "" } = {}) {
 }
 
 /** functions/.env.<projectId> */
-export function functionsEnvFile({ projectId, adminEmail, enforceAppCheck }) {
+export function functionsEnvFile({ projectId, adminEmail, enforceAppCheck, release }) {
   return [
     "# สร้างโดย scripts/install.mjs",
     `APP_URL=https://${projectId}.web.app`,
     `BOOTSTRAP_ADMIN_EMAIL=${adminEmail}`,
     `ENFORCE_APP_CHECK=${enforceAppCheck ? "true" : "false"}`,
+    ...(release ? [`${RELEASE_ENV}=${release}`] : []),
     "",
   ].join("\n");
 }
@@ -253,7 +325,8 @@ export function defaultBudget(currency) {
 /**
  * io: { log, ok, warn, fail, ask(q, def), pause(msg), fb(args, opts), account(), enableApis, billingInfo,
  *       billingCurrency, rtdb: { list, createDefault }, storageBucket, createStorageBucket, setupAppCheck,
- *       ensureBudget, readFile, writeFile, needsInstall(dir), npmCi(dir), sleep }
+ *       ensureBudget, readFile, writeFile, needsInstall(dir), npmCi(dir), sleep,
+ *       functionsDigest(), staleFunctions(project, release), openCallables(project), allowTokenSigning(project, appId) }
  */
 export async function runInstall(o, io) {
   const todo = [];
@@ -500,7 +573,9 @@ export async function runInstall(o, io) {
   sdk.storageBucket ||= bucket;
   const enforce = !!recaptchaKey && o.enforceAppCheck;
   io.writeFile("web/.env.production.local", webEnvFile(sdk, { recaptchaKey, vapidKey }));
-  io.writeFile(`functions/.env.${project}`, functionsEnvFile({ projectId: project, adminEmail, enforceAppCheck: enforce }));
+  const fnEnv = { projectId: project, adminEmail, enforceAppCheck: enforce };
+  const release = releaseMarker(io.functionsDigest(), functionsEnvFile(fnEnv));
+  io.writeFile(`functions/.env.${project}`, functionsEnvFile({ ...fnEnv, release }));
   const base = JSON.parse(io.readFile("firebase.json"));
   io.writeFile(INSTALL_CONFIG, `${JSON.stringify(installConfig(base, { projectId: project, schoolName: "โรงเรียนจุนวิทยาคม", supportEmail: accountEmail || adminEmail }), null, 2)}\n`);
   io.ok(`เขียน web/.env.production.local, functions/.env.${project}, ${INSTALL_CONFIG}`);
@@ -522,6 +597,19 @@ export async function runInstall(o, io) {
     }
     if (!ok) throw new Error("deploy ไม่สำเร็จ 3 ครั้ง อ่านข้อความผิดพลาดด้านบน แก้ไขแล้วรันคำสั่งติดตั้งอีกครั้ง (ขั้นที่เสร็จแล้วจะถูกข้าม)");
     done.push("deploy Cloud Functions, Rules, Indexes และหน้าเว็บ");
+
+    // deploy ที่จบว่าสำเร็จอาจข้ามฟังก์ชันที่ครั้งก่อนอัปเดตไม่ผ่าน จึงตรวจโค้ดที่ทำงานอยู่จริงทุกตัว
+    try {
+      const r = await refreshFunctions(io, project, release);
+      if (r.fixed) done.push(`อัปเดตฟังก์ชันที่ค้างเป็นรุ่นก่อน ${r.fixed} รายการ`);
+      if (r.stale.length) {
+        for (const f of r.stale) io.warn(`${f.name} ยังเป็นรุ่นก่อน${f.reason ? `: ${f.reason}` : ""}`);
+        todo.push(`(จำเป็น) ${r.stale.length} ฟังก์ชันยังทำงานด้วยโค้ดรุ่นก่อน (${r.stale.map((f) => f.name).join(", ")}) รอ 10 นาทีแล้วรันคำสั่งติดตั้งอีกครั้ง ระบบจะทำเฉพาะตัวที่ค้าง`);
+      } else if (!r.unknown.length) io.ok(`ฟังก์ชันทั้ง ${r.total} รายการทำงานด้วยโค้ดรุ่นนี้แล้ว`);
+      if (r.unknown.length) io.warn(`ตรวจรุ่นของ ${r.unknown.length} ฟังก์ชันไม่สำเร็จ (${r.unknown[0].error}): ${r.unknown.map((f) => f.name).join(", ")}`);
+    } catch (e) {
+      io.warn(`ตรวจรุ่นของฟังก์ชันที่ทำงานอยู่ไม่สำเร็จ (${e.message}) ดูเลขระบบหลังบ้านได้ที่หน้า "เวอร์ชันของระบบ" ในแอป`);
+    }
 
     // firebase deploy ตั้งสิทธิ์เรียกใช้เฉพาะตอนสร้างฟังก์ชัน ถ้าพลาดครั้งนั้น deploy ซ้ำก็ไม่แก้ให้ ปุ่มในแอปจะขึ้นข้อผิดพลาดตลอด
     try {
@@ -566,7 +654,8 @@ const SERVICES = {
   appcheck: ["https://firebaseappcheck.googleapis.com", "v1"],
   iam: ["https://iam.googleapis.com", "v1"],
   functions: ["https://cloudfunctions.googleapis.com", "v2"],
-  run: ["https://run.googleapis.com", "v1"],
+  run: ["https://run.googleapis.com", "v1"], // สิทธิ์เรียกใช้
+  run2: ["https://run.googleapis.com", "v2"], // revision ที่รับงานอยู่
 };
 
 function realIo(o) {
@@ -759,6 +848,16 @@ function realIo(o) {
       return { email, changed: !!next };
     },
     openCallables: (p) => openCallables(gapi, p),
+    staleFunctions: (p, release) => staleFunctions(gapi, p, release),
+    functionsDigest: () => {
+      const walk = (d) =>
+        readdirSync(join(ROOT, d), { withFileTypes: true })
+          .sort((a, b) => (a.name < b.name ? -1 : 1))
+          .flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+      const h = createHash("sha256");
+      for (const f of [...walk("functions/src"), ...walk("functions/assets"), "functions/package.json", "functions/package-lock.json", "functions/tsconfig.json"]) h.update(`${f}\0`).update(readFileSync(join(ROOT, f)));
+      return h.digest("hex");
+    },
     ensureBudget: async (p, account, amount) => {
       const list = (await gapi("budgets", "GET", `/${account}/budgets`)).budgets ?? [];
       if (list.some((b) => b.displayName === BUDGET_NAME)) return false;

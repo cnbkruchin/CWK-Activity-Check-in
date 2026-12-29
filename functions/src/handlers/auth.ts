@@ -10,6 +10,7 @@ import { issueStudentToken, studentUid, syncTeacherClaims, teacherClaims } from 
 import { arabicDigits, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
+import { usesTempPassword } from "./passwords";
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
@@ -180,7 +181,8 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
     const t = tSnap.data() as TeacherDoc;
     if (!t.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
     await syncTeacherClaims(teacherId, t, ctx.uid);
-    return { type: "teacher", roles: t.roles, refresh: true };
+    const newPassword = ctx.provider === "password" && (await usesTempPassword(teacherId, t, ctx.uid));
+    return { type: "teacher", roles: t.roles, refresh: true, newPassword };
   }
   if (type === "student") {
     if (!ctx.emailVerified) fail("failed-precondition", "อีเมลนี้ยังไม่ได้รับการยืนยัน");

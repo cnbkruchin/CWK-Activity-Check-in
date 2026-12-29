@@ -1,6 +1,6 @@
 {
   "name": "cwk-activity-check-in",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "description": "ระบบบันทึกการเข้าร่วมกิจกรรมนักเรียน งานกิจการนักเรียน โรงเรียนจุนวิทยาคม จ.พะเยา",
   "scripts": {

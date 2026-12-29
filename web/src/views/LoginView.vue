@@ -107,7 +107,7 @@ import AppIcon from "../components/AppIcon.vue";
 import BirthDateInput from "../components/BirthDateInput.vue";
 import InstallHint from "../components/InstallHint.vue";
 import VersionLink from "../components/VersionLink.vue";
-import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, resetPassword, signOut, state } from "../lib/state";
+import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, mailResetLink, signOut, state } from "../lib/state";
 import { errorText } from "../lib/api";
 import { toast } from "../lib/toast";
 import { normalizeNationalId } from "../lib/nationalId";
@@ -177,7 +177,7 @@ const cancelLink = () => run(() => signOut());
 const forgot = () =>
   run(async () => {
     if (!email.value) throw new Error("กรุณากรอกอีเมลก่อนกด ลืมรหัสผ่าน");
-    await resetPassword(email.value);
+    await mailResetLink(email.value);
     info.value = "ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว";
   });
 </script>

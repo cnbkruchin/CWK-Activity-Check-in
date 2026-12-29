@@ -12,6 +12,6 @@ export const AUDIT_LABEL = {
   save_settings: "ตั้งค่าระบบ", force_sign_out: "บังคับออกจากระบบ", create_kiosk: "เพิ่ม iPad", revoke_kiosk: "ยกเลิก iPad",
   create_certificate: "สร้างแบบเกียรติบัตร", update_certificate: "แก้ไขแบบเกียรติบัตร", delete_certificate: "ลบแบบเกียรติบัตร", save_consent_letter: "แก้ไขหนังสือขออนุญาตผู้ปกครอง",
   export_behavior_scores: "ส่งออกคะแนนพฤติกรรม", link_personal_email: "ผูก Gmail", bootstrap_admin: "สร้างผู้ดูแลระบบคนแรก",
-  import_teachers: "นำเข้าครู", set_class_advisors: "กำหนดครูที่ปรึกษา", create_student_group: "สร้างกลุ่มนักเรียน", update_student_group: "แก้ไขกลุ่มนักเรียน", delete_student_group: "ลบกลุ่มนักเรียน",
+  import_teachers: "นำเข้าครู", reset_teacher_passwords: "รีเซ็ตรหัสผ่านครู", set_class_advisors: "กำหนดครูที่ปรึกษา", create_student_group: "สร้างกลุ่มนักเรียน", update_student_group: "แก้ไขกลุ่มนักเรียน", delete_student_group: "ลบกลุ่มนักเรียน",
   pair_kiosk: "จับคู่ iPad", new_kiosk_pairing_code: "ออกรหัสจับคู่ iPad", reactivate_kiosk: "เปิดใช้ iPad เดิม",
 };

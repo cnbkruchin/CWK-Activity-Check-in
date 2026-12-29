@@ -150,8 +150,8 @@ tr:hover td { background: #fcfbfe; }
 .result-screen .icon { font-size: 4.5rem; line-height: 1; }
 .result-screen .msg { font-size: 1.35rem; font-weight: 700; margin-top: 12px; }
 
-.modal-back { position: fixed; inset: 0; background: rgba(20, 10, 30, 0.5); display: grid; place-items: center; z-index: 900; padding: 16px; }
-.modal { background: #fff; border-radius: 18px; padding: 18px; width: min(96vw, 560px); max-height: 92dvh; overflow: auto; }
+.modal-back { position: fixed; inset: 0; background: rgba(20, 10, 30, 0.5); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; z-index: 900; padding: 16px; }
+.modal { background: #fff; border-radius: 18px; padding: 18px; width: min(96vw, 560px); max-width: 100%; max-height: 92dvh; overflow: auto; }
 
 @media print {
   .no-print, .toasts { display: none !important; }

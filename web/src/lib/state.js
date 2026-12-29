@@ -1,14 +1,17 @@
 import { reactive, watch } from "vue";
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithCustomToken,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut as fbSignOut,
+  updatePassword,
 } from "firebase/auth";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
@@ -34,6 +37,7 @@ export const state = reactive({
   session: { status: "none", error: null, details: null },
   unlinkedEmail: null,
   loginError: null,
+  mustSetPassword: false, // ครูเข้าด้วยรหัสผ่านชั่วคราวที่ผู้ดูแลระบบออกให้
 });
 
 const DEVICE_KEY = "cwk.deviceId";
@@ -274,7 +278,7 @@ const isKnown = (user) => store.get(KNOWN_KEY) === `${user.uid}|${sessionId()}`;
 async function confirmLater(user, attempt = 0) {
   const live = () => auth.currentUser?.uid === user.uid;
   try {
-    if (state.claims.tid) await call("resolveLogin");
+    if (state.claims.tid) await syncTeacher();
     const c = (await user.getIdTokenResult(true)).claims;
     if (!live()) return;
     if (!c.roles) throw Object.assign(new Error("บัญชีนี้ไม่มีสิทธิ์ใช้งานแล้ว กรุณาติดต่อผู้ดูแลระบบ"), { code: "functions/permission-denied" });
@@ -295,6 +299,13 @@ async function confirmLater(user, attempt = 0) {
   }
 }
 
+/** ให้เซิร์ฟเวอร์จับคู่บัญชีและซิงก์บทบาทล่าสุดของครู */
+async function syncTeacher() {
+  const r = await call("resolveLogin");
+  state.mustSetPassword = !!r.newPassword;
+  return r;
+}
+
 async function afterSignIn(user) {
   const known = isKnown(user);
   let claims;
@@ -309,7 +320,7 @@ async function afterSignIn(user) {
     // ยืนยันกับเซิร์ฟเวอร์ตามหลัง (ดู confirmLater)
   } else if (!claims.roles && !claims.kiosk) {
     // บัญชี Google/อีเมล: ให้เซิร์ฟเวอร์จับคู่กับครูหรือนักเรียน
-    const r = await call("resolveLogin");
+    const r = await syncTeacher();
     if (r.type === "student") {
       await signInWithCustomToken(auth, r.token);
       return false;
@@ -322,7 +333,7 @@ async function afterSignIn(user) {
     claims = (await user.getIdTokenResult(true)).claims;
   } else if (claims.tid) {
     // ซิงก์บทบาทล่าสุดของครู (กรณีผู้ดูแลระบบเพิ่ม/ถอนบทบาท)
-    await call("resolveLogin").catch(() => undefined);
+    await syncTeacher().catch(() => undefined);
     claims = (await user.getIdTokenResult(true)).claims;
   }
   state.claims = claims;
@@ -389,6 +400,7 @@ export function initAuth() {
     state.student = null;
     state.teacher = null;
     state.unlinkedEmail = null;
+    state.mustSetPassword = false;
     if (!user) {
       Object.assign(state, { claims: {}, roles: [], group: null, kind: null, settings: null });
       state.session = { status: "none", error: null, details: null };
@@ -447,8 +459,18 @@ export async function loginTeacherEmail(email, password) {
   }
 }
 
-export async function resetPassword(email) {
+/** ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมล */
+export async function mailResetLink(email) {
   await sendPasswordResetEmail(auth, email.trim());
+}
+
+/** ครูตั้งรหัสผ่านใหม่ของตนเอง · current ใช้เมื่อ Firebase ขอให้ยืนยันรหัสเดิมอีกครั้ง */
+export async function setOwnPassword(password, current) {
+  const user = auth.currentUser;
+  if (current) await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, current));
+  await updatePassword(user, password);
+  state.mustSetPassword = false;
+  call("resolveLogin").catch(() => undefined); // ให้เซิร์ฟเวอร์บันทึกว่าเลิกใช้รหัสชั่วคราวแล้ว
 }
 
 /** ผูก Gmail ส่วนตัวที่เพิ่งเข้าสู่ระบบ กับรหัสนักเรียน + วันเกิด หรือเลขบัตรประชาชน */

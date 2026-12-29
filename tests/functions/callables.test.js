@@ -1,5 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { getStorage } from "firebase-admin/storage";
+import { confirmPasswordReset, signInWithEmailAndPassword, updatePassword } from "firebase/auth";
 import { beforeAll, describe, expect, it } from "vitest";
 import releases from "../../web/src/releases.json";
 import {
@@ -671,6 +672,89 @@ describe("บัญชีครูและครูที่ปรึกษา"
     expect((await adb.doc("classes/m5-9").get()).data()).toMatchObject({ studentCount: 2, advisors: [] });
     expect((await adb.doc("teachers/t-owner").get()).get("homeroomClasses")).toEqual(["m1-1", "m1-2"]);
   }, 120_000);
+});
+
+describe("รีเซ็ตรหัสผ่านครูที่ปรึกษา", () => {
+  const mail = (id) => `${id}@demo-cwk.test`;
+  const login = async (id, password) => {
+    const c = await clientFor();
+    await signInWithEmailAndPassword(c.auth, mail(id), password);
+    return c;
+  };
+  const allMail = async () => (await (await fetch("http://127.0.0.1:9099/emulator/v1/projects/demo-cwk-activity/oobCodes")).json()).oobCodes ?? [];
+  const before = new Set(); // อีเมลจากการรันครั้งก่อนยังค้างอยู่ในระบบจำลอง
+  beforeAll(async () => (await allMail()).forEach((x) => before.add(x.oobCode)));
+  /** อีเมลตั้งรหัสผ่านที่ส่งถึงครูคนนี้ในรอบนี้ */
+  const mailed = async (id) => (await allMail()).filter((x) => !before.has(x.oobCode) && x.requestType === "PASSWORD_RESET" && x.email === mail(id));
+
+  it("เปลี่ยนรหัสของครูที่เลือก ส่งอีเมล คืนรหัสชั่วคราวครั้งเดียว และครูต้องตั้งรหัสใหม่", async () => {
+    await seedTeacher("t-pw1", { roles: ["homeroom"], homeroomClasses: ["m2-1"], name: "ครูหนึ่ง" });
+    await aauth.updateUser("uid-t-pw1", { password: "old-password-1" });
+    await artdb.ref("presence/uid-t-pw1/s1").set({ deviceId: "d1", online: true });
+    // ครูที่นำเข้าจาก Excel แต่ยังไม่เคยเข้าระบบ: ยังไม่มีบัญชี Auth
+    await adb.doc("teachers/t-pw2").set({ name: "ครูสอง", email: mail("t-pw2"), roles: ["homeroom"], homeroomClasses: ["m2-2"], active: true, authUids: [], maxDevices: null });
+    await adb.doc(`emailIndex/${mail("t-pw2")}`).set({ type: "teacher", teacherId: "t-pw2" });
+    await adb.doc("teachers/t-pw3").set({ name: "ครูปิดบัญชี", email: mail("t-pw3"), roles: ["homeroom"], homeroomClasses: [], active: false, authUids: [], maxDevices: null });
+
+    const { rows } = await affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw1", "t-pw2", "t-pw3", "t-pw1"], email: true, tempPassword: true });
+    expect(rows).toHaveLength(3);
+    const [one, two, off] = rows;
+    expect(one).toMatchObject({ id: "t-pw1", ok: true, name: "ครูหนึ่ง", email: mail("t-pw1"), homeroomClasses: ["m2-1"], mail: "sent" });
+    expect(two).toMatchObject({ id: "t-pw2", ok: true, mail: "sent" });
+    expect(one.password).toMatch(/^[a-z]{5}-\d{5}$/);
+    expect(two.password).not.toBe(one.password);
+    expect(off).toMatchObject({ ok: false, error: "บัญชีนี้ปิดการใช้งานอยู่" });
+    expect(off.password).toBeUndefined();
+    expect(await mailed("t-pw1")).toHaveLength(1);
+    expect(await mailed("t-pw2")).toHaveLength(1);
+    expect(await mailed("t-pw3")).toHaveLength(0);
+
+    // รหัสเดิมใช้ไม่ได้ และเครื่องที่เปิดค้างถูกออกจากระบบ
+    await expect(login("t-pw1", "old-password-1")).rejects.toMatchObject({ code: expect.stringMatching(/wrong-password|invalid-credential/) });
+    expect((await artdb.ref("presence/uid-t-pw1").get()).exists()).toBe(false);
+
+    // รหัสชั่วคราวไม่ถูกเก็บไว้ในฐานข้อมูลหรือประวัติการใช้งาน
+    const audit = (await adb.collection("auditLogs").where("action", "==", "reset_teacher_passwords").get()).docs.map((x) => x.data());
+    expect(audit.at(-1).after).toEqual({ teacherIds: ["t-pw1", "t-pw2"], tempPassword: true, emailed: 2, failed: 1 });
+    const saved = JSON.stringify([audit, (await adb.collection("teachers").get()).docs.map((x) => x.data())]);
+    expect(saved).not.toContain(one.password);
+    expect(saved).not.toContain(two.password);
+
+    // เข้าด้วยรหัสชั่วคราว → ระบบให้ตั้งรหัสใหม่ จนกว่าจะตั้ง
+    const c = await login("t-pw1", one.password);
+    expect(await c.call("resolveLogin")).toMatchObject({ type: "teacher", newPassword: true });
+    expect(await c.call("resolveLogin")).toMatchObject({ newPassword: true });
+    await updatePassword(c.auth.currentUser, "my-own-password");
+    expect(await c.call("resolveLogin")).toMatchObject({ newPassword: false });
+    expect((await adb.doc("teachers/t-pw1").get()).get("passwordReset")).toMatchObject({ temp: false, by: expect.any(String) });
+    expect(await (await login("t-pw1", "my-own-password")).call("resolveLogin")).toMatchObject({ newPassword: false });
+
+    // ครูที่ไม่เคยมีบัญชี: เข้าได้และมีสิทธิ์ครบ · ตั้งรหัสจากลิงก์ในอีเมลแล้วไม่ถูกถามซ้ำ
+    const [link] = await mailed("t-pw2");
+    const fresh = await clientFor();
+    await confirmPasswordReset(fresh.auth, link.oobCode, "from-email-link");
+    const c2 = await login("t-pw2", "from-email-link");
+    expect((await c2.auth.currentUser.getIdTokenResult()).claims).toMatchObject({ tid: "t-pw2", hc: ["m2-2"], roles: ["homeroom"] });
+    expect(await c2.call("resolveLogin")).toMatchObject({ type: "teacher", newPassword: false });
+  });
+
+  it("ส่งอีเมลอย่างเดียว: รหัสเดิมยังใช้ได้จนกว่าครูจะตั้งใหม่ และไม่มีรหัสชั่วคราว", async () => {
+    await seedTeacher("t-pw4", { roles: ["homeroom"], homeroomClasses: ["m2-3"], name: "ครูสี่" });
+    await aauth.updateUser("uid-t-pw4", { password: "still-works" });
+    const { rows } = await affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw4"], email: true });
+    expect(rows).toEqual([{ id: "t-pw4", ok: true, name: "ครูสี่", email: mail("t-pw4"), homeroomClasses: ["m2-3"], mail: "sent" }]);
+    expect(await (await login("t-pw4", "still-works")).call("resolveLogin")).toMatchObject({ newPassword: false });
+    expect(await mailed("t-pw4")).toHaveLength(1);
+  });
+
+  it("เฉพาะผู้ดูแลระบบ รีเซ็ตของตนเองที่นี่ไม่ได้ และต้องเลือกวิธี", async () => {
+    await expectError(owner.call("resetTeacherPasswords", { teacherIds: ["t-pw4"], email: true }), /ไม่มีสิทธิ์/);
+    await expectError((await clientFor()).call("resetTeacherPasswords", { teacherIds: ["t-pw4"], email: true }));
+    const self = (await affairs.auth.currentUser.getIdTokenResult()).claims.tid;
+    await expectError(affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw4", self], tempPassword: true }), /ของตนเอง/);
+    await expectError(affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw4"] }), /เลือกอย่างน้อย 1 วิธี/);
+    await login("t-pw4", "still-works"); // คำขอที่ถูกปฏิเสธไม่เปลี่ยนรหัสของใคร
+  });
 });
 
 describe("กลุ่มเป้าหมายและครูผู้รับผิดชอบหลายคน", () => {

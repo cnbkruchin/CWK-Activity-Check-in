@@ -28,6 +28,7 @@
     <RouterView />
   </component>
 
+  <NewPassword v-if="state.mustSetPassword && state.session.status === 'ok'" @logout="logout" />
   <DialogHost />
   <div class="toasts no-print" aria-live="assertive">
     <div v-for="t in toasts" :key="t.id" class="toast" :class="t.type">{{ t.message }}</div>
@@ -35,7 +36,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppIcon from "./components/AppIcon.vue";
 import AppShell from "./components/AppShell.vue";
@@ -51,6 +52,8 @@ import { online } from "./lib/net";
 const route = useRoute();
 const router = useRouter();
 const BASE = import.meta.env.BASE_URL;
+
+const NewPassword = defineAsyncComponent(() => import("./components/NewPassword.vue"));
 
 const showShell = computed(() => !!state.user && !!state.group && !route.meta.public && !route.meta.full && !route.meta.kiosk);
 

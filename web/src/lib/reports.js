@@ -2,7 +2,8 @@
 import { state } from "./state";
 import { awardedHours, hoursText, isShare, requiredHours, statusLabelsOf, statusText, trainingText } from "./hours";
 import { classLabel, classSort, MODE_SHORT } from "./labels";
-import { fmtNum, thaiDate, thaiDateShort, thaiTime, toMs } from "./time";
+import { fmtNum, thaiDate, thaiDateShort, thaiDateTime, thaiTime, toMs } from "./time";
+import { mailText } from "./passwordReset";
 import { loadPaperFont, toPdfContent } from "./paper";
 import { loadConsentLetter } from "./paperAssets";
 import { buildConsentLetter } from "./consentLetter";
@@ -379,6 +380,71 @@ export async function semesterSummaryXlsx(summaries, title) {
 export async function papersPdf(pages, filename) {
   if (!pages.length) throw new Error("ไม่มีหน้าที่จะพิมพ์");
   await savePdf({ content: toPdfContent(pages), pageSize: { width: pages[0].w, height: pages[0].h }, pageMargins: [0, 0, 0, 0], footer: undefined }, filename);
+}
+
+// ---------------- รีเซ็ตรหัสผ่านครู ----------------
+
+const loginUrl = () => `${location.origin}${import.meta.env.BASE_URL}login`;
+const roomsText = (r) => (r.homeroomClasses ?? []).map(classLabel).join(", ");
+
+/** ใบแจ้งรหัสผ่านชั่วคราว 1 ใบ (4 ใบต่อหน้า A4) */
+function passwordSlip(r, last) {
+  const field = (label, value, style) => [{ text: label, color: "#555555", fontSize: 13, margin: [0, 2, 0, 0] }, { text: value, ...style }];
+  return {
+    unbreakable: true,
+    stack: [
+      {
+        columns: [
+          {
+            width: "*",
+            stack: [
+              { text: `${state.publicSettings.schoolName} · ใบแจ้งรหัสผ่านชั่วคราว`, bold: true, fontSize: 14 },
+              { text: `${r.name}${roomsText(r) ? ` · ที่ปรึกษา ${roomsText(r)}` : ""}`, bold: true, fontSize: 17, margin: [0, 1, 0, 3] },
+              {
+                table: { widths: [92, "*"], body: [field("อีเมล", r.email, { fontSize: 15 }), field("รหัสผ่านชั่วคราว", r.password, { fontSize: 22, bold: true, characterSpacing: 1.2 })] },
+                layout: "noBorders",
+              },
+              {
+                ol: [`สแกน QR หรือเปิด ${loginUrl()}`, "เลือกกลุ่มของคุณ แล้วกรอกอีเมลและรหัสผ่านนี้ในช่อง “หรือใช้อีเมล + รหัสผ่าน”", "ตั้งรหัสผ่านใหม่ของคุณเองตามที่ระบบแจ้ง"],
+                fontSize: 13,
+                margin: [0, 3, 0, 0],
+              },
+              { text: "ผู้ที่เข้าด้วยปุ่ม Google ใช้ปุ่มเดิมได้ตามปกติ · เอกสารนี้เป็นความลับ ตั้งรหัสใหม่แล้วให้ทำลายทิ้ง", fontSize: 12, color: "#555555", margin: [0, 3, 0, 0] },
+            ],
+          },
+          { width: 100, qr: `${loginUrl()}${r.homeroomClasses?.length ? "?as=advisor" : ""}`, fit: 92, eccLevel: "M", margin: [8, 18, 0, 0] },
+        ],
+      },
+      last ? { text: "" } : { canvas: [{ type: "line", x1: 0, y1: 0, x2: 531, y2: 0, dash: { length: 4, space: 3 }, lineWidth: 0.6, lineColor: "#888888" }], margin: [0, 9, 0, 9] },
+    ],
+  };
+}
+
+/** หน้าแรก: รายงานสำหรับผู้ดูแลระบบ (ไม่มีรหัสผ่าน) · หน้าถัดไป: ใบแจ้งรายคนสำหรับตัดแจก */
+export async function passwordResetPdf(rows, { by, at = Date.now() }) {
+  const slips = rows.filter((r) => r.password);
+  const mailed = rows.filter((r) => r.mail === "sent").length;
+  const who = rows.every((r) => r.homeroomClasses?.length) ? "ครูที่ปรึกษา" : "ครู";
+  const counts = [`เลือก ${rows.length} คน`, `ส่งอีเมลแล้ว ${mailed}`, ...(slips.length ? [`ออกรหัสชั่วคราว ${slips.length}`] : []), `ไม่สำเร็จ ${rows.filter((r) => !r.ok).length}`];
+  const content = [
+    header(`รายงานการรีเซ็ตรหัสผ่าน${who}`, `ดำเนินการโดย ${by} · ${thaiDateTime(at)}`),
+    { text: counts.join(" · "), margin: [0, 0, 0, 6] },
+    {
+      table: {
+        headerRows: 1,
+        dontBreakRows: true,
+        widths: slips.length ? [18, "*", 66, 150, 70, 78] : [18, "*", 80, 180, 90],
+        body: [
+          th(["ที่", "ชื่อ-สกุล", "ห้องที่ปรึกษา", "อีเมล", "ส่งอีเมล", ...(slips.length ? ["ลงชื่อรับใบแจ้ง"] : [])]),
+          ...rows.map((r, i) => [String(i + 1), r.name, roomsText(r) || "-", { text: r.email, fontSize: 13 }, { text: mailText(r), fontSize: 13 }, ...(slips.length ? [r.password ? { text: " ", margin: [0, 4, 0, 4] } : "-"] : [])]),
+        ],
+      },
+      layout: "lightHorizontalLines",
+    },
+    ...slips.map((r, i) => ({ ...passwordSlip(r, i === slips.length - 1 || i % 4 === 3), ...(i % 4 === 0 ? { pageBreak: "before" } : {}) })),
+  ];
+  const d = new Date(at + 7 * 3600_000).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+  await savePdf({ content }, `รีเซ็ตรหัสผ่าน${who}-${d}.pdf`);
 }
 
 // ---------------- บัตร QR นักเรียน ----------------

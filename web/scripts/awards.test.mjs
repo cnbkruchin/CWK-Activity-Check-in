@@ -22,7 +22,7 @@ test("เกณฑ์เริ่มต้น: น้ำหนักรวม 10
   assert.deepEqual(rulesOf(null), DEFAULT_RULES);
   const r = rulesOf({ minScore: 70, weights: { room: { join: 50 } }, updatedAt: 1 });
   assert.equal(r.minScore, 70);
-  assert.deepEqual(r.weights.room, { join: 50, steady: 30, full: 20, onTime: 10 });
+  assert.deepEqual(r.weights.room, { join: 50, steady: 0, full: 0, onTime: 0 }); // ตั้งน้ำหนักเองแล้ว ข้อที่เพิ่มภายหลังเป็น 0
   assert.equal(DEFAULT_RULES.weights.room.join, 40); // แก้ในฟอร์มไม่กระทบค่าเริ่มต้น
   assert.ok(!("updatedAt" in r));
 });
@@ -85,6 +85,21 @@ test("คะแนนเท่ากันเกินจำนวนราง�
   assert.deepEqual(over(["e"], { scope: "class", count: 2 }, ["a", "b", "c"]), []); // ห้องอื่นที่เกินอยู่แล้วไม่ต้องเตือนซ้ำ
   assert.deepEqual(over(["a", "e"], { scope: "grade", count: 1 }), ["ม.1 (2/1)"]);
   assert.deepEqual(over(["a", "e"], { scope: "school", count: 1 }), ["ทั้งโรงเรียน (2/1)"]);
+});
+
+test("ครูที่ปรึกษาร่วมของห้องเดียวกันนับเป็น 1 รางวัล", () => {
+  const t = (id, rooms, gradeRank, proposed = true) => ({ id, rooms, grade: 1, score: 90, gradeRank, proposed });
+  const rows = [t("a", ["m1-1"], 1), t("b", ["m1-1"], 1), t("c", ["m1-2"], 2, false)];
+  const quota = { scope: "grade", count: 1 };
+  assert.deepEqual([...proposalStates(rows, quota)], [["a", "clear"], ["b", "clear"]]);
+  assert.deepEqual([...proposalStates(rows, quota, (x) => x.id === "a")], [["b", "clear"]]); // อนุมัติไปคนเดียว อีกคนยังรับร่วมได้
+  assert.deepEqual(overQuota(rows, ["a", "b"], quota), []);
+  assert.deepEqual(overQuota(rows, ["a", "c"], quota), ["ม.1 (2/1)"]);
+});
+
+test("คะแนนเท่ากันแต่เกณฑ์ตัดสินต่างกัน: ระบบเลือกได้เอง ไม่ต้องให้คนเลือก", () => {
+  const r = (id, classRank) => ({ id, classId: "m1-1", grade: 1, score: 95, classRank, proposed: classRank === 1 });
+  assert.deepEqual([...proposalStates([r("a", 1), r("b", 2)], { scope: "class", count: 1 })], [["a", "clear"]]);
 });
 
 test("ตารางส่งออก: ทุกแถวมีจำนวนช่องเท่าหัวตาราง และแสดงสถานะการอนุมัติ", () => {

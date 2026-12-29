@@ -8,6 +8,8 @@ import { canAutoClose } from "../lib/activityEdit";
 import { finalizeActivity } from "../lib/finalize";
 import { activeSemesterId, recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
+import { healLive } from "../lib/roomLive";
+import { backfillRegister } from "../lib/certRegister";
 import { isVerifyUid, VERIFY_DAYS } from "../lib/mailUser";
 import { deleteFaceData } from "./face";
 
@@ -30,6 +32,7 @@ export const autoCloseActivities = onSchedule(
         logger.error("ปิดกิจกรรมอัตโนมัติไม่สำเร็จ", { id: d.id, error: String(e) });
       }
     }
+    await healLive();
     await rebuildDaySummary();
   },
 );
@@ -42,6 +45,7 @@ export const nightlyProcessing = onSchedule(
     if (!sem) return;
     const r = await recomputeResults(sem);
     await rebuildSemesterSummary(sem);
+    await backfillRegister();
     logger.info("ประมวลผลประจำคืนเสร็จ", { semesterId: sem, ...r });
   },
 );

@@ -61,6 +61,8 @@ export interface EvalAttendance {
   /** เช็กอินตรงเวลาและเช็กเอาต์ในช่วงเวลา หรืออยู่ครบ 100% */
   full?: boolean;
   onTime?: boolean;
+  /** ประเมินกิจกรรมแล้ว */
+  rated?: boolean;
   flags?: string[];
 }
 
@@ -97,7 +99,13 @@ export interface EvalActivityRow {
   full?: boolean;
   /** เช็กอินตรงเวลา (มีเฉพาะผู้ที่เช็กอิน) ใช้คิดคะแนนห้องและผู้มีผลงานดีเด่น */
   onTime?: boolean;
+  /** เวลาเช็กเอาต์ (ms) และประเมินกิจกรรมแล้วหรือยัง (มีเฉพาะผู้ที่เช็กเอาต์) */
+  outAt?: number;
+  rated?: boolean;
 }
+
+/** ข้อมูลที่ใช้คิดคะแนนการร่วมประเมินกิจกรรม */
+export const reviewOf = (att: EvalAttendance | undefined): Pick<EvalActivityRow, "outAt" | "rated"> => (att?.checkInAt && att.checkOutAt ? { outAt: att.checkOutAt, rated: att.rated === true } : {});
 
 /** sum = รวมชั่วโมงเทียบกับชั่วโมงของชั้นโดยตรง (ภาคเรียนที่ปิดก่อนเวอร์ชัน 1.10.0) · share = คิดตามสัดส่วน */
 export type HoursRule = "sum" | "share";
@@ -180,6 +188,7 @@ export function evaluateStudent(input: EvalInput): EvalResult {
       state,
       remedial: act.isRemedial,
       ...(att?.checkInAt ? { onTime: att.onTime === true } : {}),
+      ...reviewOf(att),
     });
   }
 

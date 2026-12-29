@@ -13,6 +13,7 @@ import { verifyCardToken } from "../lib/qr";
 import { isTargeted, loadActivity, timesOf, type ActivityDoc } from "../lib/activity";
 import { recordAttendance } from "../lib/attendance";
 import { recomputeResults } from "../lib/results";
+import { refreshRooms } from "../lib/awardScores";
 import { classifyCheckIn, classifyCheckOut } from "../lib/windows";
 
 const PBKDF2_ITER = 120_000;
@@ -346,7 +347,7 @@ export const kioskSubmit = onCall(callOpts({ secrets: [QR_SECRET], memory: "512M
   const now = Date.now();
   const acts = new Map<string, ActivityDoc>();
   const sites = new Map<string, number | null>();
-  const toRecompute = new Map<string, Set<string>>();
+  const toRecompute = new Map<string, { students: Set<string>; rooms: Set<string> }>();
   const results: { id: string; ok: boolean; message: string; code?: string; name?: string }[] = [];
 
   for (const raw of d.items as Record<string, unknown>[]) {
@@ -432,9 +433,10 @@ export const kioskSubmit = onCall(callOpts({ secrets: [QR_SECRET], memory: "512M
       });
       outcome = { ok: true, message: `${s.fullName} ${r.message}`, name: s.fullName };
       if (a.status === "closed") {
-        const set = toRecompute.get(a.semesterId) ?? new Set<string>();
-        set.add(item.studentId);
-        toRecompute.set(a.semesterId, set);
+        const late = toRecompute.get(a.semesterId) ?? { students: new Set<string>(), rooms: new Set<string>() };
+        late.students.add(item.studentId);
+        late.rooms.add(s.classId);
+        toRecompute.set(a.semesterId, late);
       }
     } catch (e) {
       const err = e as { message?: string; code?: string };
@@ -446,7 +448,10 @@ export const kioskSubmit = onCall(callOpts({ secrets: [QR_SECRET], memory: "512M
     }
     done(outcome.ok, outcome.message, outcome.code, outcome.name);
   }
-  for (const [sem, ids] of toRecompute) await recomputeResults(sem, { studentIds: [...ids] });
+  for (const [sem, { students, rooms }] of toRecompute) {
+    await recomputeResults(sem, { studentIds: [...students] });
+    await refreshRooms(sem, [...rooms].slice(0, 30));
+  }
   await db.doc(`kiosks/${k.id}`).update({ "stats.lastSyncAt": FieldValue.serverTimestamp() });
   return { serverNow: Date.now(), results };
 });

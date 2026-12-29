@@ -4,6 +4,7 @@ import type { ActivityDoc } from "./activity";
 import type { AttendanceDoc } from "./attendance";
 import { announceOutcomes, type AnnounceMode } from "./outcomes";
 import { recomputeResults } from "./results";
+import { removeLive } from "./roomLive";
 import { getSettings } from "./settings";
 import { activityPerClass, classCounts, rebuildSemesterSummary } from "./summaries";
 import { round2 } from "./time";
@@ -96,5 +97,6 @@ export async function finalizeActivity(id: string, mode: AnnounceMode): Promise<
 
   const { rows } = await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents, activityId: id });
   await rebuildSemesterSummary(a.semesterId);
+  await removeLive(a.semesterId, id); // คะแนนของกิจกรรมนี้อยู่ในคะแนนห้องแล้ว
   if (rows) await announceOutcomes(id, a, rows, mode, (await getSettings()).presence.minPercent);
 }

@@ -6,6 +6,7 @@ import { ctxOf, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { bool, num, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { hoursRuleOf, loadSemester, recomputeResults } from "../lib/results";
+import { refreshRooms } from "../lib/awardScores";
 import { rebuildSemesterSummary } from "../lib/summaries";
 import { getSettings } from "../lib/settings";
 
@@ -113,5 +114,6 @@ export const refreshClassResults = onCall(callOpts({ timeoutSeconds: 120 }), asy
     fail("permission-denied", "คุณไม่ใช่ครูที่ปรึกษาของห้องนี้");
   }
   const res = await recomputeResults(semesterId, { classIds: [classId] });
+  await refreshRooms(semesterId, [classId]);
   return { ok: true, ...res };
 });

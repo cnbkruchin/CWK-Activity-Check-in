@@ -2,6 +2,9 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "roomLive": {
+      ".read": "auth != null && (auth.token.sid != null || auth.token.tid != null)"
+    },
     "presence": {
       ".read": "auth != null && auth.token.admin === true",
       "$uid": {

@@ -55,6 +55,8 @@ export interface ActivityDoc {
   /** กิจกรรมซ่อมนี้ซ่อมให้กิจกรรมใด */
   remedialFor?: string | null;
   photos: string[];
+  /** ส่งรายงานผลการจัดกิจกรรมครั้งแรกเมื่อใด (เนื้อหาอยู่ที่ activityReports/{id}) */
+  reportedAt?: Timestamp | null;
   actual?: Record<string, unknown> | null;
   /** เปิดอีกครั้งหลังเลยเวลาแล้ว: เปิดไว้ให้ครูบันทึกแทนถึงเวลานี้ แล้วปิดอัตโนมัติ */
   reopenUntil?: Timestamp | null;

@@ -1,4 +1,5 @@
 import { onCall } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions/v2";
 import type { Timestamp } from "firebase-admin/firestore";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
@@ -10,6 +11,8 @@ import { sendToTopic, sendToUids } from "../lib/notify";
 import { studentUid } from "../lib/claims";
 import { AWARD_KINDS, validateAwardRules, type AdvisorRow, type AwardKind, type AwardRules, type OrganizerRow, type RoomRow, type StudentRow } from "../lib/awards";
 import { GRADES, scoreDocId } from "../lib/awardScores";
+import { writeBoard } from "../lib/awardBoard";
+import { certRecord, ensureCode, newCode, registerRef, revokeInRegister, verifyLink } from "../lib/certRegister";
 import { loadSemester, recomputeResults } from "../lib/results";
 import { rebuildSemesterSummary } from "../lib/summaries";
 
@@ -44,6 +47,8 @@ export interface AwardDoc {
   note: string;
   /** เลขที่เกียรติบัตร เช่น 12/2569 (ไม่ใช้ซ้ำแม้ยกเลิกรางวัล) */
   certNo: string;
+  /** รหัสตรวจสอบบนเกียรติบัตร = รหัสรายการในทะเบียน certRegister (ไม่มี = อนุมัติก่อนเวอร์ชัน 1.14.0) */
+  code?: string;
   templateId: string;
   date: string;
   approvedBy: string;
@@ -115,7 +120,8 @@ async function recipientOf(kind: AwardKind, row: AnyRow): Promise<Partial<AwardD
 
 /**
  * อนุมัติรางวัล (ฝ่ายกิจการนักเรียน) → ผู้รับดาวน์โหลดเกียรติบัตรของตนได้ทันที
- * เลือกคนที่ระบบไม่ได้เสนอชื่อได้ แต่ต้องระบุเหตุผล · อนุมัติซ้ำไม่ออกเลขที่ใหม่
+ * เลือกคนที่ระบบไม่ได้เสนอชื่อได้ แต่ต้องระบุเหตุผล · อนุมัติซ้ำไม่ออกเลขที่ใหม่ · อนุมัติให้ตนเองไม่ได้
+ * ทุกใบลงทะเบียนคุมพร้อมรหัสตรวจสอบในขั้นตอนเดียวกัน จึงไม่มีเกียรติบัตรที่อยู่นอกทะเบียน
  */
 export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512MiB" }), async (req) => {
   const ctx = ctxOf(req);
@@ -129,7 +135,12 @@ export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512
   const [sem, templateId, { rows, rules }] = await Promise.all([loadSemester(semesterId), templateArg(d.templateId), scoreRows(semesterId, kind)]);
   if (!rules) fail("failed-precondition", "ยังไม่มีคะแนนของภาคเรียนนี้ กรุณากด “คำนวณใหม่” ก่อน");
   const picked = targetIds.map((id) => rows.get(id) ?? fail("not-found", `ไม่พบคะแนนของ ${id} ในภาคเรียนนี้ กรุณากด “คำนวณใหม่” แล้วเลือกอีกครั้ง`));
+  if ((kind === "advisor" || kind === "organizer") && targetIds.includes(t.id)) fail("permission-denied", "อนุมัติรางวัลให้ตนเองไม่ได้ กรุณาให้ฝ่ายกิจการนักเรียนหรือผู้ดูแลระบบคนอื่นอนุมัติ");
   if (note.length < 3 && picked.some((r) => !r.proposed)) fail("invalid-argument", "มีรายชื่อที่ระบบไม่ได้เสนอ กรุณาระบุเหตุผลที่เลือก");
+  const opinions = kind === "student" ? await db.getAll(...targetIds.map((id) => db.doc(`awardOpinions/${semesterId}_${id}`))) : [];
+  const against = opinions.filter((o) => o.get("opinion") === "object");
+  const objected = new Set(against.map((o) => o.get("studentId") as string));
+  if (against.length && note.length < 3) fail("invalid-argument", `ครูที่ปรึกษาไม่เห็นด้วยกับการเสนอชื่อ ${against[0].get("studentName")} กรุณาระบุเหตุผลที่อนุมัติ`);
   const people = await Promise.all(picked.map((r) => recipientOf(kind, r)));
 
   const counter = db.doc(`counters/awardCert_${sem.year}`);
@@ -160,8 +171,9 @@ export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512
         rank: row.rank,
         parts: row.parts,
         proposed: row.proposed,
-        note: row.proposed ? "" : note,
+        note: row.proposed && !objected.has(row.id) ? "" : note,
         certNo: `${++n}/${sem.year}`,
+        code: newCode(),
         templateId,
         date,
         approvedBy: t.id,
@@ -169,6 +181,7 @@ export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512
         approvedAt: FieldValue.serverTimestamp(),
       };
       tx.create(refs[i], award);
+      tx.create(registerRef(award.code!), certRecord(refs[i].id, award, award.code!));
       out.push(award);
     });
     if (!out.length) return out;
@@ -186,6 +199,7 @@ export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512
     );
     return out;
   });
+  if (added.length) await writeBoard(semesterId);
   await notifyRecipients(added);
   return { ok: true, approved: added.length, skipped: picked.length - added.length };
 });
@@ -204,19 +218,22 @@ async function notifyRecipients(list: AwardDoc[]): Promise<void> {
   await sendToUids(teachers.flatMap((x) => (x.get("authUids") as string[] | undefined) ?? []), { title, body, link: "/t/devices" });
 }
 
-/** ยกเลิกรางวัล: ผู้รับดาวน์โหลดเกียรติบัตรไม่ได้อีก (เก็บเหตุผลและข้อมูลเดิมในประวัติการใช้งานระบบ) */
+/** ยกเลิกรางวัล: ผู้รับดาวน์โหลดเกียรติบัตรไม่ได้อีก และสแกน QR แล้วขึ้นว่ายกเลิก (เลขที่และเหตุผลยังอยู่ในทะเบียน) */
 export const revokeAward = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
   const ref = db.doc(`awards/${str(d.awardId, "รางวัล", { max: 100, pattern: /^[A-Za-z0-9_-]+$/ })}`);
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });
-  await db.runTransaction(async (tx) => {
+  const semesterId = await db.runTransaction(async (tx) => {
     const cur = await tx.get(ref);
     if (!cur.exists) fail("not-found", "ไม่พบรางวัลนี้ อาจถูกยกเลิกไปแล้ว");
     tx.delete(ref);
+    revokeInRegister(tx, ref.id, cur.data() as AwardDoc, t.data.name, reason);
     tx.create(db.collection("auditLogs").doc(), auditDoc({ actorUid: ctx.uid, actorName: t.data.name, action: "revoke_award", target: ref.path, reason, before: cur.data() }));
+    return cur.get("semesterId") as string;
   });
+  await writeBoard(semesterId);
   return { ok: true };
 });
 
@@ -230,22 +247,35 @@ export const setAwardCertificate = onCall(callOpts(), async (req) => {
   const date = dateArg(d.date);
   const templateId = await templateArg(d.templateId);
   const snap = await db.collection("awards").where("semesterId", "==", semesterId).where("kind", "==", kind).get();
-  for (let i = 0; i < snap.size; i += 400) {
+  for (let i = 0; i < snap.size; i += 200) {
     const batch = db.batch();
-    snap.docs.slice(i, i + 400).forEach((x) => batch.update(x.ref, { templateId, date }));
+    for (const x of snap.docs.slice(i, i + 200)) {
+      batch.update(x.ref, { templateId, date });
+      if (x.get("code")) batch.update(registerRef(x.get("code") as string), { date });
+    }
     await batch.commit();
   }
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "set_award_certificate", target: `awards/${semesterId}_${kind}`, after: { templateId, date, count: snap.size } });
   return { ok: true, updated: snap.size };
 });
 
+/** นับการออกไฟล์ในทะเบียน (ผิดพลาดไม่กระทบการดาวน์โหลด) */
+async function countPrints(codes: string[]): Promise<void> {
+  const batch = db.batch();
+  for (const c of codes) batch.update(registerRef(c), { prints: FieldValue.increment(1), lastPrintAt: FieldValue.serverTimestamp() });
+  await batch.commit().catch((e) => logger.warn("นับการออกเกียรติบัตรไม่สำเร็จ", { error: String(e) }));
+}
+
 /**
  * ข้อมูลสำหรับสร้างเกียรติบัตรของรางวัลที่อนุมัติแล้ว
  * นักเรียนได้เฉพาะรางวัลของตนและของห้อง · ครูได้ของตนและของห้องที่ปรึกษา · แบบ ภาพฟอร์ม และลายเซ็นไม่เปิดให้ผู้อื่นอ่าน
+ * also = เลขที่รางวัลอื่นที่ใช้แบบเดียวกันและออกไฟล์พร้อมกัน (ฝ่ายกิจการฯ พิมพ์ทีละหลายใบ) → ได้รหัสตรวจสอบของแต่ละใบกลับไป
  */
 export const getAwardCertificate = onCall(callOpts({ memory: "512MiB" }), async (req) => {
   const ctx = ctxOf(req);
-  const id = str(obj(req.data).awardId, "รางวัล", { max: 100, pattern: /^[A-Za-z0-9_-]+$/ });
+  const d = obj(req.data);
+  const id = str(d.awardId, "รางวัล", { max: 100, pattern: /^[A-Za-z0-9_-]+$/ });
+  const also = strArr(d.also, "รางวัล", { max: MAX_BATCH, pattern: /^[A-Za-z0-9_-]{1,100}$/ });
   const student = ctx.sid ? await requireStudent(ctx) : null;
   const teacher = student ? null : await requireTeacher(ctx);
   const snap = await db.doc(`awards/${id}`).get();
@@ -268,5 +298,13 @@ export const getAwardCertificate = onCall(callOpts({ memory: "512MiB" }), async 
       signs = (sign.get("signs") as Record<string, string> | undefined) ?? {};
     }
   }
-  return { award: { ...a, id, approvedAt: (a.approvedAt as Timestamp | null)?.toMillis?.() ?? null }, template, image, signs };
+  const wide = !!teacher?.roles.some((r) => r === "affairs" || r === "executive" || r === "admin");
+  const codes: Record<string, string> = {};
+  for (const x of wide ? new Set([id, ...also]) : [id]) {
+    const code = await ensureCode(x);
+    if (code) codes[x] = code;
+  }
+  await countPrints(Object.values(codes));
+  // ลิงก์ใน QR: {code} แทนด้วยรหัสของแต่ละใบ · null = ให้หน้าเว็บใช้ที่อยู่ของตัวเอง
+  return { award: { ...a, id, code: codes[id], approvedAt: (a.approvedAt as Timestamp | null)?.toMillis?.() ?? null }, template, image, signs, codes, verifyUrl: verifyLink("{code}") };
 });

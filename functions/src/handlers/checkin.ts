@@ -15,6 +15,7 @@ import { isTargeted, loadActivity, requireActivityManager, timesOf } from "../li
 import { logRejection, recordAttendance, revokeActivityPoints, type AttendanceDoc } from "../lib/attendance";
 import { writeAudit } from "../lib/audit";
 import { recomputeResults } from "../lib/results";
+import { refreshBoard } from "../lib/roomLive";
 import { rebuildStreaks } from "../lib/activityPurge";
 import { refreshActual } from "../lib/finalize";
 
@@ -256,11 +257,11 @@ export const editAttendance = onCall(callOpts(), async (req) => {
     await revokeActivityPoints(activityId, studentId, t.id, reason);
     await ref.delete();
   } else if (action === "clear_out") {
-    await revokeActivityPoints(activityId, studentId, t.id, reason);
+    await revokeActivityPoints(activityId, studentId, t.id, reason, { keepMerit: true });
     await ref.update({ checkOutAt: null, modeOut: null, hoursEarned: 0, pointsEarned: 0, presencePercent: null, updatedAt: FieldValue.serverTimestamp() });
   } else if (action === "mark_fraud") {
     await revokeActivityPoints(activityId, studentId, t.id, reason);
-    await ref.update({ flags: FieldValue.arrayUnion("fraud_confirmed"), hoursEarned: 0, pointsEarned: 0, fraudReason: reason, updatedAt: FieldValue.serverTimestamp() });
+    await ref.update({ flags: FieldValue.arrayUnion("fraud_confirmed"), hoursEarned: 0, pointsEarned: 0, merit: null, fraudReason: reason, updatedAt: FieldValue.serverTimestamp() });
   } else if (action === "unmark_fraud") {
     await ref.update({ flags: FieldValue.arrayRemove("fraud_confirmed"), fraudReason: null, updatedAt: FieldValue.serverTimestamp() });
   } else {
@@ -279,6 +280,7 @@ export const editAttendance = onCall(callOpts(), async (req) => {
   if (action === "clear_in" || action === "clear_out") await rebuildStreaks([studentId]);
   if (a.status === "closed") await refreshActual(activityId, a);
   await recomputeResults(a.semesterId, { studentIds: [studentId] });
+  if (a.status === "closed") await refreshBoard(activityId, a, [before.classId]);
   return { ok: true };
 });
 

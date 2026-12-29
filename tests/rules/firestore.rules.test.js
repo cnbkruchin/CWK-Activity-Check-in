@@ -84,6 +84,13 @@ beforeEach(async () => {
     await setDoc(doc(db, "awards/2569-2_room_m1-1"), { ...award, kind: "room", classId: "m1-1" });
     await setDoc(doc(db, "awards/2569-2_organizer_t-owner"), { ...award, kind: "organizer", teacherId: "t-owner" });
     await setDoc(doc(db, "certificateSigns/c1"), { signs: { a: "data:image/png;base64,AAAA" } });
+    await setDoc(doc(db, "awardOpinions/2569-2_10001"), { studentId: "10001", classId: "m1-1", opinion: "object" });
+    await setDoc(doc(db, "awardBoards/2569-2"), { winners: {} });
+    await setDoc(doc(db, "certRegister/ABCD0123EFGH"), { certNo: "1/2569", semesterId: "2569-2" });
+    await setDoc(doc(db, "activityRatings/r1"), { activityId: "act1", stars: 5, comment: "" });
+    await setDoc(doc(db, "ratingSums/act1"), { n: 1, sum: 5 });
+    await setDoc(doc(db, "advisorPresence/act1"), { people: {} });
+    await setDoc(doc(db, "activityReports/act1"), { result: "x" });
     await setDoc(doc(db, "auditLogs/a1"), { action: "x" });
     await setDoc(doc(db, "kiosks/ipad-01"), { name: "iPad-01", status: "active", stats: {} });
     await setDoc(doc(db, "kiosks/ipad-02"), { name: "iPad-02", status: "active", stats: {} });
@@ -289,6 +296,38 @@ describe("คะแนนห้อง รางวัล และลายเ�
     for (const id of ["teachers", "m1"]) {
       for (const db of [as("s1", STUDENT), as("home", HOMEROOM), as("own", OWNER)]) await assertFails(getDoc(doc(db, `awardScores/2569-2_${id}`)));
       for (const db of [as("aff", AFFAIRS), as("exec", EXEC)]) await assertSucceeds(getDoc(doc(db, `awardScores/2569-2_${id}`)));
+    }
+  });
+  it("ความเห็นครูที่ปรึกษา: นักเรียนและครูห้องอื่นอ่านไม่ได้ · ประกาศผล: ทุกคนในโรงเรียนอ่านได้", async () => {
+    for (const db of [as("home", HOMEROOM), as("aff", AFFAIRS), as("exec", EXEC)]) await assertSucceeds(getDoc(doc(db, "awardOpinions/2569-2_10001")));
+    for (const db of [anon(), as("s1", STUDENT), as("own", OWNER)]) await assertFails(getDoc(doc(db, "awardOpinions/2569-2_10001")));
+    for (const db of [as("s1", STUDENT), as("home", HOMEROOM), as("own", OWNER), as("exec", EXEC)]) await assertSucceeds(getDoc(doc(db, "awardBoards/2569-2")));
+    for (const db of [anon(), as("k", KIOSK)]) await assertFails(getDoc(doc(db, "awardBoards/2569-2")));
+    for (const db of [as("home", HOMEROOM), as("aff", AFFAIRS), as("admin", ADMIN)]) {
+      await assertFails(setDoc(doc(db, "awardOpinions/2569-2_10001"), { opinion: "support" }));
+      await assertFails(setDoc(doc(db, "awardBoards/2569-2"), { winners: {} }));
+    }
+  });
+  it("ทะเบียนคุมเกียรติบัตร: อ่านได้เฉพาะผู้ดูแลทั้งโรงเรียน แก้หรือลบไม่ได้แม้ผู้ดูแลระบบ", async () => {
+    for (const db of [as("aff", AFFAIRS), as("exec", EXEC), as("admin", ADMIN)]) await assertSucceeds(getDocs(query(collection(db, "certRegister"), where("semesterId", "==", "2569-2"))));
+    for (const db of [anon(), as("s1", STUDENT), as("home", HOMEROOM), as("own", OWNER)]) await assertFails(getDoc(doc(db, "certRegister/ABCD0123EFGH")));
+    for (const db of [as("aff", AFFAIRS), as("admin", ADMIN)]) {
+      await assertFails(setDoc(doc(db, "certRegister/ZZZZ0123EFGH"), { certNo: "2/2569" }));
+      await assertFails(updateDoc(doc(db, "certRegister/ABCD0123EFGH"), { name: "ปลอม" }));
+      await assertFails(deleteDoc(doc(db, "certRegister/ABCD0123EFGH")));
+    }
+  });
+  it("ครูที่ปรึกษาที่อยู่ร่วม และรายงานผลการจัดกิจกรรม: ครูอ่านได้ นักเรียนอ่านไม่ได้ เขียนตรงไม่ได้ทุกบทบาท", async () => {
+    for (const path of ["advisorPresence/act1", "activityReports/act1"]) {
+      for (const db of [as("home", HOMEROOM), as("own", OWNER), as("exec", EXEC)]) await assertSucceeds(getDoc(doc(db, path)));
+      for (const db of [anon(), as("s1", STUDENT), as("k", KIOSK)]) await assertFails(getDoc(doc(db, path)));
+      for (const db of [as("home", HOMEROOM), as("own", OWNER), as("admin", ADMIN)]) await assertFails(setDoc(doc(db, path), { people: { "t-home": {} } }));
+    }
+  });
+  it("ผลประเมินกิจกรรมรายใบอ่านจากหน้าเว็บไม่ได้ทุกบทบาท", async () => {
+    for (const db of [as("s1", STUDENT), as("own", OWNER), as("aff", AFFAIRS), as("exec", EXEC), as("admin", ADMIN)]) {
+      await assertFails(getDoc(doc(db, "activityRatings/r1")));
+      await assertFails(getDoc(doc(db, "ratingSums/act1")));
     }
   });
   it("ลายเซ็นบนเกียรติบัตรอ่านได้เฉพาะฝ่ายกิจการฯ และผู้ดูแลระบบ", async () => {

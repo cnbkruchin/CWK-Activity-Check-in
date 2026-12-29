@@ -103,7 +103,7 @@ export const enrollFace = onCall(callOpts({ memory: "512MiB" }), async (req) => 
     approvedBy: null,
     approvedAt: null,
   });
-  await db.doc(`students/${s.id}`).update({ faceStatus: "pending", faceNote: null, updatedAt: FieldValue.serverTimestamp() });
+  await db.doc(`students/${s.id}`).update({ faceStatus: "pending", faceNote: null, faceSentAt: FieldValue.serverTimestamp(), faceReviewedAt: null, faceReviewedBy: null, updatedAt: FieldValue.serverTimestamp() });
   await sendToHomeroom(s.data.classId, {
     title: "ใบหน้ารออนุมัติ",
     body: `${s.data.fullName} ลงทะเบียนใบหน้าแล้ว กรุณาตรวจสอบ`,
@@ -127,13 +127,14 @@ export const reviewFace = onCall(callOpts(), async (req) => {
   const pRef = db.doc(`faceProfiles/${studentId}`);
   const p = await pRef.get();
   if (!p.exists) fail("failed-precondition", "นักเรียนยังไม่ได้ลงทะเบียนใบหน้า");
+  const reviewed = { faceReviewedAt: FieldValue.serverTimestamp(), faceReviewedBy: t.id };
   if (approve) {
     await pRef.update({ status: "approved", approvedBy: t.id, approverName: t.data.name, approvedAt: FieldValue.serverTimestamp() });
-    await db.doc(`students/${studentId}`).update({ faceStatus: "approved", faceNote: null });
+    await db.doc(`students/${studentId}`).update({ faceStatus: "approved", faceNote: null, ...reviewed });
   } else {
     if (!note) fail("invalid-argument", "กรุณาระบุเหตุผลที่ไม่อนุมัติ เพื่อให้นักเรียนแก้ไข");
     await deleteFaceData(studentId);
-    await db.doc(`students/${studentId}`).update({ faceStatus: "rejected", faceNote: note });
+    await db.doc(`students/${studentId}`).update({ faceStatus: "rejected", faceNote: note, ...reviewed });
   }
   await writeAudit({
     actorUid: ctx.uid,

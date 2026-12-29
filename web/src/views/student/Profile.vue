@@ -7,10 +7,9 @@
         <span class="muted">รหัส {{ s.studentId }} · {{ classLabel(s.classId) }} เลขที่ {{ s.number }}</span>
       </p>
       <p v-if="advisors.length" class="small">ครูที่ปรึกษา: {{ advisors.map((a) => a.name).join(", ") }}</p>
-      <p class="small">อีเมลโรงเรียน: {{ s.schoolEmail || "-" }}<br />Gmail ส่วนตัว: {{ s.personalEmail || "ยังไม่ผูก" }}</p>
-      <p class="small muted" v-if="!s.personalEmail">ผูก Gmail ส่วนตัวได้โดยออกจากระบบ แล้วกด “เข้าสู่ระบบด้วย Google” ด้วย Gmail นั้น ระบบจะให้ยืนยันรหัส + วันเกิด (หรือเลขบัตรประชาชน)</p>
-      <button v-else class="btn sm" type="button" @click="unlink">ยกเลิกการผูก Gmail ส่วนตัว</button>
     </section>
+
+    <EmailCard v-if="s" />
 
     <section id="card" class="card stack center">
       <h2>บัตร QR ของฉัน</h2>
@@ -52,6 +51,7 @@ import { useRouter } from "vue-router";
 import QRCode from "qrcode";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
+import EmailCard from "../../components/EmailCard.vue";
 import VersionLink from "../../components/VersionLink.vue";
 import { deviceId, signOut, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
@@ -102,16 +102,6 @@ async function withdraw() {
     toast(errorText(e), "bad");
   }
   busy.value = false;
-}
-
-async function unlink() {
-  if (!(await confirmBox("ครั้งต่อไปจะเข้าสู่ระบบด้วย Gmail นี้ไม่ได้", { title: "ยกเลิกการผูก Gmail ส่วนตัว?", okText: "ยกเลิกการผูก", cancelText: "ย้อนกลับ" }))) return;
-  try {
-    const r = await call("unlinkPersonalEmail", {});
-    toast(r.message ?? "ยกเลิกแล้ว", "ok");
-  } catch (e) {
-    toast(errorText(e), "bad");
-  }
 }
 
 async function push() {

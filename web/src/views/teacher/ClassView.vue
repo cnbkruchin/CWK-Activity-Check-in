@@ -7,8 +7,9 @@
       </select>
     </div>
     <div class="tabs">
-      <button v-for="(v, k) in tabs" :key="k" :class="{ active: tab === k }" type="button" @click="tab = k">{{ v }}</button>
+      <button v-for="(v, k) in tabs" :key="k" :class="{ active: tab === k }" type="button" @click="tab = k">{{ v }} <b v-if="todo[k]?.n" class="n" :aria-label="`${todo[k].what} ${todo[k].n} ${todo[k].unit}`" :title="todo[k].what">{{ todo[k].n }}</b></button>
     </div>
+    <p v-if="todo[tab]?.n" class="err small">{{ todo[tab].what }} {{ todo[tab].n }} {{ todo[tab].unit }}</p>
 
     <p v-if="advisorNames" class="small muted">ครูที่ปรึกษา: {{ advisorNames }}</p>
 
@@ -214,7 +215,7 @@
         </div>
         <button class="btn primary">บันทึกการลา (อนุมัติทันที)</button>
       </form>
-      <article v-for="l in leaves" :key="l.id" class="card">
+      <article v-for="l in sortedLeaves" :key="l.id" class="card">
         <div class="row between">
           <strong>{{ l.studentName }} · {{ l.activityName }}</strong>
           <span class="badge" :class="{ ok: l.status === 'approved', bad: l.status === 'rejected', info: l.status === 'pending' }">{{ REQUEST_STATUS_LABEL[l.status] }}</span>
@@ -393,6 +394,17 @@ const topPoints = computed(() =>
     .sort((a, b) => b.points - a.points || a.s.number - b.s.number)
     .slice(0, 5),
 );
+
+/** จำนวนที่ค้างของแต่ละแท็บ (ตัวเลขสีแดง) */
+const todo = computed(() => ({
+  matrix: { n: watchList.value.filter((w) => w.missed.length).length, what: "นักเรียนที่ยังค้างซ่อมกิจกรรม", unit: "คน" },
+  students: { n: summary.value.atRisk + summary.value.fail, what: "นักเรียนที่เสี่ยงหรือไม่ผ่านเกณฑ์", unit: "คน" },
+  faces: { n: pendingFaces.value.length, what: "ใบหน้ารออนุมัติ", unit: "คน" },
+  devices: { n: deviceReqs.value.length, what: "คำขอย้ายเครื่องรออนุมัติ", unit: "รายการ" },
+  leaves: { n: leaves.value.filter((l) => l.status === "pending").length, what: "ใบลารออนุมัติ", unit: "รายการ" },
+}));
+/** ใบลาที่รออนุมัติขึ้นก่อน */
+const sortedLeaves = computed(() => [...leaves.value].sort((a, b) => (b.status === "pending") - (a.status === "pending")));
 
 const pendingFaces = computed(() => students.value.filter((s) => s.faceStatus === "pending"));
 const updatedText = computed(() => (updatedAt.value ? thaiDateTime(updatedAt.value) : "-"));
@@ -605,6 +617,8 @@ async function printCards() {
 watch(classId, (c) => {
   selected.value = c;
   loadingStudents.value = true;
+  // ตัวเลขงานค้างของห้องเดิมต้องไม่ค้างอยู่บนห้องใหม่
+  [students.value, deviceReqs.value, leaves.value, notes.value] = [[], [], [], []];
   loadAll();
 });
 // ผู้ดูแลระบบเพิ่ม/เปลี่ยนห้องที่ปรึกษาระหว่างใช้งาน → โหลดใหม่เมื่อสิทธิ์อัปเดตแล้ว

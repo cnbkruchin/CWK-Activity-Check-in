@@ -40,7 +40,17 @@ export function ctxOf(req: CallableRequest): Ctx {
   };
 }
 
-export interface TeacherDoc {
+/** ข้อมูลการยืนยันอีเมล (ใช้เหมือนกันทั้งครูและนักเรียน) */
+interface EmailState {
+  /** อีเมลของบัญชีนี้ที่เจ้าของยืนยันแล้ว */
+  verifiedEmails?: string[];
+  /** อีเมลที่ส่งลิงก์ไปแล้ว รอเจ้าของกด (ยังไม่มีผล) */
+  emailPending?: { address: string; sentAt: number } | null;
+  /** จำนวนครั้งที่ส่งในรอบ 24 ชั่วโมง */
+  emailSends?: { since: number; count: number };
+}
+
+export interface TeacherDoc extends EmailState {
   name: string;
   email: string;
   roles: Role[];
@@ -51,6 +61,8 @@ export interface TeacherDoc {
   phone?: string | null;
   department?: string | null;
   position?: string | null;
+  /** อีเมลที่เคยใช้ (นำเข้าไฟล์ Excel เดิมแล้วยังจับคู่กับครูคนเดิมได้) */
+  previousEmails?: string[];
   /** รีเซ็ตรหัสผ่านครั้งล่าสุด · temp = ยังใช้รหัสชั่วคราว · setAt = เวลาที่ตั้งรหัสชั่วคราว (ms) */
   passwordReset?: { at?: unknown; by?: string; temp?: boolean; setAt?: number };
 }
@@ -82,7 +94,7 @@ export function canManageClass(t: Teacher, classId: string): boolean {
   return t.roles.includes("homeroom") && (t.data.homeroomClasses ?? []).includes(classId);
 }
 
-export interface StudentDoc {
+export interface StudentDoc extends EmailState {
   studentId: string;
   prefix: string;
   firstName: string;

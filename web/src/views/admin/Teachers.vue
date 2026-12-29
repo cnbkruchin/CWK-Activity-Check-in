@@ -81,7 +81,7 @@
           <tbody>
             <tr v-for="t in shown" :key="t.id">
               <td>{{ t.name }}<div v-if="t.position || t.department" class="small muted">{{ [t.position, t.department].filter(Boolean).join(" · ") }}</div></td>
-              <td class="small">{{ t.email }}<div v-if="t.phone" class="muted">{{ fmtPhone(t.phone) }}</div></td>
+              <td class="small">{{ t.email }}<br /><EmailStatus kind="teacher" :doc="t" short /><div v-if="t.phone" class="muted">{{ fmtPhone(t.phone) }}</div></td>
               <td class="small">
                 <span v-for="g in groupsOf(t.roles ?? [])" :key="g" class="badge duty" :class="`duty-${g}`">{{ GROUPS[g].label }}</span>
               </td>
@@ -193,6 +193,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "../../components/AppIcon.vue";
+import EmailStatus from "../../components/EmailStatus.vue";
 import PasswordReset from "../../components/PasswordReset.vue";
 import { GROUPS, groupsOf, STAFF_GROUPS } from "../../lib/groups";
 import { call, errorText } from "../../lib/api";

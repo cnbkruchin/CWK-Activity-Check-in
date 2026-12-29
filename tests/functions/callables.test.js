@@ -1,6 +1,13 @@
 import { webcrypto } from "node:crypto";
 import { getStorage } from "firebase-admin/storage";
-import { confirmPasswordReset, signInWithEmailAndPassword, updatePassword } from "firebase/auth";
+import {
+  applyActionCode,
+  confirmPasswordReset,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  updatePassword,
+} from "firebase/auth";
 import { beforeAll, describe, expect, it } from "vitest";
 import releases from "../../web/src/releases.json";
 import {
@@ -754,6 +761,182 @@ describe("รีเซ็ตรหัสผ่านครูที่ปรึ�
     await expectError(affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw4", self], tempPassword: true }), /ของตนเอง/);
     await expectError(affairs.call("resetTeacherPasswords", { teacherIds: ["t-pw4"] }), /เลือกอย่างน้อย 1 วิธี/);
     await login("t-pw4", "still-works"); // คำขอที่ถูกปฏิเสธไม่เปลี่ยนรหัสของใคร
+  });
+});
+
+describe("อีเมลของผู้ใช้: เพิ่ม แก้ไข และยืนยัน", () => {
+  const OOB = "http://127.0.0.1:9099/emulator/v1/projects/demo-cwk-activity/oobCodes";
+  const claimsOf = async (uid) => (await aauth.getUser(uid)).customClaims ?? {};
+  const userOf = (email) => aauth.getUserByEmail(email).catch(() => null);
+  const idxOf = async (email) => (await adb.doc(`emailIndex/${email}`).get()).data() ?? null;
+  const login = async (email, password) => {
+    const c = await clientFor();
+    await signInWithEmailAndPassword(c.auth, email, password);
+    return c;
+  };
+  /** ทำแบบเดียวกับแอป: ใช้ token ที่ได้สั่งส่งอีเมลยืนยัน แล้วคืนรหัสในลิงก์ */
+  const sendMail = async ({ token, email }) => {
+    const c = await clientFor(token);
+    await sendEmailVerification(c.auth.currentUser);
+    const code = (await (await fetch(OOB)).json()).oobCodes.filter((x) => x.requestType === "VERIFY_EMAIL" && x.email === email).at(-1).oobCode;
+    return { c, click: () => applyActionCode(c.auth, code) };
+  };
+  const studentClient = async (id) => {
+    const { token } = await (await clientFor()).call("studentLogin", { studentId: id, birthDate: "2012-05-20" });
+    return clientFor(token);
+  };
+  /** ย้อนเวลาส่งล่าสุด ให้ส่งใหม่ได้โดยไม่ต้องรอ */
+  const skipWait = (path) => adb.doc(path).update({ "emailPending.sentAt": 0 });
+
+  it("นักเรียนเพิ่มและเปลี่ยนอีเมล มีผลเมื่อกดลิงก์ยืนยันแล้วเท่านั้น", async () => {
+    await seedStudent("71001", "m2-5", 1);
+    await seedStudent("71002", "m2-5", 2);
+    const me = await studentClient("71001");
+    const other = await studentClient("71002");
+    expect(await me.call("confirmEmail")).toEqual({ status: "none" });
+    await expectError(me.call("startEmailVerification", {}), /กรอกอีเมล/);
+    await expectError(me.call("startEmailVerification", { email: "ไม่ใช่อีเมล" }), /อีเมลไม่ถูกต้อง/);
+
+    const sent = await me.call("startEmailVerification", { email: "Kid.One@mail.test" });
+    expect(sent).toMatchObject({ status: "pending", email: "kid.one@mail.test", token: expect.any(String) });
+    const { c, click } = await sendMail(sent);
+    // บัญชีชั่วคราวไม่มีสิทธิ์ใด ๆ และอีเมลยังไม่มีผล
+    expect(c.auth.currentUser.uid).toBe("verify_s_71001");
+    expect(await claimsOf("verify_s_71001")).toEqual({});
+    await expectError(c.call("getStudentCards", {}));
+    expect(await me.call("confirmEmail")).toEqual({ status: "pending", email: "kid.one@mail.test" });
+    expect((await adb.doc("students/71001").get()).get("personalEmail")).toBeNull();
+    expect(await idxOf("kid.one@mail.test")).toBeNull();
+    await expectError(me.call("startEmailVerification", { email: "kid.one@mail.test" }), /รออีก \d+ วินาที/);
+
+    await click();
+    expect(await me.call("confirmEmail")).toEqual({ status: "verified", email: "kid.one@mail.test" });
+    const saved = (await adb.doc("students/71001").get()).data();
+    expect(saved).toMatchObject({ personalEmail: "kid.one@mail.test", verifiedEmails: ["kid.one@mail.test"] });
+    expect(saved.emailPending).toBeUndefined();
+    expect(await idxOf("kid.one@mail.test")).toEqual({ type: "student", studentId: "71001" });
+    expect(await userOf("kid.one@mail.test")).toBeNull(); // ลบบัญชีชั่วคราวแล้ว
+    expect(await me.call("startEmailVerification", { email: "kid.one@mail.test" })).toEqual({ status: "verified", email: "kid.one@mail.test" });
+
+    // คนอื่นใช้อีเมลเดียวกันไม่ได้
+    await expectError(other.call("startEmailVerification", { email: "kid.one@mail.test" }), /ถูกใช้กับบัญชีอื่น/);
+
+    // เปลี่ยนอีเมล: อีเมลเดิมใช้ได้จนกว่าจะยืนยันอีเมลใหม่ แล้วคืนให้คนอื่นใช้ได้
+    const next = await sendMail(await me.call("startEmailVerification", { email: "kid.new@mail.test" }));
+    expect((await adb.doc("students/71001").get()).get("personalEmail")).toBe("kid.one@mail.test");
+    await next.click();
+    await me.call("confirmEmail");
+    expect((await adb.doc("students/71001").get()).get("personalEmail")).toBe("kid.new@mail.test");
+    expect(await idxOf("kid.one@mail.test")).toBeNull();
+    expect(await other.call("startEmailVerification", { email: "kid.one@mail.test" })).toMatchObject({ status: "pending" });
+  });
+
+  it("เลิกรอ ลิงก์ของคำขอเก่าใช้ไม่ได้ จำกัดจำนวนครั้ง และยืนยันอีเมลโรงเรียนได้", async () => {
+    await seedStudent("71003", "m2-5", 3);
+    await adb.doc("students/71003").update({ schoolEmail: "71003@school.test" });
+    await adb.doc("emailIndex/71003@school.test").set({ type: "student", studentId: "71003" });
+    const me = await studentClient("71003");
+    const old = await sendMail(await me.call("startEmailVerification", { email: "typo@mail.test" }));
+    expect(await me.call("confirmEmail", { cancel: true })).toMatchObject({ status: "none" });
+    await expect(old.click()).rejects.toThrow();
+    expect(await userOf("typo@mail.test")).toBeNull();
+
+    // ไม่ระบุอีเมล = ยืนยันอีเมลที่มีอยู่
+    const school = await me.call("startEmailVerification", {});
+    expect(school).toMatchObject({ status: "pending", email: "71003@school.test" });
+    await (await sendMail(school)).click();
+    expect(await me.call("confirmEmail")).toMatchObject({ status: "verified" });
+    expect((await adb.doc("students/71003").get()).data()).toMatchObject({ personalEmail: null, verifiedEmails: ["71003@school.test"] });
+    // เพิ่มอีเมลส่วนตัวแล้ว อีเมลโรงเรียนยังถือว่ายืนยันแล้ว
+    await (await sendMail(await me.call("startEmailVerification", { email: "extra@mail.test" }))).click();
+    await me.call("confirmEmail");
+    expect((await adb.doc("students/71003").get()).data()).toMatchObject({ personalEmail: "extra@mail.test", verifiedEmails: ["71003@school.test", "extra@mail.test"] });
+
+    await adb.doc("students/71003").update({ emailSends: { since: Date.now(), count: 10 } });
+    await expectError(me.call("startEmailVerification", { email: "more@mail.test" }), /ไม่เกิน 10 ครั้ง/);
+    // บัญชีชั่วคราวหมดอายุและถูกลบไปแล้ว
+    await adb.doc("students/71003").update({ emailPending: { address: "gone@mail.test", sentAt: 1 } });
+    expect(await me.call("confirmEmail")).toMatchObject({ status: "expired" });
+    expect((await adb.doc("students/71003").get()).get("emailPending")).toBeUndefined();
+  });
+
+  it("ครูยืนยันอีเมลที่ใช้เข้าสู่ระบบ แล้วเปลี่ยนเป็นอีเมลใหม่โดยใช้รหัสผ่านเดิม", async () => {
+    await affairs.call("upsertTeacher", { name: "ครูอีเมล", email: "old@mail.test", roles: ["homeroom"], homeroomClasses: ["m2-6"], password: "same-password-1" });
+    const { teacherId } = await idxOf("old@mail.test");
+    const doc = async () => (await adb.doc(`teachers/${teacherId}`).get()).data();
+    const t = await login("old@mail.test", "same-password-1");
+    await t.call("resolveLogin");
+    await t.auth.currentUser.getIdToken(true);
+    expect((await doc()).verifiedEmails).toBeUndefined();
+
+    // ยืนยันอีเมลปัจจุบัน ไม่ต้องเข้าสู่ระบบใหม่
+    await (await sendMail(await t.call("startEmailVerification", {}))).click();
+    expect(await t.call("confirmEmail")).toEqual({ status: "verified", email: "old@mail.test" });
+    expect(await doc()).toMatchObject({ email: "old@mail.test", verifiedEmails: ["old@mail.test"] });
+
+    // เปลี่ยนอีเมล
+    const change = await sendMail(await t.call("startEmailVerification", { email: "new@mail.test" }));
+    expect((await doc()).email).toBe("old@mail.test");
+    await login("old@mail.test", "same-password-1");
+    await change.click();
+    const r = await t.call("confirmEmail");
+    expect(r).toMatchObject({ status: "verified", email: "new@mail.test", token: expect.any(String) });
+    expect(await doc()).toMatchObject({ email: "new@mail.test", verifiedEmails: ["new@mail.test"], previousEmails: ["old@mail.test"], homeroomClasses: ["m2-6"] });
+    expect(await idxOf("old@mail.test")).toBeNull();
+    expect(await idxOf("new@mail.test")).toEqual({ type: "teacher", teacherId });
+    // เครื่องนี้ใช้ต่อได้ด้วย token ใหม่ · เข้าใหม่ด้วยอีเมลใหม่และรหัสเดิม
+    const same = await clientFor(r.token);
+    expect((await same.auth.currentUser.getIdTokenResult()).claims).toMatchObject({ tid: teacherId, hc: ["m2-6"], email: "new@mail.test" });
+    expect(await same.call("resolveLogin")).toMatchObject({ type: "teacher" });
+    expect(await (await login("new@mail.test", "same-password-1")).call("resolveLogin")).toMatchObject({ type: "teacher" });
+    await expect(login("old@mail.test", "same-password-1")).rejects.toThrow();
+
+    // นำเข้าไฟล์ Excel เดิมที่ยังเป็นอีเมลเก่า: ไม่สร้างครูซ้ำและไม่ย้อนอีเมล · อีเมลเก่าแต่คนละชื่อ = ครูคนใหม่
+    const again = await affairs.call("importTeachers", { rows: [{ row: 2, name: "ครู อีเมล", email: "old@mail.test", roles: "", homeroomClasses: "" }] });
+    expect(again).toMatchObject({ created: 0, updated: 1, errors: [] });
+    expect((await doc()).email).toBe("new@mail.test");
+    const taken = await affairs.call("importTeachers", { rows: [{ row: 2, name: "ครูคนใหม่", email: "old@mail.test", roles: "ครูผู้รับผิดชอบกิจกรรม", homeroomClasses: "" }] });
+    expect(taken).toMatchObject({ created: 1, updated: 0, errors: [] });
+    expect((await doc()).name).toBe("ครู อีเมล");
+  });
+
+  it("สมัครบัญชีด้วยอีเมลของครูที่ยังไม่เคยเข้าระบบ ไม่ได้สิทธิ์ครู จนกว่าจะพิสูจน์ว่าเป็นเจ้าของอีเมล", async () => {
+    await affairs.call("importTeachers", { rows: [{ row: 2, name: "ครูยังไม่เข้า", email: "fresh@mail.test", roles: "ผู้ดูแลระบบ", homeroomClasses: "" }] });
+    const intruder = await clientFor();
+    await createUserWithEmailAndPassword(intruder.auth, "fresh@mail.test", "intruder-pass");
+    const uid = intruder.auth.currentUser.uid;
+    await expectError(intruder.call("resolveLogin"), /ยืนยันว่าเป็นเจ้าของอีเมล/);
+    expect(await claimsOf(uid)).toEqual({});
+    // ผู้ดูแลระบบบันทึกครูคนนี้อีกครั้ง หรือส่งอีเมลตั้งรหัส ก็ยังไม่ให้สิทธิ์บัญชีนั้น
+    await affairs.call("importTeachers", { rows: [{ row: 2, name: "ครูยังไม่เข้า", email: "fresh@mail.test", roles: "", homeroomClasses: "" }] });
+    const { teacherId } = await idxOf("fresh@mail.test");
+    await affairs.call("resetTeacherPasswords", { teacherIds: [teacherId], email: true });
+    expect(await claimsOf(uid)).toEqual({});
+    expect((await adb.doc(`teachers/${teacherId}`).get()).get("authUids")).toEqual([]);
+    // เจ้าของตัวจริงตั้งรหัสใหม่จากอีเมล: รหัสของผู้บุกรุกใช้ไม่ได้ และครูได้สิทธิ์
+    const { oobCode } = (await (await fetch(OOB)).json()).oobCodes.filter((x) => x.requestType === "PASSWORD_RESET" && x.email === "fresh@mail.test").at(-1);
+    await confirmPasswordReset(intruder.auth, oobCode, "real-owner-pass");
+    await expect(login("fresh@mail.test", "intruder-pass")).rejects.toThrow();
+    expect(await (await login("fresh@mail.test", "real-owner-pass")).call("resolveLogin")).toMatchObject({ type: "teacher", roles: ["admin"] });
+    expect((await adb.doc(`teachers/${teacherId}`).get()).get("verifiedEmails")).toEqual(["fresh@mail.test"]);
+  });
+
+  it("บัญชีชั่วคราวที่รอยืนยันไม่ได้สิทธิ์ครู แม้ผู้ดูแลระบบจะเพิ่มครูด้วยอีเมลนั้นภายหลัง", async () => {
+    await seedStudent("71004", "m2-5", 4);
+    const me = await studentClient("71004");
+    const { c } = await sendMail(await me.call("startEmailVerification", { email: "later@mail.test" }));
+    await adb.doc("teachers/t-later").set({ name: "ครูมาทีหลัง", email: "later@mail.test", roles: ["admin"], homeroomClasses: [], active: true, authUids: [], maxDevices: null });
+    await adb.doc("emailIndex/later@mail.test").set({ type: "teacher", teacherId: "t-later" });
+    await expectError(c.call("resolveLogin"), /เข้าสู่ระบบอีกครั้ง/);
+    expect(await userOf("later@mail.test")).toBeNull();
+
+    await adb.doc("emailIndex/later@mail.test").delete();
+    await skipWait("students/71004");
+    await sendMail(await me.call("startEmailVerification", { email: "later@mail.test" }));
+    await affairs.call("upsertTeacher", { name: "ครูมาทีหลังสอง", email: "later@mail.test", roles: ["activity_owner"], homeroomClasses: [], password: "admin-given-1" });
+    expect((await userOf("later@mail.test")).uid).not.toMatch(/^verify_/);
+    expect(await me.call("confirmEmail")).toMatchObject({ status: "expired" });
+    expect((await adb.doc("students/71004").get()).get("personalEmail")).toBeNull();
   });
 });
 

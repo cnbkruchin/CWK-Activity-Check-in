@@ -1,7 +1,13 @@
 <template>
   <main class="container narrow">
-    <h1>อุปกรณ์ของฉัน</h1>
+    <h1>บัญชีของฉัน</h1>
+    <section v-if="state.teacher" class="card">
+      <strong>{{ state.teacher.name }}</strong>
+      <div class="small muted">{{ [state.teacher.position, state.teacher.department].filter(Boolean).join(" · ") }}</div>
+    </section>
+    <EmailCard v-if="state.teacher" />
     <section class="card">
+      <h2>เครื่องที่ใช้งาน</h2>
       <p class="small muted">บัญชีนี้ใช้งานพร้อมกันได้ {{ max }} เครื่อง เครื่องที่ไม่ได้ใช้งานเกิน {{ ttl }} วันจะออกจากระบบอัตโนมัติ</p>
       <ul class="list">
         <li v-for="s in sessions" :key="s.id" class="row between">
@@ -23,6 +29,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { onValue, ref as dbRef } from "firebase/database";
+import EmailCard from "../components/EmailCard.vue";
 import { rtdb } from "../lib/rtdb";
 import { sessionId, state } from "../lib/state";
 import { call, errorText } from "../lib/api";

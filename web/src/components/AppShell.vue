@@ -5,10 +5,13 @@
     <!-- แถบบน: มือถือและแท็บเล็ต -->
     <header ref="topbar" class="topbar no-print">
       <button v-if="!isStudent" class="icon-btn" type="button" aria-label="เปิดเมนู" :aria-expanded="open" aria-controls="side" @click="open = true"><AppIcon name="menu" size="24" /></button>
-      <RouterLink :to="group.home" class="brand">
-        <img :src="logo" :class="{ own: state.publicSettings.logoUrl }" alt="" width="34" height="34" />
-        <span><strong>{{ state.publicSettings.schoolName }}</strong><small>{{ displayName }}</small></span>
-      </RouterLink>
+      <div class="brand">
+        <RouterLink :to="group.home" aria-label="หน้าหลัก"><img :src="logo" :class="{ own: state.publicSettings.logoUrl }" alt="" width="34" height="34" /></RouterLink>
+        <span>
+          <RouterLink :to="group.home" class="names"><strong>{{ state.publicSettings.schoolName }}</strong><small>{{ displayName }}</small></RouterLink>
+          <EmailStatus v-if="myEmail.status !== 'verified'" :kind="myKind" :doc="myDoc" :to="accountPath" />
+        </span>
+      </div>
       <button v-if="others.length" class="group-badge" type="button" :aria-label="`${group.label} กดเพื่อสลับหน้าที่`" @click="openSwitch"><AppIcon :name="group.icon" size="16" />{{ group.short ?? group.label }}<AppIcon name="swap" size="14" /></button>
       <span v-else class="group-badge"><AppIcon :name="group.icon" size="16" />{{ group.short ?? group.label }}</span>
       <button v-if="isStudent" class="icon-btn" type="button" aria-label="ออกจากระบบ" @click="$emit('logout')"><AppIcon name="logout" size="22" /></button>
@@ -47,7 +50,7 @@
       </nav>
 
       <div class="side-foot">
-        <span class="me"><strong>{{ displayName }}</strong><small v-if="subName">{{ subName }}</small></span>
+        <span class="me"><strong>{{ displayName }}</strong><small v-if="subName">{{ subName }}</small><EmailStatus :kind="myKind" :doc="myDoc" :to="accountPath" /></span>
         <button class="icon-btn" type="button" aria-label="ออกจากระบบ" title="ออกจากระบบ" @click="$emit('logout')"><AppIcon name="logout" size="20" /></button>
       </div>
       <VersionLink class="ver" />
@@ -70,10 +73,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppIcon from "./AppIcon.vue";
+import EmailStatus from "./EmailStatus.vue";
 import VersionLink from "./VersionLink.vue";
 import { hasRole, myClasses, state } from "../lib/state";
 import { GROUPS, groupsOf, mobileTabs, navSections } from "../lib/groups";
 import { classLabel } from "../lib/labels";
+import { myDoc, myEmail, myKind } from "../lib/email";
 import { refreshWork, work } from "../lib/work";
 
 defineEmits(["logout"]);
@@ -96,7 +101,8 @@ const sections = computed(() => navSections(state.group, { classes: myClasses(),
 const tabs = computed(() => mobileTabs(state.group, sections.value));
 
 const displayName = computed(() => (state.kind === "student" ? state.student?.fullName : state.teacher?.name ?? state.user?.email) ?? "");
-const subName = computed(() => (state.kind === "student" ? classLabel(state.claims.classId) : state.teacher?.name ? state.user?.email : ""));
+const subName = computed(() => (state.kind === "student" ? classLabel(state.claims.classId) : state.teacher?.name ? state.teacher.email : ""));
+const accountPath = computed(() => (isStudent.value ? "/s/profile#email" : "/t/devices#email"));
 
 const HOMES = Object.values(GROUPS).map((g) => g.home);
 const isActive = (n) => route.path === n.to || (!HOMES.includes(n.to) && route.path.startsWith(`${n.to}/`));
@@ -153,6 +159,8 @@ onBeforeUnmount(() => {
 .topbar .brand { flex: 1; }
 .brand img { border-radius: 10px; object-fit: contain; flex: none; }
 .brand img.own { background: #fff; }
+.brand > a { flex: none; display: grid; }
+.names { display: grid; min-width: 0; color: inherit; text-decoration: none; }
 .brand span, .group-box span, .me { display: grid; line-height: 1.3; min-width: 0; }
 .brand strong, .brand small, .me strong, .me small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* เผื่อที่ให้สระล่าง (ุ ู) ไม่ถูกตัดเมื่อซ่อนข้อความที่ยาวเกิน */

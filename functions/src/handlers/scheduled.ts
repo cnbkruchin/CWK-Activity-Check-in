@@ -8,6 +8,7 @@ import { canAutoClose } from "../lib/activityEdit";
 import { finalizeActivity } from "../lib/finalize";
 import { activeSemesterId, recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
+import { isVerifyUid, VERIFY_DAYS } from "../lib/mailUser";
 import { deleteFaceData } from "./face";
 
 const TZ = "Asia/Bangkok";
@@ -102,7 +103,8 @@ export const dailyCleanup = onSchedule(
       for (const u of page.users) {
         if (u.uid.startsWith("stu_") || u.uid.startsWith("kiosk_")) continue;
         if (u.customClaims && Object.keys(u.customClaims).length > 0) continue;
-        if (now - Date.parse(u.metadata.creationTime) < 86_400_000) continue;
+        // อีเมลที่รอยืนยัน ให้เวลาเจ้าของกดลิงก์นานกว่า
+        if (now - Date.parse(u.metadata.creationTime) < (isVerifyUid(u.uid) ? VERIFY_DAYS : 1) * 86_400_000) continue;
         const idx = u.email ? await db.doc(`emailIndex/${u.email.toLowerCase()}`).get() : null;
         if (idx?.exists) continue;
         await auth.deleteUser(u.uid).catch(() => undefined);

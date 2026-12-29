@@ -117,6 +117,8 @@ tr:hover td { background: #fcfbfe; }
 .tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 12px; padding-bottom: 2px; }
 .tabs button { flex: none; border: 0; background: #ece7f2; padding: 8px 14px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; color: var(--ink); }
 .tabs button.active { background: var(--primary); color: #fff; }
+/* จำนวนงานค้างบนแท็บ */
+.tabs .n { display: inline-block; min-width: 22px; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: #d11a2a; color: #fff; font-size: 0.82rem; line-height: 22px; text-align: center; box-shadow: 0 0 0 2px #fff; }
 
 .kpi { background: var(--card); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
 .grid-3.kpis { margin-bottom: 14px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

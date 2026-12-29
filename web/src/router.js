@@ -54,7 +54,7 @@ const routes = [
   { path: "/t/reports", component: () => import("./views/teacher/Reports.vue"), meta: { roles: ["homeroom", "activity_owner", ...SCHOOL], title: "รายงาน" } },
   { path: "/t/certificates", component: () => import("./views/teacher/Certificates.vue"), meta: { roles: AFFAIRS, title: "ออกแบบเกียรติบัตร", busy: true } },
   { path: "/t/consent-letter", component: () => import("./views/teacher/ConsentLetter.vue"), meta: { roles: ["homeroom", ...AFFAIRS], title: "หนังสือขออนุญาตผู้ปกครอง", busy: true } },
-  { path: "/t/devices", component: () => import("./views/MyDevices.vue"), meta: { roles: STAFF, title: "อุปกรณ์ของฉัน" } },
+  { path: "/t/devices", component: () => import("./views/MyDevices.vue"), meta: { roles: STAFF, title: "บัญชีของฉัน" } },
 
   // ผู้ดูแลระบบ
   { path: "/t/admin/teachers", component: () => import("./views/admin/Teachers.vue"), meta: { roles: ADMIN, title: "ครูและผู้ดูแลระบบ", busy: true } },

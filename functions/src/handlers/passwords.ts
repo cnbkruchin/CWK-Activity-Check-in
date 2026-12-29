@@ -9,6 +9,7 @@ import { writeAudit } from "../lib/audit";
 import { syncTeacherClaims } from "../lib/claims";
 import { appLink } from "../lib/notify";
 import { mailErrorText, passwordUpdatedAt, sendPasswordResetMail } from "../lib/identity";
+import { loginUserByEmail } from "../lib/mailUser";
 import { newTempPassword, unknownPassword } from "../lib/tempPassword";
 
 interface ResetRow {
@@ -23,15 +24,6 @@ interface ResetRow {
   error?: string;
 }
 
-async function authUserOf(email: string) {
-  try {
-    return await auth.getUserByEmail(email);
-  } catch (e) {
-    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
-    return null;
-  }
-}
-
 async function resetOne(id: string, by: string, temp: boolean, email: boolean): Promise<ResetRow> {
   const ref = db.doc(`teachers/${id}`);
   const t = (await ref.get()).data() as TeacherDoc | undefined;
@@ -40,7 +32,9 @@ async function resetOne(id: string, by: string, temp: boolean, email: boolean): 
   if (!t.active) return { ...row, error: "บัญชีนี้ปิดการใช้งานอยู่" };
 
   const password = temp ? newTempPassword() : undefined;
-  let user = await authUserOf(t.email);
+  let user = await loginUserByEmail(t.email);
+  // บัญชีที่มีคนสมัครไว้ด้วยอีเมลนี้โดยไม่ได้ยืนยัน: ยังไม่ให้สิทธิ์ครูจนกว่าจะตั้งรหัสใหม่จากอีเมล
+  const trusted = !user || !!password || user.emailVerified || (t.authUids ?? []).includes(user.uid);
   if (!user) {
     // ยังไม่เคยเข้าระบบ จึงยังไม่มีบัญชีให้ตั้งรหัสผ่าน
     user = await auth.createUser({ email: t.email, password: password ?? unknownPassword(), displayName: t.name, emailVerified: false });
@@ -49,7 +43,7 @@ async function resetOne(id: string, by: string, temp: boolean, email: boolean): 
   }
   // รหัสเปลี่ยนแล้ว จากตรงนี้ต้องคืนรหัสให้ผู้ดูแลระบบเสมอ แม้ขั้นต่อไปจะไม่สำเร็จ
   if (password) row.password = password;
-  await syncTeacherClaims(id, t, user.uid).catch((e) => logger.warn("ตั้งสิทธิ์บัญชีครูไม่สำเร็จ (จะตั้งให้ตอนเข้าสู่ระบบ)", { teacherId: id, error: String(e) }));
+  if (trusted) await syncTeacherClaims(id, t, user.uid).catch((e) => logger.warn("ตั้งสิทธิ์บัญชีครูไม่สำเร็จ (จะตั้งให้ตอนเข้าสู่ระบบ)", { teacherId: id, error: String(e) }));
   if (password) {
     await Promise.all(
       [...new Set([...(t.authUids ?? []), user.uid])].map(async (uid) => {

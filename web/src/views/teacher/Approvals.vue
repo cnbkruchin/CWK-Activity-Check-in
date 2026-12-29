@@ -2,8 +2,8 @@
   <main class="container">
     <h1>คำร้องและใบลา</h1>
     <div class="tabs">
-      <button :class="{ active: tab === 'appeals' }" type="button" @click="tab = 'appeals'">คำร้องรอพิจารณา ({{ appeals.length }})</button>
-      <button :class="{ active: tab === 'leaves' }" type="button" @click="tab = 'leaves'">ใบลารอพิจารณา ({{ leaves.length }})</button>
+      <button :class="{ active: tab === 'appeals' }" type="button" @click="tab = 'appeals'">คำร้องรอพิจารณา <b v-if="appeals.length" class="n">{{ appeals.length }}</b></button>
+      <button :class="{ active: tab === 'leaves' }" type="button" @click="tab = 'leaves'">ใบลารอพิจารณา <b v-if="leaves.length" class="n">{{ leaves.length }}</b></button>
     </div>
 
     <template v-if="tab === 'appeals'">

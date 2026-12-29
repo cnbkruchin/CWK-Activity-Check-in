@@ -26,7 +26,7 @@
               <td><input :id="`pw-${t.id}`" type="checkbox" :checked="picked.has(t.id)" :disabled="t.id === me" @change="toggle(t.id)" /></td>
               <td><label :for="`pw-${t.id}`">{{ t.name }}</label><div v-if="t.id === me" class="small muted">บัญชีของคุณ ใช้ “ลืมรหัสผ่าน” ในหน้าเข้าสู่ระบบ</div></td>
               <td class="small">{{ (t.homeroomClasses ?? []).map(classLabel).join(", ") || "-" }}</td>
-              <td class="small">{{ t.email }}</td>
+              <td class="small">{{ t.email }}<br /><EmailStatus kind="teacher" :doc="t" short /></td>
               <td class="small">
                 <template v-if="t.passwordReset?.at">{{ thaiDateShort(t.passwordReset.at) }}<br /><span v-if="t.passwordReset.temp" class="badge warn">ยังไม่ตั้งรหัสใหม่</span></template>
                 <template v-else>-</template>
@@ -82,6 +82,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
+import EmailStatus from "./EmailStatus.vue";
 import { errorText } from "../lib/api";
 import { confirmBox } from "../lib/dialog";
 import { classLabel, classSort } from "../lib/labels";

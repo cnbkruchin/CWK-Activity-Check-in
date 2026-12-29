@@ -84,7 +84,7 @@ export function groupForPage({ roles: need, classId }, { roles, group, classes =
 }
 
 const item = (to, label, icon, extra = {}) => ({ to, label, icon, ...extra });
-const DEVICES = item("/t/devices", "อุปกรณ์ของฉัน", "device", { short: "อุปกรณ์" });
+const DEVICES = item("/t/devices", "บัญชีของฉัน", "user", { short: "บัญชี" });
 const LED = item("/led", "จอ LED", "screen", { newTab: true });
 
 /** เมนูของแต่ละกลุ่ม แบ่งเป็นหมวด */

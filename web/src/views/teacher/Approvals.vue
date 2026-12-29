@@ -1,12 +1,19 @@
 <template>
   <main class="container">
-    <h1>คำร้องและใบลา</h1>
+    <h1>คำขอ คำร้อง และใบลา</h1>
     <div class="tabs">
-      <button :class="{ active: tab === 'appeals' }" type="button" @click="tab = 'appeals'">คำร้องรอพิจารณา <b v-if="appeals.length" class="n">{{ appeals.length }}</b></button>
-      <button :class="{ active: tab === 'leaves' }" type="button" @click="tab = 'leaves'">ใบลารอพิจารณา <b v-if="leaves.length" class="n">{{ leaves.length }}</b></button>
+      <button :class="{ active: tab === 'requests' }" type="button" @click="pick('requests')">ขอจัดกิจกรรม <b v-if="requests.length" class="n">{{ requests.length }}</b></button>
+      <button :class="{ active: tab === 'appeals' }" type="button" @click="pick('appeals')">คำร้องรอพิจารณา <b v-if="appeals.length" class="n">{{ appeals.length }}</b></button>
+      <button :class="{ active: tab === 'leaves' }" type="button" @click="pick('leaves')">ใบลารอพิจารณา <b v-if="leaves.length" class="n">{{ leaves.length }}</b></button>
     </div>
 
-    <template v-if="tab === 'appeals'">
+    <template v-if="tab === 'requests'">
+      <div v-if="loading" class="card"><div class="skeleton tall"></div></div>
+      <p v-else-if="!requestsReady" class="alert warn">ครูส่งคำขอจัดกิจกรรมได้หลังผู้ดูแลระบบอัปเดตระบบหลังบ้านเป็นเวอร์ชัน 1.16.0</p>
+      <RequestReview v-else :list="requests" @changed="load" />
+    </template>
+
+    <template v-else-if="tab === 'appeals'">
       <div v-if="loading" class="card"><div class="skeleton"></div></div>
       <p v-else-if="!appeals.length" class="muted">ไม่มีคำร้องค้าง</p>
       <article v-for="x in appeals" :key="x.id" class="card stack">
@@ -42,11 +49,12 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { db } from "../../firebase";
+import RequestReview from "../../components/RequestReview.vue";
 import { storage } from "../../lib/storage";
 import { call, errorText } from "../../lib/api";
 import { APPEAL_TYPE_LABEL, classLabel, LEAVE_TYPE_LABEL } from "../../lib/labels";
@@ -54,18 +62,33 @@ import { thaiDateTime } from "../../lib/time";
 import { refreshWork } from "../../lib/work";
 import { askReason } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
+import { pendingRequests, requestsReady } from "../../lib/requests";
 
-const tab = ref(useRoute().query.tab === "leaves" ? "leaves" : "appeals");
+const asked = useRoute().query.tab;
+const tab = ref(["requests", "appeals", "leaves"].includes(asked) ? asked : "appeals");
+const requests = ref([]);
+let picked = !!asked;
+const pick = (t) => {
+  picked = true;
+  tab.value = t;
+};
+/** เปิดจากเมนูโดยไม่ระบุแท็บ: ไปที่แท็บแรกที่มีงานค้าง */
+const land = () => {
+  if (!picked) tab.value = requests.value.length ? "requests" : appeals.value.length || !leaves.value.length ? "appeals" : "leaves";
+};
 const appeals = ref([]);
 const leaves = ref([]);
 const notes = reactive({});
 const loading = ref(true);
 
 async function load() {
-  const [a, l] = await Promise.all([
+  const [a, l, r] = await Promise.all([
     getDocs(query(collection(db, "appeals"), where("status", "==", "pending"), orderBy("createdAt", "desc"))),
     getDocs(query(collection(db, "leaves"), where("status", "==", "pending"), orderBy("createdAt", "desc"))),
+    requestsReady.value ? pendingRequests() : [],
   ]);
+  // กิจกรรมที่จัดก่อนต้องเตรียมก่อน
+  requests.value = r.sort((x, y) => x.start.toMillis() - y.start.toMillis());
   appeals.value = a.docs.map((d) => ({ id: d.id, ...d.data() }));
   leaves.value = l.docs.map((d) => ({ id: d.id, ...d.data() }));
   refreshWork({ maxAge: 0 }); // ตัวเลขบนเมนู
@@ -109,6 +132,11 @@ async function openFile(path) {
 onMounted(() =>
   load()
     .catch((e) => toast(errorText(e), "bad"))
-    .finally(() => (loading.value = false)),
+    .finally(() => {
+      land();
+      loading.value = false;
+    }),
 );
+// ทราบเวอร์ชันของระบบหลังบ้านหลังเปิดหน้านี้
+watch(requestsReady, () => load().then(land).catch((e) => toast(errorText(e), "bad")));
 </script>

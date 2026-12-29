@@ -20,7 +20,7 @@ export const GROUPS = {
     home: "/t",
     icon: "users",
     desc: "ดูแลนักเรียนในห้องที่ปรึกษา",
-    duties: ["ดูการเข้าร่วม ชั่วโมง และคะแนนของนักเรียนในห้อง", "อนุมัติใบหน้า ใบลา และการย้ายเครื่อง", "พิมพ์รายงานและหนังสือขออนุญาตของห้อง"],
+    duties: ["ดูการเข้าร่วม ชั่วโมง และคะแนนของนักเรียนในห้อง", "อนุมัติใบหน้า ใบลา และการย้ายเครื่อง", "พิมพ์รายงานและหนังสือขออนุญาตของห้อง", "ขอจัดกิจกรรม"],
   },
   owner: {
     label: "ครูผู้รับผิดชอบกิจกรรม",
@@ -29,7 +29,7 @@ export const GROUPS = {
     home: "/t/owner",
     icon: "calendar",
     desc: "ดูแลกิจกรรมที่ตนรับผิดชอบ",
-    duties: ["เปิดจอ QR สแกนบัตร และเช็กอินแทน", "ติดตามการเข้าร่วมสด ขยายเวลา และปิดกิจกรรม", "พิมพ์รายงานของกิจกรรมที่รับผิดชอบ"],
+    duties: ["เปิดจอ QR สแกนบัตร และเช็กอินแทน", "ติดตามการเข้าร่วมสด ขยายเวลา และปิดกิจกรรม", "พิมพ์รายงานของกิจกรรมที่รับผิดชอบ", "ขอจัดกิจกรรม"],
   },
   affairs: {
     label: "ฝ่ายกิจการนักเรียน",
@@ -38,7 +38,7 @@ export const GROUPS = {
     home: "/t/affairs",
     icon: "inbox",
     desc: "จัดกิจกรรมและประเมินผลทั้งโรงเรียน",
-    duties: ["สร้าง/แก้ไขกิจกรรม เพิ่ม iPad ส่วนกลาง กำหนดภาคเรียนและเกณฑ์", "พิจารณาคำร้องและใบลา ปรับชั่วโมงและคะแนน", "ดูผลทุกห้อง ติดตามการลงทะเบียน อนุมัติรางวัล และออกเกียรติบัตร"],
+    duties: ["สร้าง/แก้ไขกิจกรรม เพิ่ม iPad ส่วนกลาง กำหนดภาคเรียนและเกณฑ์", "เปิดระบบตามคำขอของครู พิจารณาคำร้องและใบลา ปรับชั่วโมงและคะแนน", "ดูผลทุกห้อง ติดตามการลงทะเบียน อนุมัติรางวัล และออกเกียรติบัตร"],
   },
   executive: {
     label: "ผู้บริหาร",
@@ -87,6 +87,8 @@ const item = (to, label, icon, extra = {}) => ({ to, label, icon, ...extra });
 const DEVICES = item("/t/devices", "บัญชีของฉัน", "user", { short: "บัญชี" });
 const CONTEST = item("/t/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด" });
 const REGISTER = item("/t/certificate-register", "ทะเบียนคุมเกียรติบัตร", "report", { short: "ทะเบียน" });
+const REQUESTS = item("/t/requests", "ขอจัดกิจกรรม", "plus", { short: "ขอจัด" });
+const REQUEST_REGISTER = item("/t/request-register", "ทะเบียนคำขอจัดกิจกรรม", "file", { short: "ทะเบียนคำขอ" });
 const LED = item("/led", "จอ LED", "screen", { newTab: true });
 
 /** เมนูของแต่ละกลุ่ม แบ่งเป็นหมวด */
@@ -101,7 +103,7 @@ const NAV = {
     ]],
   ],
   advisor: ({ classes, classLabel }) => [
-    ["", [item("/t", "หน้าหลัก", "home"), CONTEST]],
+    ["", [item("/t", "หน้าหลัก", "home"), REQUESTS, CONTEST]],
     ["ห้องที่ปรึกษา", classes.map((c) => item(`/t/class/${c}`, `ห้อง ${classLabel(c)}`, "users", { short: classLabel(c) }))],
     ["เอกสาร", [
       item("/t/reports", "รายงาน", "report"),
@@ -113,6 +115,7 @@ const NAV = {
     ["", [
       item("/t/owner", "หน้าหลัก", "home"),
       item("/t/activities", "กิจกรรมที่รับผิดชอบ", "calendar", { short: "กิจกรรม" }),
+      REQUESTS,
       item("/t/reports", "รายงานกิจกรรม", "report", { short: "รายงาน" }),
       CONTEST,
     ]],
@@ -122,7 +125,8 @@ const NAV = {
     ["", [item("/t/affairs", "หน้าหลัก", "home")]],
     ["งานกิจกรรม", [
       item("/t/activities", "กิจกรรม", "calendar"),
-      item("/t/approvals", "คำร้องและใบลา", "inbox", { short: "คำร้อง", badge: "approvals" }),
+      item("/t/approvals", "คำขอ คำร้อง และใบลา", "inbox", { short: "คำขอ/คำร้อง", badge: "approvals" }),
+      REQUEST_REGISTER,
       item("/t/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad" }),
       item("/t/semesters", "ภาคเรียนและเกณฑ์", "sliders"),
     ]],
@@ -160,6 +164,7 @@ const NAV = {
       item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล" }),
       REGISTER,
       item("/t/activities", "กิจกรรม", "calendar"),
+      REQUEST_REGISTER,
       LED,
     ]],
     ["บัญชี", [DEVICES]],

@@ -8,7 +8,9 @@
       <RouterLink class="btn" to="/t/activities">กิจกรรมที่รับผิดชอบทั้งหมด</RouterLink>
     </header>
 
-    <p v-if="mine && !mine.length" class="alert info">ยังไม่มีกิจกรรมที่กำหนดให้คุณเป็นผู้รับผิดชอบ เมื่อฝ่ายกิจการนักเรียนกำหนดให้แล้ว กิจกรรมจะแสดงที่หน้านี้</p>
+    <p v-if="mine && !mine.length" class="alert info">ยังไม่มีกิจกรรมที่กำหนดให้คุณเป็นผู้รับผิดชอบ เมื่อฝ่ายกิจการนักเรียนเปิดระบบให้แล้ว กิจกรรมจะแสดงที่หน้านี้ · <RouterLink to="/t/requests">ขอจัดกิจกรรม</RouterLink></p>
+
+    <MyRequestsNote />
 
     <MyAwards />
     <TodayActivities :list="today" />
@@ -61,6 +63,7 @@ import { errorText } from "../../lib/api";
 import DutyCards from "../../components/DutyCards.vue";
 import InstallHint from "../../components/InstallHint.vue";
 import MyAwards from "../../components/MyAwards.vue";
+import MyRequestsNote from "../../components/MyRequestsNote.vue";
 import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";
 import { followUpReady } from "../../lib/awardFiles";

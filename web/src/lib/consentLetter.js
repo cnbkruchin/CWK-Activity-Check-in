@@ -1,21 +1,10 @@
 // หนังสือขออนุญาตผู้ปกครองจัดเก็บข้อมูลใบหน้า: หน้า 1 บันทึกข้อความ หน้า 2 แบบแสดงความยินยอม
-// รูปแบบตามคำอธิบายการพิมพ์หนังสือราชการ (ระเบียบสำนักนายกรัฐมนตรีว่าด้วยงานสารบรรณ พ.ศ. 2526):
-// ขอบซ้าย 3 ซม. ขอบขวา 2 ซม. ครุฑสูง 1.5 ซม. "บันทึกข้อความ" ตัวหนา 29 พอยท์ หัวข้อตัวหนา 20 พอยท์ เนื้อความ 16 พอยท์ ย่อหน้า 2.5 ซม.
-import { A4, CM, fitSize, layoutLines, LINE, ASCENT, thaiDigits } from "./paper.js";
+import { ASCENT, CM, layoutLines, LINE, thaiDigits } from "./paper.js";
 import { classLabelFull, formalName } from "./labels.js";
-import { thaiDateFormal } from "./time.js";
+import { BODY, fitMemo, INDENT, KRUT, LEFT, PAGE_H, PAGE_W, RIGHT, sheet, startMemo, TOP, WIDTH } from "./memo.js";
 
-/** ตราครุฑมุมบนซ้ายของบันทึกข้อความ สูง 1.5 ซม. */
-export const KRUT = { x: 3 * CM, y: 1.5 * CM, h: 1.5 * CM };
-const { w: PAGE_W, h: PAGE_H } = A4.portrait;
-const LEFT = 3 * CM;
-const RIGHT = PAGE_W - 2 * CM;
-const TOP = 1.5 * CM;
-const BOTTOM = PAGE_H - 2 * CM;
-const WIDTH = RIGHT - LEFT;
-const INDENT = 2.5 * CM;
-const BODY = 16;
-const DOTS = [0.7, 2.1];
+export { KRUT };
+
 /** ลายเซ็นผู้ลงนาม: ย่อให้พอดีกรอบนี้ วางเหนือชื่อ (ทับหัวตัวอักษรของชื่อเล็กน้อยแบบลงนามจริง) */
 export const SIGN = { w: 5 * CM, h: 1.5 * CM, overlap: 5 };
 
@@ -51,119 +40,36 @@ export function parseConsentText(text) {
   return { intro: intro.join(" "), items };
 }
 
-/** ผู้วาดหน้ากระดาษ 1 หน้า: ข้อความ เส้นประ ช่องกรอก และช่องทำเครื่องหมาย */
-function sheet(measure, num) {
-  const items = [];
-  const put = (t, x, y, { size = BODY, bold = false, color = "#000000" } = {}) => t.trim() && items.push({ k: "text", t, x, y, size, bold, color });
-  const width = (t, size = BODY, bold = false) => measure(num(t), size, bold);
-  return {
-    items,
-    text: (t, x, y, o = {}) => put(num(t), x, y, o),
-    center: (t, cx, y, o = {}) => put(num(t), cx - width(t, o.size, o.bold) / 2, y, o),
-    dots: (x, x2, y) => x2 > x && items.push({ k: "line", x, x2, y, lw: 0.7, dash: DOTS }),
-    line: (x, x2, y) => items.push({ k: "line", x, x2, y, lw: 0.5 }),
-    box: (x, y) => items.push({ k: "rect", x, y: y - 10.5, w: 11.5, h: 11.5, lw: 0.9 }),
-    width,
-    /** บรรทัดแบบฟอร์ม: ข้อความสลับช่องกรอก { v: ค่าที่เติมให้, flex } ช่องกรอกแบ่งที่เหลือตามสัดส่วน */
-    form(y, segs, { x = LEFT, x2 = RIGHT } = {}) {
-      const gap = 4;
-      const fixed = segs.reduce((s, g) => s + (typeof g === "string" ? width(g) : 0), 0) + gap * (segs.length - 1);
-      const flex = segs.reduce((s, g) => s + (typeof g === "string" ? 0 : g.flex ?? 1), 0);
-      const unit = flex ? Math.max(0, x2 - x - fixed) / flex : 0;
-      for (const g of segs) {
-        if (typeof g === "string") {
-          put(num(g), x, y);
-          x += width(g) + gap;
-          continue;
-        }
-        const w = unit * (g.flex ?? 1);
-        this.dots(x, x + w, y + 3);
-        if (g.v) {
-          const size = fitSize(num(g.v), { size: BODY, bold: false, width: w - 4, measure });
-          put(num(g.v), x + (w - measure(num(g.v), size, false)) / 2, y, { size });
-        }
-        x += w + gap;
-      }
-    },
-  };
-}
-
 function memoPages({ letter, consent, student, date }, { measure, garuda, signature }, lh) {
-  const num = letter.thaiDigits ? thaiDigits : (s) => String(s);
-  const pages = [];
-  let s;
-  let y; // ขอบบนของบรรทัดถัดไป
-  const newPage = () => {
-    s = sheet(measure, num);
-    pages.push({ w: PAGE_W, h: PAGE_H, items: s.items });
-    y = TOP;
-    if (pages.length > 1) {
-      s.center(`- ${pages.length} -`, LEFT + WIDTH / 2, y + ASCENT * BODY);
-      y += BODY * LINE * 2;
-    }
-  };
-  const step = BODY * lh;
-  const paragraph = (runs, { firstIndent = INDENT, before = 6 * (lh / LINE) } = {}) => {
-    y += before;
-    const list = runs.map((r) => ({ ...r, t: num(r.t) }));
-    for (const line of layoutLines(list, { size: BODY, width: WIDTH, measure, firstIndent, justify: true })) {
-      if (y + step > BOTTOM) newPage();
-      for (const p of line.parts) s.items.push({ k: "text", t: p.t, x: LEFT + p.x, y: y + ASCENT * BODY, size: BODY, bold: p.bold, color: "#000000" });
-      y += step;
-    }
-  };
-
-  newPage();
-  const krutH = KRUT.h;
-  if (garuda) s.items.push({ k: "image", src: garuda.src, x: KRUT.x, y: KRUT.y, w: (krutH * garuda.w) / garuda.h, h: krutH });
-  s.center("บันทึกข้อความ", LEFT + WIDTH / 2, TOP + krutH - 7, { size: 29, bold: true });
-
-  // หัวข้อ: ป้ายตัวหนา 20 พอยท์ ค่าที่กรอก 16 พอยท์ บนเส้นประถึงขอบขวา
-  const head = (label, value, base, x, x2) => {
-    s.text(label, x, base, { size: 20, bold: true });
-    const from = x + s.width(label, 20, true) + 6;
-    const lines = value ? layoutLines(num(value), { size: BODY, width: x2 - x, measure, firstIndent: from - x + 4 }) : [{ parts: [] }];
-    lines.forEach((l, i) => {
-      s.dots(i ? x : from, x2, base + 4 + i * 23);
-      for (const p of l.parts) s.items.push({ k: "text", t: p.t, x: x + p.x, y: base + i * 23, size: BODY, bold: false, color: "#000000" });
-    });
-    return base + (lines.length - 1) * 23;
-  };
-  const mid = LEFT + WIDTH / 2;
-  let base = TOP + krutH + 25;
-  base = head("ส่วนราชการ", [letter.department, letter.phone && `โทร. ${letter.phone}`].filter(Boolean).join("  "), base, LEFT, RIGHT) + 25;
-  head("ที่", letter.docNo, base, LEFT, mid - 6);
-  base = head("วันที่", thaiDateFormal(date), base, mid, RIGHT) + 25;
-  base = head("เรื่อง", letter.subject, base, LEFT, RIGHT);
-  y = base + 10;
-
-  paragraph([{ t: `เรียน  ผู้ปกครอง${student ? `ของ${formalName(student.fullName)}` : "นักเรียน"}` }], { firstIndent: 0 });
-  paragraph([{ t: letter.opening }]);
+  const m = startMemo({ ...letter, date }, { measure, garuda }, lh);
+  m.paragraph([{ t: `เรียน  ผู้ปกครอง${student ? `ของ${formalName(student.fullName)}` : "นักเรียน"}` }], { firstIndent: 0 });
+  m.paragraph([{ t: letter.opening }]);
   const { intro, items } = parseConsentText(consent.text);
-  if (intro) paragraph([{ t: intro }]);
-  for (const it of items) paragraph([{ t: `${it.no}. ` }, ...(it.head ? [{ t: `${it.head}  `, bold: true }] : []), { t: it.text }], { before: 0 });
-  paragraph([{ t: letter.closing }]);
+  if (intro) m.paragraph([{ t: intro }]);
+  for (const it of items) m.paragraph([{ t: `${it.no}. ` }, ...(it.head ? [{ t: `${it.head}  `, bold: true }] : []), { t: it.text }], { before: 0 });
+  m.paragraph([{ t: letter.closing }]);
 
   // ลายมือชื่อเริ่มจากกึ่งกลางหน้า และไม่แยกหน้ากัน
   const name = letter.signerName ? `(${letter.signerName})` : `(${".".repeat(52)})`;
   const position = String(letter.signerPosition).split("\n");
   const gap = signature ? SIGN.h - SIGN.overlap + 4 : 36;
-  if (y + gap + step * (1 + position.length) > BOTTOM) newPage();
+  m.need(gap + m.step * (1 + position.length));
+  const { s } = m;
   // ชื่อหรือตำแหน่งที่ยาวเลื่อนกึ่งกลางเข้ามา ไม่ให้เลยขอบขวา
   const cx = Math.max(LEFT + WIDTH / 2, Math.min(LEFT + WIDTH * 0.72, RIGHT - Math.max(...[name, ...position].map((t) => s.width(t))) / 2));
-  y += gap;
+  m.y += gap;
   if (signature) {
     const k = Math.min(SIGN.w / signature.w, SIGN.h / signature.h);
     const [w, h] = [signature.w * k, signature.h * k];
-    s.items.push({ k: "image", src: signature.src, x: cx - w / 2, y: y + SIGN.overlap - h, w, h });
+    s.items.push({ k: "image", src: signature.src, x: cx - w / 2, y: m.y + SIGN.overlap - h, w, h });
   }
-  s.center(name, cx, y + ASCENT * BODY);
-  y += step;
+  s.center(name, cx, m.y + ASCENT * BODY);
+  m.y += m.step;
   for (const line of position) {
-    s.center(line, cx, y + ASCENT * BODY);
-    y += step;
+    s.center(line, cx, m.y + ASCENT * BODY);
+    m.y += m.step;
   }
-  return pages;
+  return m.pages;
 }
 
 function replyPage({ letter, consent, student, schoolName }, { measure }) {
@@ -240,14 +146,5 @@ function replyPage({ letter, consent, student, schoolName }, { measure }) {
  * student = null → ฟอร์มเปล่าให้กรอกด้วยมือ
  */
 export function buildConsentLetter(input, assets) {
-  // ให้บันทึกข้อความจบใน 1 หน้าถ้าลดระยะบรรทัดเล็กน้อยแล้วพอดี มิฉะนั้นใช้ระยะปกติและต่อหน้า 2
-  let memo = null;
-  for (const lh of [LINE, 1.25, 1.2, 1.15]) {
-    const pages = memoPages(input, assets, lh);
-    if (pages.length === 1) {
-      memo = pages;
-      break;
-    }
-  }
-  return [...(memo ?? memoPages(input, assets, LINE)), replyPage(input, assets)];
+  return [...fitMemo((lh) => memoPages(input, assets, lh)), replyPage(input, assets)];
 }

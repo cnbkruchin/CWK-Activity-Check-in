@@ -41,6 +41,14 @@
       </section>
 
       <section class="card stack">
+        <h2>ครูขอจัดกิจกรรม</h2>
+        <div class="grid-3">
+          <label class="field">ส่งคำขอล่วงหน้าอย่างน้อย (วันทำการ)<input v-model.number="s.requestLeadDays" type="number" min="0" max="30" required /></label>
+        </div>
+        <p class="small muted">ส่งช้ากว่านี้ยังส่งได้ แต่ครูต้องบอกเหตุผล · 0 = ไม่กำหนด</p>
+      </section>
+
+      <section class="card stack">
         <h2>เกณฑ์และคะแนน</h2>
         <div class="grid-3">
           <label v-for="g in 6" :key="g" class="field">ชั่วโมงเริ่มต้น ม.{{ g }}<input v-model.number="s.hoursByGrade[g]" type="number" min="0" max="200" step="0.5" /></label>
@@ -113,7 +121,7 @@ const DEFAULTS = {
   qr: { rotationSec: 20, graceSec: 40 }, face: { threshold: 0.5, kioskThreshold: 0.45 }, gps: { maxAccuracyM: 30, defaultRadiusM: 30 },
   windows: { openBeforeMin: 30, onTimeMin: 10, lateUntilMin: 30, checkoutBeforeEndMin: 15, checkoutAfterEndMin: 30 },
   presence: { minPercent: 80, checkoutWindowCountsAsEnd: true }, hoursByGrade: { 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3 },
-  passPercent: 80, riskMarginHours: 1,
+  passPercent: 80, riskMarginHours: 1, requestLeadDays: 3,
   points: { perActivity: 5, onTimeBonus: { enabled: false, points: 1 }, streakBonus: { enabled: false, streak: 3, points: 3 } },
   maxDevicesByRole: { student: 1, homeroom: 2, activity_owner: 2, affairs: 3, executive: 3, admin: 3 }, sessionTtlDays: 7, maxKiosks: 10,
   kiosk: { rateFacePerMin: 8, rateQrPerMin: 12, defaultSharePercent: 10, spare: 1, historyMinActivities: 5, utilization: 0.8 },

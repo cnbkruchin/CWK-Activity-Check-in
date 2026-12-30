@@ -172,11 +172,15 @@ describe("เข้าสู่ระบบนักเรียน (รหั�
     await affairs.call("importStudents", { rows: [row({ studentId: "40004", number: 4, nationalId: 560100123452 })] });
     await anon.call("studentLogin", { studentId: "40004", nationalId: "0560100123452" });
 
-    // จบการศึกษา → ลบแฮชเลขบัตร
+    // ย้ายออก → ลบแฮชเลขบัตรทันที และเข้าสู่ระบบไม่ได้
+    await affairs.call("setStudentStatus", { studentIds: ["40004"], status: "transferred", reason: "ทดสอบ" });
+    expect((await adb.doc("studentSecrets/40004").get()).get("nationalIdHash")).toBeUndefined();
+    expect((await adb.doc("students/40004").get()).get("hasNationalId")).toBe(false);
+    expect((await adb.doc("studentSecrets/40004").get()).get("birthDateHash")).toBeTruthy();
+    await expectError(anon.call("studentLogin", { studentId: "40004", nationalId: "0560100123452" }));
+    // จบการศึกษา → เข้าดูผลด้วยเลขบัตรได้อีก 1 ปี (ลบเมื่อครบกำหนด ตรวจใน schoolyear.test.js)
     await affairs.call("setStudentStatus", { studentIds: ["40001"], status: "graduated", reason: "ทดสอบ" });
-    expect((await adb.doc("studentSecrets/40001").get()).get("nationalIdHash")).toBeUndefined();
-    expect((await adb.doc("students/40001").get()).get("hasNationalId")).toBe(false);
-    expect((await adb.doc("studentSecrets/40001").get()).get("birthDateHash")).toBeTruthy();
+    await anon.call("studentLogin", { studentId: "40001", nationalId: NID });
     // กลับเข้าเรียน → ถามความยินยอมใหม่ ไม่ถือว่านักเรียนถอนความยินยอมเอง
     expect((await adb.doc("students/40001").get()).get("consent.withdrawnAt")).toBeTruthy();
     await affairs.call("setStudentStatus", { studentIds: ["40001"], status: "active", reason: "ย้ายกลับ" });

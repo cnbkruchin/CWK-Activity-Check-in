@@ -1,6 +1,7 @@
 // ตัวช่วยสำหรับทดสอบ Cloud Functions บน Emulator
 import { createHmac, randomBytes, scryptSync } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { getApps as getAdminApps, initializeApp as initAdmin } from "firebase-admin/app";
 import { getAuth as adminAuth } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
@@ -12,6 +13,8 @@ import { connectFunctionsEmulator, getFunctions, httpsCallable } from "firebase/
 export const PROJECT_ID = "demo-cwk-activity";
 export const REGION = "asia-southeast1";
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? "127.0.0.1:9000";
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "127.0.0.1:9099";
+const FUNCTIONS_PORT = Number(process.env.FUNCTIONS_EMULATOR_PORT ?? 5001);
 
 if (getAdminApps().length === 0) {
   initAdmin({
@@ -25,14 +28,21 @@ export const aauth = adminAuth();
 export const artdb = getDatabase();
 export { Timestamp };
 
+/** รันงานตามกำหนดเวลา (Emulator ไม่รันให้เอง) เช่น runScheduled("dailyCleanup") */
+export async function runScheduled(name) {
+  process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: PROJECT_ID, databaseURL: `http://${DB_HOST}?ns=${PROJECT_ID}`, storageBucket: `${PROJECT_ID}.appspot.com` });
+  const handlers = createRequire(import.meta.url)("../../functions/lib/handlers/scheduled.js");
+  await handlers[name].run({ scheduleTime: new Date().toISOString() });
+}
+
 let n = 0;
 /** สร้าง client แยกต่อผู้ใช้ แล้วเข้าสู่ระบบด้วย custom token */
 export async function clientFor(token) {
   const app = initializeApp({ projectId: PROJECT_ID, apiKey: "demo-key", appId: "demo-app" }, `c${++n}`);
   const auth = getAuth(app);
-  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectAuthEmulator(auth, `http://${AUTH_HOST}`, { disableWarnings: true });
   const fns = getFunctions(app, REGION);
-  connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+  connectFunctionsEmulator(fns, "127.0.0.1", FUNCTIONS_PORT);
   if (token) await signInWithCustomToken(auth, token);
   const call = async (name, data) => (await httpsCallable(fns, name, { timeout: 120_000 })(data)).data;
   return { app, auth, call };

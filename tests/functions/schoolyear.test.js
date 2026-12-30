@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { aauth, adb, clearAll, clientFor, expectError, seedStudent, seedTeacher, Timestamp } from "./helpers.js";
+import { aauth, adb, clearAll, clientFor, expectError, runScheduled, seedStudent, seedTeacher, Timestamp } from "./helpers.js";
 
 // ขึ้นปีการศึกษาใหม่: แผน นำเข้า ม.1/ม.4 เริ่มใช้ ผู้สำเร็จการศึกษา และย้อนกลับ
 const SEM = "2569-2";
@@ -147,9 +147,20 @@ describe("เริ่มใช้และย้อนกลับ", () => {
     await expectError(c.call("getStudentCards", {}), /ไม่มีสิทธิ์/);
     await expectError(c.call("requestDeviceTransfer", { deviceId: "device-new-1" }), /ไม่มีสิทธิ์/);
 
+    // งานล้างข้อมูลประจำวัน: ยังไม่ครบกำหนดคงเลขบัตรไว้ ครบแล้วลบ (เหลือแฮชวันเกิดไว้ใช้เมื่อกลับเข้าเรียน)
+    await adb.doc("students/60001").update({ hasNationalId: true });
+    await adb.doc("studentSecrets/60001").set({ nationalIdHash: "s1$ทดสอบ" }, { merge: true });
+    await runScheduled("dailyCleanup");
+    expect((await get("studentSecrets/60001")).nationalIdHash).toBe("s1$ทดสอบ");
     await adb.doc("students/60001").update({ accessUntil: Timestamp.fromMillis(Date.now() - 1000) });
     await expectError(login("60001"), /ครบกำหนด/);
     await expectError(c.call("getStudentRecord", {}), /ครบกำหนด/);
+    await runScheduled("dailyCleanup");
+    expect(await student("60001")).toMatchObject({ hasNationalId: false, accessUntil: null });
+    const secret = await get("studentSecrets/60001");
+    expect(secret.nationalIdHash).toBeUndefined();
+    expect(secret.birthDateHash).toBeTruthy();
+    await expectError(login("60001"));
     await expectError(login("60002"), /ไม่อยู่ในสถานะใช้งาน/);
   });
 

@@ -11,9 +11,9 @@
     <MyAwards v-if="record.awards.length" :items="record.awards" />
 
     <div class="grid-3 kpis">
-      <div class="kpi"><div class="v">{{ fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสาธารณประโยชน์ (รวมทุกภาค)</div></div>
-      <div class="kpi"><div class="v">{{ totalPoints }}</div><div class="l">คะแนนเชิงบวกรวม</div></div>
-      <div class="kpi"><div class="v">{{ rows.filter((r) => r.checkInAt).length }}</div><div class="l">กิจกรรมที่เข้าร่วม</div></div>
+      <div class="kpi"><div class="v">{{ loading ? "–" : fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสาธารณประโยชน์ (รวมทุกภาค)</div></div>
+      <div class="kpi"><div class="v">{{ loading ? "–" : totalPoints }}</div><div class="l">คะแนนเชิงบวกรวม</div></div>
+      <div class="kpi"><div class="v">{{ loading ? "–" : rows.filter((r) => r.checkInAt).length }}</div><div class="l">กิจกรรมที่เข้าร่วม</div></div>
     </div>
 
     <section v-if="results.length" class="card">

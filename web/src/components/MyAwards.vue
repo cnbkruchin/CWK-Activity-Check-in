@@ -27,6 +27,8 @@ const props = defineProps({
   title: { type: String, default: "รางวัลของฉัน" },
   /** แสดงรางวัลของห้องเหล่านี้แทนรางวัลของตนเอง */
   classes: { type: Array, default: null },
+  /** รายการที่โหลดมาแล้ว (หน้าประวัติของนักเรียน) */
+  items: { type: Array, default: null },
 });
 const list = ref([]);
 const all = ref(false);
@@ -43,8 +45,8 @@ async function download(a) {
   busy.value = "";
 }
 watch(
-  () => props.classes?.join(),
-  async () => (list.value = await (props.classes ? classAwards(props.classes) : myAwards())),
+  () => [props.classes?.join(), props.items],
+  async () => (list.value = props.items ?? (await (props.classes ? classAwards(props.classes) : myAwards()))),
   { immediate: true },
 );
 </script>

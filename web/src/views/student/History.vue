@@ -1,9 +1,14 @@
 <template>
   <main class="container">
-    <div class="row between">
-      <h1>ชั่วโมงและคะแนนของฉัน</h1>
-      <button class="btn" type="button" :disabled="busy" @click="transcript">📄 Activity Transcript (PDF)</button>
+    <div class="row between head">
+      <h1>{{ alumni ? "ผลและเกียรติบัตรของฉัน" : "ชั่วโมงและคะแนนของฉัน" }}</h1>
+      <button class="btn" type="button" :disabled="busy || loading" @click="transcript">📄 Activity Transcript (PDF)</button>
     </div>
+    <div v-if="alumni && state.student" class="alert info">
+      <strong>{{ studentClassText(state.student) }}</strong><br />
+      ดูผลและดาวน์โหลดเกียรติบัตรได้ถึงวันที่ {{ thaiDate(state.student.accessUntil) }} ควรดาวน์โหลดเก็บไว้ก่อนวันนั้น
+    </div>
+    <MyAwards v-if="record.awards.length" :items="record.awards" />
 
     <div class="grid-3 kpis">
       <div class="kpi"><div class="v">{{ fmtNum(totalHours) }}</div><div class="l">ชั่วโมงสาธารณประโยชน์ (รวมทุกภาค)</div></div>
@@ -18,7 +23,7 @@
           <thead><tr><th>ภาคเรียน</th><th class="right">ได้รับ (ชม.)</th><th class="right">ผ่านอบรม (ชม.)</th></tr></thead>
           <tbody>
             <tr v-for="r in results" :key="r.semesterId">
-              <td>{{ r.semesterLabel }}<br /><span class="badge" :class="STATUS_CLASS[r.status]">{{ statusText(r) }}</span></td>
+              <td>{{ r.semesterLabel }}<div class="small muted">{{ classLabel(r.classId) }}</div><span class="badge" :class="STATUS_CLASS[r.status]">{{ statusText(r) }}</span></td>
               <td class="right">{{ hoursText(r) }}</td>
               <td class="right">{{ trainingText(r) }}</td>
             </tr>
@@ -59,7 +64,7 @@
               <td>{{ l.activityName ? `${l.activityName} – ` : "" }}{{ l.reason }}</td>
               <td class="right" :class="l.points < 0 ? 'err' : 'ok-text'">{{ l.points > 0 ? "+" : "" }}{{ l.points }}</td>
             </tr>
-            <tr v-if="!ledger.length"><td colspan="3" class="muted">ยังไม่มีคะแนน</td></tr>
+            <tr v-if="!loading && !ledger.length"><td colspan="3" class="muted">ยังไม่มีคะแนน</td></tr>
           </tbody>
         </table>
       </div>
@@ -69,45 +74,28 @@
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { collection, collectionGroup, doc, getDoc, getDocs, orderBy, query, where } from "firebase/firestore";
-import { db } from "../../firebase";
-import { state } from "../../lib/state";
+import MyAwards from "../../components/MyAwards.vue";
+import { hasRole, state } from "../../lib/state";
 import { awardedHours, hoursText, statusText, trainingText } from "../../lib/hours";
-import { MODE_SHORT, STATUS_CLASS } from "../../lib/labels";
-import { allSemesters } from "../../lib/semester";
-import { fmtNum, thaiDateShort, thaiTime, toMs } from "../../lib/time";
+import { classLabel, MODE_SHORT, STATUS_CLASS, studentClassText } from "../../lib/labels";
+import { loadRecord } from "../../lib/studentRecord";
+import { fmtNum, thaiDate, thaiDateShort, thaiTime } from "../../lib/time";
 import { errorText } from "../../lib/api";
 import { toast } from "../../lib/toast";
 
-const rows = ref([]);
-const ledger = ref([]);
-const results = ref([]);
+const alumni = computed(() => hasRole("alumni"));
+const record = ref({ rows: [], ledger: [], results: [], awards: [] });
+const rows = computed(() => record.value.rows);
+const ledger = computed(() => record.value.ledger);
+const results = computed(() => record.value.results);
 const loading = ref(true);
 const busy = ref(false);
 const totalHours = computed(() => results.value.reduce((s, r) => s + awardedHours(r), 0));
 const totalPoints = computed(() => ledger.value.reduce((s, l) => s + (l.points ?? 0), 0));
 
-async function loadResults(sid) {
-  const [snap, semesters] = await Promise.all([getDocs(query(collection(db, "results"), where("studentId", "==", sid))), allSemesters()]);
-  const label = (id) => semesters.find((s) => s.id === id)?.label ?? id;
-  results.value = snap.docs.map((d) => ({ ...d.data(), semesterLabel: label(d.get("semesterId")) })).sort((a, b) => b.semesterId.localeCompare(a.semesterId));
-}
-
 onMounted(async () => {
-  const sid = state.claims.sid;
-  loadResults(sid).catch((e) => toast(errorText(e), "bad"));
   try {
-    const snap = await getDocs(query(collectionGroup(db, "attendance"), where("studentId", "==", sid)));
-    const list = await Promise.all(
-      snap.docs.map(async (d) => {
-        const activityId = d.ref.parent.parent.id;
-        const a = await getDoc(doc(db, `activities/${activityId}`)).catch(() => null);
-        return { activityId, ...d.data(), activity: a?.exists() ? a.data() : null };
-      }),
-    );
-    rows.value = list.sort((x, y) => (toMs(y.activity?.start) ?? 0) - (toMs(x.activity?.start) ?? 0));
-    const l = await getDocs(query(collection(db, "pointsLedger"), where("studentId", "==", sid), orderBy("createdAt", "desc")));
-    ledger.value = l.docs.map((d) => ({ id: d.id, ...d.data() }));
+    record.value = await loadRecord();
   } catch (e) {
     toast(errorText(e), "bad");
   }
@@ -118,10 +106,15 @@ async function transcript() {
   busy.value = true;
   try {
     const { transcriptPdf } = await import("../../lib/reports");
-    await transcriptPdf(state.student, rows.value, ledger.value, results.value);
+    await transcriptPdf(state.student, rows.value, ledger.value, [...results.value].reverse());
   } catch (e) {
     toast(errorText(e), "bad");
   }
   busy.value = false;
 }
 </script>
+
+<style scoped>
+.head { margin-bottom: 14px; }
+.head h1 { margin: 0; }
+</style>

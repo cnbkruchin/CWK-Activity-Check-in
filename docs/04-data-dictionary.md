@@ -20,6 +20,7 @@
 | ผู้ใช้ | claims |
 | --- | --- |
 | นักเรียน | `roles: ["student"]`, `sid`, `classId`, `grade` |
+| ผู้สำเร็จการศึกษา | `roles: ["alumni"]`, `sid`, `classId: ""`, `grade` (ชั้นสุดท้าย) — อ่านได้เฉพาะข้อมูลของตน |
 | ครู | `roles: [...]` (homeroom, activity_owner, affairs, executive, admin), `tid`, `hc` (ห้องที่ปรึกษา), `admin` (boolean สำหรับ RTDB rules) |
 | iPad | `roles: ["kiosk"]`, `kiosk` (kioskId) |
 
@@ -94,6 +95,9 @@
 | consent | map \| null | `{version, at, deviceId, guardianConfirmed, declined, withdrawnAt}` |
 | status | `active` \| `graduated` \| `transferred` \| `suspended` | สถานะนักเรียน |
 | statusReason, statusAt | string, Timestamp | เหตุผล/เวลาเปลี่ยนสถานะ |
+| leftYear | number | ปีการศึกษาที่จบหรือย้ายออก |
+| accessUntil | Timestamp \| null | ผู้สำเร็จการศึกษาเข้าดูผลได้ถึงวันนี้ (1 ปี) ครบแล้ว `dailyCleanup` ปิดบัญชีและลบแฮชเลขบัตร |
+| classHistory | map `y<ปี>` → {classId, gradeLevel, room, number, out?} | ห้องของแต่ละปีการศึกษาที่ผ่านไปแล้ว (`out` = ย้ายออกก่อนจบปี) · คนที่ขึ้นปีใหม่โดยไม่ได้เรียนต่อมี `classId` เป็นค่าว่าง |
 | onTimeStreak | number | จำนวนครั้งตรงเวลาต่อเนื่อง (โบนัส) |
 | uid | string | `stu_<studentId>` |
 | createdAt, updatedAt | Timestamp | |
@@ -126,6 +130,20 @@
 `classId`, `gradeLevel`, `room`, `label` (ม.1/1), `homeroomTeachers[]` (teacherId ของครูที่ปรึกษาที่เปิดใช้งาน), `advisors[]` (`{id, name}` ชื่อครูที่ปรึกษาสำหรับแสดงผล เช่น หน้าบัญชีของนักเรียน), `studentCount` (นักเรียนสถานะใช้งาน)
 ทั้ง `homeroomTeachers` และ `advisors` คำนวณใหม่จาก `teachers` ทุกครั้งที่ `upsertTeacher`, `importTeachers`, `setClassAdvisors` ทำงาน (ไม่แก้ด้วยมือ)
 
+### `schoolYears/{ปี}` (CF: `startSchoolYear`) — ทะเบียนห้องของปีที่ผ่านไปแล้ว
+`year`, `classes` map classId → {count, grade, advisors: [{id, name}]}, `closedAt` · รายชื่อนักเรียนของปีนั้นอ่านจาก `students` ด้วย `classHistory.y<ปี>.classId`
+
+### `yearPlans/{ปีที่กำลังจะจบ}` (CF: `schoolYearPlan`, `startSchoolYear`) — แผนขึ้นปีการศึกษาใหม่
+| ฟิลด์ | ชนิด | ความหมาย |
+| --- | --- | --- |
+| from, to, status | number, number, `draft` \| `applying` \| `applied` \| `undoing` | |
+| moves, advisors | string (JSON) | เฉพาะรายการที่ผู้ดูแลระบบแก้จากค่าเริ่มต้น: {studentId: {a: `go`/`grad`/`out`/`wait`, c, n}} และ {classId: [teacherId]} |
+| term | {startDate, endDate} | ภาคเรียนที่ 1 ของปีใหม่ |
+| progress, lockUntil, stepsReady | {done, total}, ms, boolean | ความคืบหน้า กันกดซ้อน และมีรายการให้ทำต่อ/ย้อนกลับ |
+| counts, appliedAt, appliedBy, appliedByName | map, Timestamp, string | ผลที่เริ่มใช้ |
+
+`entrants/{studentId}` นักเรียนใหม่ในแผน (มีค่าแฮชวันเกิดและเลขบัตร) และ `steps/{ลำดับ}` รายการแก้ไขพร้อมค่าเดิมสำหรับย้อนกลับ (ลบหลัง 30 วัน) · client อ่านไม่ได้ทั้งสองส่วน
+
 ### `semesters/{semesterId}` (CF: `upsertSemester`, `processSemester`)
 | ฟิลด์ | ชนิด | ความหมาย |
 | --- | --- | --- |
@@ -136,6 +154,7 @@
 | hoursRule | `share` \| `sum` | วิธีคิดชั่วโมงสาธารณประโยชน์: `share` ตามสัดส่วนชั่วโมงอบรม · `sum` รวมชั่วโมงตรง ๆ (วิธีเดิมก่อนเวอร์ชัน 1.10.0) · ไม่มีค่านี้: ภาคเรียนที่ปิดแล้ว = `sum` นอกนั้น = `share` |
 | status | `active` \| `closed` | ปัจจุบัน / ปิดภาคแล้ว |
 | finalizedAt, finalizedBy | Timestamp, teacherId | ประมวลผลปลายภาค |
+| frozen | boolean | ขึ้นปีการศึกษาใหม่ไปแล้ว: รายชื่อห้องใช้ตาม `classHistory` ของปีนั้น และตั้งกลับเป็นภาคเรียนปัจจุบันไม่ได้ |
 
 ### `activities/{activityId}` (CF: `upsertActivity`, `setActivityStatus`, `extendActivity`, `setKioskOverride`, `purgeActivity`)
 | ฟิลด์ | ชนิด | ความหมาย |

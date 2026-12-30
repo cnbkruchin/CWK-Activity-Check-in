@@ -28,6 +28,9 @@
       <button class="btn primary" :disabled="busy">บันทึก</button>
     </form>
 
+    <p v-if="newYear" class="alert info small">
+      <strong>เปลี่ยนเป็นปีการศึกษา {{ f.year }}?</strong> ถ้านักเรียนยังไม่ได้เลื่อนชั้น ให้ผู้ดูแลระบบทำที่เมนู “ขึ้นปีการศึกษาใหม่” ระบบจะเลื่อนชั้นทั้งโรงเรียนและสร้างภาคเรียนที่ 1 ให้
+    </p>
     <section class="card">
       <h2>ภาคเรียนทั้งหมด</h2>
       <div class="table-wrap"><table>
@@ -37,7 +40,7 @@
             <td>{{ s.label }}</td>
             <td class="small">{{ thaiDateShort(s.startDate) }} – {{ thaiDateShort(s.endDate) }}</td>
             <td class="small">{{ Object.values(s.requiredHours ?? {}).join("/") }} ชม. · {{ s.passPercent }}%</td>
-            <td><span class="badge" :class="s.status === 'active' ? 'ok' : ''">{{ s.status === "active" ? "ปัจจุบัน" : "ปิดแล้ว" }}</span></td>
+            <td><span class="badge" :class="s.status === 'active' ? 'ok' : ''">{{ s.status === "active" ? "ปัจจุบัน" : "ปิดแล้ว" }}</span><div v-if="s.frozen" class="small muted">ขึ้นปีการศึกษาใหม่แล้ว</div></td>
             <td><button class="btn sm" type="button" @click="edit(s)">แก้ไข</button></td>
           </tr>
         </tbody>
@@ -47,10 +50,11 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { call, errorText } from "../../lib/api";
 import { allSemesters, clearSemesterCache } from "../../lib/semester";
 import { state } from "../../lib/state";
+import { schoolYearReady } from "../../lib/studentRecord";
 import { thaiDateShort } from "../../lib/time";
 import { toast } from "../../lib/toast";
 
@@ -70,6 +74,9 @@ const f = reactive({
   riskMarginHours: state.settings?.riskMarginHours ?? 1,
   active: true,
 });
+
+/** กำลังเพิ่มภาคเรียนของปีที่ยังไม่มี ขณะที่ปีก่อนยังไม่ได้เลื่อนชั้น */
+const newYear = computed(() => schoolYearReady.value && !editing.value && f.active && list.value.some((s) => s.year === f.year - 1 && !s.frozen) && !list.value.some((s) => s.year === f.year));
 
 function edit(s) {
   editing.value = s.id;

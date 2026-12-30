@@ -11,7 +11,7 @@ import { MAX_ADVISORS_PER_CLASS } from "../lib/teacherImport";
 import { moveError, nameKey, type Move } from "../lib/schoolYear";
 import { resyncActivityTargets } from "../lib/targets";
 import { writeAudit } from "../lib/audit";
-import { advisorsOf, checkPlan, countPlan, createdBy, loadPlan, movesOf, planRef, planYear, runSteps, syncAccounts, writeSteps, type Entrant, type PlanDoc, type Term } from "../lib/yearPlan";
+import { advisorsOf, checkPlan, countPlan, createdBy, loadPlan, movesOf, planRef, planYear, runSteps, seatOf, syncAccounts, writeSteps, type Entrant, type PlanDoc, type Term } from "../lib/yearPlan";
 import { deleteFaceData } from "./face";
 
 const MAX_MOVES = 2000;
@@ -61,8 +61,8 @@ async function view() {
     progress: d.plan?.progress ?? null,
     term: d.plan?.term ?? null,
     firstTerm: first ? { label: first.label, startDate: first.startDate, endDate: first.endDate } : null,
-    students: d.rows.map(({ s, move, set, n }) => ({ id: s.studentId, name: s.fullName, c: s.classId, n: s.number, a: move.a, c2: move.c ?? null, n2: n, ...(move.n ? { want: move.n } : {}), ...(set ? { set } : {}), ...(s.status === "suspended" ? { off: true } : {}) })),
-    entrants: d.entrants.map((e) => ({ id: e.studentId, name: `${e.prefix}${e.firstName} ${e.lastName}`.trim(), c2: e.classId, n2: e.n, back: e.back, same: e.same, nid: !!e.nationalIdHash })),
+    students: d.rows.map(({ s, move, set, n }) => ({ id: s.studentId, p: s.prefix ?? "", f: s.firstName ?? "", l: s.lastName ?? "", c: s.classId, n: s.number, a: move.a, c2: move.c ?? null, n2: n, ...(move.n ? { want: move.n } : {}), ...(set ? { set } : {}), ...(s.status === "suspended" ? { off: true } : {}) })),
+    entrants: d.entrants.map((e) => ({ id: e.studentId, p: e.prefix, f: e.firstName, l: e.lastName, c2: e.classId, n2: e.n, back: e.back, same: e.same, nid: !!e.nationalIdHash })),
     advisors: d.advisors,
     advisorsNow: d.advisorsNow,
     advisorsSet: Object.keys(advisorsOf(d.plan)),
@@ -78,7 +78,8 @@ async function addRoster(from: number, t: Teacher, input: unknown) {
   if (!Array.isArray(input) || !input.length) fail("invalid-argument", "ไม่พบรายชื่อในไฟล์");
   if (input.length > 300) fail("invalid-argument", "ส่งได้ครั้งละไม่เกิน 300 แถว");
   const { rows, errors } = parseStudentRows(input as Record<string, unknown>[], { full: false });
-  const people = await db.collection("students").select("fullName", "firstName", "lastName", "classId", "status").get();
+  const [people, planned] = await Promise.all([db.collection("students").select("fullName", "firstName", "lastName", "classId", "status").get(), planRef(from).collection("entrants").get()]);
+  const already = new Map(planned.docs.map((x) => [x.id, x.data() as Entrant]));
   type Known = Pick<StudentDoc, "fullName" | "firstName" | "lastName" | "classId" | "status">;
   const known = new Map(people.docs.map((d) => [d.id, d.data() as Known]));
   const byName = new Map<string, string[]>();
@@ -94,10 +95,16 @@ async function addRoster(from: number, t: Teacher, input: unknown) {
       const s = known.get(r.studentId);
       if (s && r.firstName && nameKey(s.firstName, s.lastName) !== nameKey(r.firstName, r.lastName)) renamed.push({ row: r.row, studentId: r.studentId, before: s.fullName, after: `${r.prefix}${r.firstName} ${r.lastName}`.trim() });
       if (s && (s.status === "active" || s.status === "suspended")) {
-        const m: Move = { a: "go", c, n: r.number };
+        const m = seatOf({ classId: c, number: r.number });
         const wrong = moveError(s.classId, m);
         if (wrong) throw new Error(wrong);
         moves[r.studentId] = m;
+        continue;
+      }
+      // อยู่ในแผนแล้ว: ไฟล์รอบหลังจัดห้องใหม่ได้โดยไม่ต้องกรอกวันเกิดซ้ำ
+      const had = already.get(r.studentId);
+      if (had && !r.birthDate) {
+        entrants.push({ ...had, ...(r.firstName && r.lastName ? { prefix: r.prefix, firstName: r.firstName, lastName: r.lastName } : {}), classId: c, number: r.number });
         continue;
       }
       const missing = missingInfo(r);
@@ -200,7 +207,7 @@ export const schoolYearPlan = onCall(callOpts({ timeoutSeconds: 300, memory: "1G
       if (!e.same) fail("failed-precondition", "ไม่มีนักเรียนเดิมที่ตรงกับรายชื่อนี้");
       const s = (await db.doc(`students/${e.same.id}`).get()).data() as StudentDoc;
       if (s.status === "active" || s.status === "suspended") {
-        const m: Move = { a: "go", c: e.classId, n: e.number };
+        const m = seatOf(e);
         const wrong = moveError(s.classId, m);
         if (wrong) fail("failed-precondition", wrong);
         await editPlan(from, t, (p) => ({ moves: JSON.stringify({ ...movesOf(p), [s.studentId]: m }) }));
@@ -238,7 +245,7 @@ async function lock(from: number, undo: boolean): Promise<PlanDoc> {
     const [idle, running] = undo ? (["applied", "undoing"] as const) : (["draft", "applying"] as const);
     if (p.status !== idle && p.status !== running) fail("failed-precondition", undo ? "ไม่มีการขึ้นปีการศึกษาที่ย้อนกลับได้" : "ขึ้นปีการศึกษานี้ไปแล้ว");
     if (p.status === running && (p.lockUntil ?? 0) > Date.now()) fail("failed-precondition", "กำลังดำเนินการอยู่ กรุณารอสักครู่");
-    tx.set(ref, { ...p, status: running, lockUntil: Date.now() + LOCK_MS });
+    tx.set(ref, { ...p, status: running, lockUntil: Date.now() + LOCK_MS, ...(undo && p.status === idle ? { progress: { done: 0, total: p.progress?.total ?? 0 } } : {}) });
     return p;
   });
 }

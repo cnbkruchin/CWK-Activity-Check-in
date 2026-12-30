@@ -1,7 +1,7 @@
 // รายงาน PDF (pdfmake + ฟอนต์ TH Sarabun New) และ Excel (SheetJS)
 import { state } from "./state";
 import { awardedHours, hoursText, isShare, requiredHours, statusLabelsOf, statusText, trainingText } from "./hours";
-import { classLabel, classSort, MODE_SHORT } from "./labels";
+import { classLabel, classSort, MODE_SHORT, studentClassText } from "./labels";
 import { fmtNum, thaiDate, thaiDateShort, thaiDateTime, thaiTime, toMs } from "./time";
 import { mailText } from "./passwordReset";
 import { loadPaperFont, toPdfContent } from "./paper";
@@ -332,7 +332,7 @@ export async function transcriptPdf(student, rows, ledger, results = []) {
   const total = sorted.reduce((s, x) => s + (x.hoursEarned ?? 0), 0);
   const points = ledger.reduce((s, x) => s + (x.points ?? 0), 0);
   const content = [
-    header("Activity Transcript (ใบแสดงผลการเข้าร่วมกิจกรรม)", `${student.fullName} · รหัส ${student.studentId} · ${classLabel(student.classId)} เลขที่ ${student.number}`),
+    header("Activity Transcript (ใบแสดงผลการเข้าร่วมกิจกรรม)", `${student.fullName} · รหัส ${student.studentId} · ${studentClassText(student)}`),
     {
       table: {
         headerRows: 1,

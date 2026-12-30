@@ -15,6 +15,14 @@ test("1 หน้าที่ = 1 กลุ่ม มีหน้าแรกข
   for (const g of GROUP_IDS) assert.ok(GROUPS[g].label && GROUPS[g].desc && GROUPS[g].duties.length >= 3, g);
 });
 
+test("ผู้สำเร็จการศึกษา: กลุ่มแยกที่เห็นเฉพาะผลของตน และไม่อยู่ในตัวเลือกหน้าเข้าสู่ระบบ", () => {
+  assert.deepEqual(groupsOf(["alumni"]), ["alumni"]);
+  assert.equal(defaultGroup(["alumni"], "student"), "alumni");
+  assert.ok(!GROUP_IDS.includes("alumni"));
+  assert.deepEqual(pathsOf("alumni"), ["/s/history", "/s/profile"]);
+  assert.equal(groupForPage({ roles: ["student"] }, { roles: ["alumni"], group: "alumni" }), null);
+});
+
 test("กลุ่มของบัญชีมาจากหน้าที่ที่เลือกไว้เท่านั้น", () => {
   assert.deepEqual(groupsOf(["student"]), ["student"]);
   assert.deepEqual(groupsOf(["homeroom"]), ["advisor"]);
@@ -88,7 +96,8 @@ test("ทุกเมนูที่แสดงต้องเปิดได�
       assert.equal(new Set(tos).size, tos.length, "เมนูซ้ำ");
     }
   }
-  for (const to of pathsOf("student")) assert.deepEqual(routes.find((r) => r.re.test(to)).roles, ["student"]);
+  for (const to of pathsOf("student")) assert.deepEqual(routes.find((r) => r.re.test(to)).roles.filter((r) => r !== "alumni"), ["student"]);
+  for (const to of pathsOf("alumni")) assert.ok(routes.find((r) => r.re.test(to)).roles.includes("alumni"), to);
   assert.ok(checked > 200);
 });
 

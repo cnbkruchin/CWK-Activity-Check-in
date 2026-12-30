@@ -11,6 +11,7 @@ export interface StudentRow {
   lastName: string;
   gradeLevel: number;
   room: number;
+  /** 0 = ไม่ได้ระบุ (เฉพาะไฟล์รายชื่อปีการศึกษาใหม่ ระบบจัดเลขที่ให้) */
   number: number;
   /** ว่างได้เฉพาะไฟล์จัดห้องของนักเรียนที่มีในระบบแล้ว */
   birthDate: string;
@@ -45,10 +46,12 @@ export function parseStudentRows(input: Record<string, unknown>[], opts: { full:
       seen.add(studentId);
       const gradeLevel = Number(arabicDigits(r.gradeLevel).replace(/[^\d]/g, ""));
       const room = Number(arabicDigits(r.room).trim());
-      const number = Number(arabicDigits(r.number).trim());
+      const rawNumber = arabicDigits(r.number).trim();
+      const number = Number(rawNumber);
       if (!(gradeLevel >= 1 && gradeLevel <= 6)) throw new Error("ระดับชั้นต้องเป็น 1–6");
       if (!(Number.isInteger(room) && room >= 1 && room <= 20)) throw new Error("ห้องไม่ถูกต้อง");
-      if (!(Number.isInteger(number) && number >= 1 && number <= 80)) throw new Error("เลขที่ไม่ถูกต้อง");
+      const noNumber = !opts.full && (rawNumber === "" || rawNumber === "0");
+      if (!noNumber && !(Number.isInteger(number) && number >= 1 && number <= 80)) throw new Error("เลขที่ไม่ถูกต้อง");
       const firstName = String(r.firstName ?? "").trim();
       const lastName = String(r.lastName ?? "").trim();
       if (firstName.length > 60 || lastName.length > 60) throw new Error("ชื่อหรือนามสกุลไม่ถูกต้อง");

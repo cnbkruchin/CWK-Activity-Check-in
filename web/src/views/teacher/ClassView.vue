@@ -270,6 +270,7 @@ import { hasRole, myClasses, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { activeSemester } from "../../lib/semester";
 import { loadClasses, studentsOfClasses } from "../../lib/data";
+import { loadRecord } from "../../lib/studentRecord";
 import {
   ACTIVITY_STATE_LABEL,
   ACTIVITY_STATE_MARK,
@@ -415,7 +416,9 @@ const todo = computed(() => ({
   leaves: { n: leaves.value.filter((l) => l.status === "pending").length, what: "ใบลารออนุมัติ", unit: "รายการ" },
 }));
 /** ใบลาที่รออนุมัติขึ้นก่อน */
-const sortedLeaves = computed(() => [...leaves.value].sort((a, b) => (b.status === "pending") - (a.status === "pending")));
+/** ใบลาของนักเรียนที่อยู่ในห้องตอนนี้ (ใบลาของปีก่อนเป็นของนักเรียนรุ่นก่อน) */
+const roomLeaves = computed(() => leaves.value.filter((l) => l.status === "pending" || students.value.some((s) => s.studentId === l.studentId)));
+const sortedLeaves = computed(() => [...roomLeaves.value].sort((a, b) => (b.status === "pending") - (a.status === "pending")));
 
 const pendingFaces = computed(() => students.value.filter((s) => s.faceStatus === "pending"));
 const updatedText = computed(() => (updatedAt.value ? thaiDateTime(updatedAt.value) : "-"));
@@ -540,15 +543,9 @@ async function openFile(path) {
 
 async function transcript(s) {
   try {
-    const rows = [];
-    for (const a of activities.value) {
-      const att = await getDocs(query(collection(db, `activities/${a.id}/attendance`), where("studentId", "==", s.studentId)));
-      att.forEach((d) => rows.push({ ...d.data(), activity: a }));
-    }
-    const ledger = await getDocs(query(collection(db, "pointsLedger"), where("classId", "==", s.classId), where("studentId", "==", s.studentId)));
+    const { rows, ledger, results: past } = await loadRecord(s);
     const { transcriptPdf } = await import("../../lib/reports");
-    const res = results[s.studentId] ? [{ ...results[s.studentId], semesterLabel: semester.value?.label }] : [];
-    await transcriptPdf(s, rows.sort((x, y) => toMs(x.activity.start) - toMs(y.activity.start)), ledger.docs.map((d) => d.data()), res);
+    await transcriptPdf(s, rows, ledger, past.reverse());
   } catch (e) {
     toast(errorText(e), "bad");
   }

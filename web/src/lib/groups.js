@@ -14,6 +14,15 @@ export const GROUPS = {
     desc: "เช็กอินกิจกรรม ดูชั่วโมงและคะแนน ยื่นใบลา",
     duties: ["เช็กอิน เช็กเอาต์ และประเมินกิจกรรม", "ดูชั่วโมง คะแนน และผลการประกวดดีเด่น", "ยื่นใบลาและคำร้อง"],
   },
+  // บัญชีนักเรียนที่จบแล้ว เข้าทางเดียวกับนักเรียน ดูผลของตนได้ 1 ปี
+  alumni: {
+    label: "ผู้สำเร็จการศึกษา",
+    role: "alumni",
+    home: "/s/history",
+    icon: "student",
+    desc: "ดูผลและดาวน์โหลดเกียรติบัตรของตน",
+    duties: ["ดูชั่วโมง คะแนน และประวัติการเข้าร่วมทุกปี", "ดาวน์โหลด Activity Transcript และเกียรติบัตร", "ใช้ได้ 1 ปีหลังสำเร็จการศึกษา"],
+  },
   advisor: {
     label: "ครูที่ปรึกษา",
     role: "homeroom",
@@ -57,17 +66,18 @@ export const GROUPS = {
     duties: ["จัดการบัญชีครู นักเรียน และ iPad", "ตั้งค่าระบบ ดูเครื่องที่เข้าสู่ระบบและประวัติการใช้งาน", "ส่งออกคะแนนพฤติกรรม และลบกิจกรรมทดสอบหรือที่ลงซ้ำ"],
   },
 };
-export const GROUP_IDS = Object.keys(GROUPS);
+/** กลุ่มที่เลือกได้ในหน้าเข้าสู่ระบบ (ผู้สำเร็จการศึกษาใช้ช่องของนักเรียน) */
+export const GROUP_IDS = Object.keys(GROUPS).filter((g) => g !== "alumni");
 export const STAFF_GROUPS = GROUP_IDS.filter((g) => g !== "student");
 
 /** กลุ่มที่บัญชีนี้ใช้ได้ */
-export const groupsOf = (roles) => GROUP_IDS.filter((g) => roles.includes(GROUPS[g].role));
+export const groupsOf = (roles) => Object.keys(GROUPS).filter((g) => roles.includes(GROUPS[g].role));
 
 /** บทบาทที่มีผลในกลุ่มที่กำลังใช้งาน (null = บัญชีนี้ไม่ได้ทำหน้าที่นั้น) */
 export const activeRole = (group, roles) => (roles.includes(GROUPS[group]?.role) ? GROUPS[group].role : null);
 
 /** กลุ่มที่จะเปิดให้หลังเข้าสู่ระบบ: ตามที่เลือกไว้ก่อน ถ้าไม่ได้เลือกหรือไม่มีสิทธิ์ ใช้ลำดับนี้ */
-const FALLBACK = ["affairs", "admin", "executive", "advisor", "owner", "student"];
+const FALLBACK = ["affairs", "admin", "executive", "advisor", "owner", "student", "alumni"];
 export function defaultGroup(roles, preferred) {
   const mine = groupsOf(roles);
   return mine.includes(preferred) ? preferred : FALLBACK.find((g) => mine.includes(g)) ?? null;
@@ -102,6 +112,7 @@ const NAV = {
       item("/s/profile", "บัญชีของฉัน", "user", { short: "บัญชี" }),
     ]],
   ],
+  alumni: () => [["", [item("/s/history", "ผลและเกียรติบัตร", "chart", { short: "ผลของฉัน" }), item("/s/profile", "บัญชีของฉัน", "user", { short: "บัญชี" })]]],
   advisor: ({ classes, classLabel }) => [
     ["", [item("/t", "หน้าหลัก", "home"), REQUESTS, CONTEST]],
     ["ห้องที่ปรึกษา", classes.map((c) => item(`/t/class/${c}`, `ห้อง ${classLabel(c)}`, "users", { short: classLabel(c) }))],
@@ -174,6 +185,7 @@ const NAV = {
     ["ผู้ใช้งาน", [
       item("/t/admin/teachers", "ครูและผู้ดูแลระบบ", "teacher", { short: "ครู" }),
       item("/t/admin/students", "นักเรียน", "student"),
+      item("/t/admin/school-year", "ขึ้นปีการศึกษาใหม่", "calendar", { short: "ปีการศึกษาใหม่" }),
       item("/t/admin/sessions", "เครื่องที่เข้าสู่ระบบ", "device"),
     ]],
     ["ระบบ", [
@@ -193,6 +205,7 @@ export function navSections(group, { classes = [], classLabel = (c) => c } = {})
 
 const TABS = {
   student: ["/s", "/s/contest", "/s/history", "/s/requests", "/s/profile"],
+  alumni: ["/s/history", "/s/profile"],
   advisor: ["/t", "/t/class/", "/t/reports", "/t/consent-letter"],
   owner: ["/t/owner", "/t/activities", "/t/reports", "/t/devices"],
   affairs: ["/t/affairs", "/t/activities", "/t/approvals", "/t/classes"],

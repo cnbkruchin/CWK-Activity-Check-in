@@ -60,6 +60,9 @@ export interface Entrant {
   same: { id: string; name: string; classId: string; sure: boolean } | null;
 }
 
+/** จัดเข้าห้องตามไฟล์ (เลขที่ 0 = ให้ระบบจัดให้) */
+export const seatOf = (e: { classId: string; number: number }): Move => ({ a: "go", c: e.classId, ...(e.number ? { n: e.number } : {}) });
+
 export const planRef = (from: number): DocumentReference => db.doc(`yearPlans/${from}`);
 export const movesOf = (p: PlanDoc | undefined): Record<string, Move> => (p?.moves ? (JSON.parse(p.moves) as Record<string, Move>) : {});
 export const advisorsOf = (p: PlanDoc | undefined): Record<string, string[]> => (p?.advisors ? (JSON.parse(p.advisors) as Record<string, string[]>) : {});
@@ -80,7 +83,7 @@ export async function planYear(): Promise<{ from: number; semesters: Map<string,
   return { from: years[0], semesters };
 }
 
-type PlanStudent = Pick<StudentDoc, "studentId" | "fullName" | "classId" | "gradeLevel" | "room" | "number" | "status" | "uid">;
+type PlanStudent = Pick<StudentDoc, "studentId" | "prefix" | "firstName" | "lastName" | "fullName" | "classId" | "gradeLevel" | "room" | "number" | "status" | "uid">;
 export interface PlanRow {
   s: PlanStudent;
   move: Move;
@@ -108,7 +111,7 @@ export async function loadPlan(): Promise<PlanData> {
   const { from, semesters } = await planYear();
   const [planSnap, stuSnap, entSnap, teaSnap] = await Promise.all([
     planRef(from).get(),
-    db.collection("students").where("status", "in", ["active", "suspended"]).select("studentId", "fullName", "classId", "gradeLevel", "room", "number", "status", "uid").get(),
+    db.collection("students").where("status", "in", ["active", "suspended"]).select("studentId", "prefix", "firstName", "lastName", "fullName", "classId", "gradeLevel", "room", "number", "status", "uid").get(),
     planRef(from).collection("entrants").get(),
     db.collection("teachers").get(),
   ]);
@@ -120,7 +123,7 @@ export async function loadPlan(): Promise<PlanData> {
     const e = d.data() as Entrant;
     const s = students.get(d.id);
     // ถูกนำเข้าเป็นนักเรียนไปแล้วระหว่างทำแผน ให้ใช้ห้องตามแผน
-    if (s) moves[d.id] ??= { a: "go", c: e.classId, n: e.number };
+    if (s) moves[d.id] ??= seatOf(e);
     else entrants.push(e);
   }
   const rows = [...students.values()].map((s): PlanRow => {
@@ -130,7 +133,7 @@ export async function loadPlan(): Promise<PlanData> {
   });
   const seats: Seat[] = [
     ...rows.filter((r) => r.move.a === "go").map((r) => ({ id: r.s.studentId, classId: r.move.c!, want: r.move.n, old: r.s.number, from: r.s.classId })),
-    ...entrants.map((e) => ({ id: e.studentId, classId: e.classId, want: e.number })),
+    ...entrants.map((e) => ({ id: e.studentId, classId: e.classId, want: e.number || undefined })),
   ];
   const numbers = assignNumbers(seats);
   for (const r of rows) r.n = numbers.get(r.s.studentId) ?? null;

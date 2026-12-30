@@ -48,7 +48,14 @@
           วันเกิดในไฟล์นี้เป็นแบบ <strong>เดือน/วัน/ปี</strong> (เช่น 3/15/2013 ตามการตั้งค่าภาษาอังกฤษของ Excel) ระบบอ่านเป็นวัน/เดือน/ปีให้แล้ว — ตรวจวันเกิดในตารางตัวอย่างก่อนกดนำเข้า
         </p>
         <div v-if="checking" class="small muted">กำลังตรวจกับรายชื่อนักเรียนเดิม…</div>
-        <div v-else-if="changes.moved.length || changes.renamed.length" class="alert warn small">
+        <p v-else-if="schoolYearReady && promoted >= 20" class="alert bad small">
+          <strong>ไฟล์นี้เลื่อนชั้นนักเรียนเดิม {{ promoted }} คน</strong> ให้ใช้หน้า <RouterLink to="/t/admin/school-year">ขึ้นปีการศึกษาใหม่</RouterLink> แทน เพื่อให้ผลและรายงานของปีเดิมยังอยู่ครบ
+        </p>
+        <div v-if="!checking && (changes.moved.length || changes.renamed.length || changes.returning.length)" class="alert warn small">
+          <template v-if="changes.returning.length">
+            <strong>เคยจบหรือย้ายออกแล้ว {{ changes.returning.length }} คน</strong> — ถ้านำเข้า จะกลับมาเป็นนักเรียนปัจจุบัน และต้องลงทะเบียนใบหน้าใหม่
+            <ul><li v-for="m in changes.returning.slice(0, 10)" :key="m.studentId">{{ m.studentId }} {{ m.name }} ({{ m.was }})</li></ul>
+          </template>
           <template v-if="changes.moved.length">
             <strong>นักเรียนเดิม {{ changes.moved.length }} คนจะถูกย้ายห้อง</strong>
             <ul><li v-for="m in changes.moved.slice(0, 10)" :key="m.studentId">{{ m.studentId }} {{ m.name }}: {{ classLabel(m.from) }} → {{ classLabel(m.to) }}</li></ul>
@@ -90,11 +97,13 @@
         <select v-model="classId" style="max-width: 200px">
           <option value="">เลือกห้อง</option>
           <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.label }} ({{ c.studentCount ?? 0 }})</option>
+          <optgroup v-if="schoolYearReady && years.length" label="จบหรือย้ายออกแล้ว"><option v-for="y in years" :key="y" :value="`left:${y}`">จบ/ย้ายออก ปี {{ y }}</option></optgroup>
         </select>
-        <label class="check"><input v-model="showInactive" type="checkbox" /> แสดงผู้ที่ไม่ใช้งาน</label>
-        <button class="btn sm" type="button" :disabled="!classId" @click="printCards">พิมพ์บัตร QR ห้องนี้</button>
+        <label v-if="!leftYear" class="check"><input v-model="showInactive" type="checkbox" /> แสดงผู้ที่ไม่ใช้งาน</label>
+        <button class="btn sm" type="button" :disabled="!classId || !!leftYear" @click="printCards">พิมพ์บัตร QR ห้องนี้</button>
       </div>
-      <div v-if="selected.length" class="row">
+      <p v-if="leftYear" class="small muted">ผู้ที่จบเข้าดูผลและดาวน์โหลดเกียรติบัตรของตนได้ 1 ปี · ถ้ากลับเข้าเรียน ให้นำเข้าจาก Excel ด้วยรหัสเดิม</p>
+      <div v-else-if="selected.length" class="row">
         <span>เลือก {{ selected.length }} คน:</span>
         <button class="btn sm" type="button" @click="setStatus('graduated')">จบการศึกษา</button>
         <button class="btn sm" type="button" @click="setStatus('transferred')">ย้ายออก</button>
@@ -108,7 +117,7 @@
             <tr v-for="s in students" :key="s.studentId">
               <td><input v-model="selected" type="checkbox" :value="s.studentId" /></td>
               <td>{{ s.number }}</td><td>{{ s.studentId }}</td><td>{{ s.fullName }}</td>
-              <td><span class="badge" :class="s.status === 'active' ? 'ok' : ''">{{ STATUS[s.status] }}</span></td>
+              <td><span class="badge" :class="s.status === 'active' ? 'ok' : ''">{{ STATUS[s.status] }}</span><div v-if="leftYear" class="small muted">{{ studentClassText(s) }}<template v-if="s.accessUntil"><br />ดูผลได้ถึง {{ thaiDateShort(s.accessUntil) }}</template></div></td>
               <td>{{ FACE_STATUS_LABEL[s.faceStatus] }}</td>
               <td><span v-if="s.hasNationalId" class="badge ok">✓ มีแล้ว</span><span v-else class="muted small">ยังไม่มี</span></td>
               <td class="small"><div v-for="e in [s.schoolEmail, s.personalEmail].filter(Boolean)" :key="e">{{ e }}</div><EmailStatus kind="student" :doc="s" short /></td>
@@ -124,28 +133,17 @@
 import { computed, onMounted, ref, watch } from "vue";
 import EmailStatus from "../../components/EmailStatus.vue";
 import { call, errorText } from "../../lib/api";
-import { loadClasses, studentsByIds, studentsOfClasses } from "../../lib/data";
-import { arabicDigits, parseClassCells } from "../../lib/classes";
-import { decodeCsv, detectDateOrder, parseBirthDate, thaiDate } from "../../lib/birthdate";
-import { classLabel, classSort, FACE_STATUS_LABEL } from "../../lib/labels";
+import { loadClasses, studentsByIds, studentsOfClasses, studentsWhoLeft } from "../../lib/data";
+import { thaiDate } from "../../lib/birthdate";
+import { FILE_HEAD, FILE_WIDTHS, readStudentFile, uploadRow } from "../../lib/studentFile";
+import { classLabel, classSort, FACE_STATUS_LABEL, studentClassText } from "../../lib/labels";
+import { allSemesters } from "../../lib/semester";
+import { schoolYearReady } from "../../lib/studentRecord";
+import { thaiDateShort } from "../../lib/time";
 import { askReason, confirmBox } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
-import { isBlankNationalId, maskNationalId, normalizeNationalId } from "../../lib/nationalId";
 
 const STATUS = { active: "ใช้งาน", graduated: "จบการศึกษา", transferred: "ย้ายออก", suspended: "ระงับ" };
-const HEADERS = {
-  studentId: ["รหัสนักเรียน", "รหัสประจำตัว", "รหัส", "studentid", "student_id"],
-  nationalId: ["เลขบัตรประจำตัวประชาชน", "เลขประจำตัวประชาชน", "เลขบัตรประชาชน", "บัตรประชาชน", "เลขบัตร", "citizenid", "nationalid", "idcard", "id_card"],
-  prefix: ["คำนำหน้า", "คำนำหน้าชื่อ", "prefix"],
-  firstName: ["ชื่อ", "firstname", "first_name"],
-  lastName: ["นามสกุล", "สกุล", "lastname", "last_name"],
-  gradeLevel: ["ชั้น", "ระดับชั้น", "grade"],
-  room: ["ห้อง", "room"],
-  classCombined: ["ชั้น/ห้อง", "ชั้นห้อง", "ห้องเรียน", "ชั้นเรียน", "class", "classroom"],
-  number: ["เลขที่", "number", "no"],
-  birthDate: ["วันเกิด", "วันเดือนปีเกิด", "birthdate", "dob"],
-  schoolEmail: ["อีเมลโรงเรียน", "อีเมล", "email", "schoolemail"],
-};
 
 const rows = ref([]);
 const busy = ref(false);
@@ -157,7 +155,14 @@ const students = ref([]);
 const selected = ref([]);
 const showInactive = ref(false);
 const checking = ref(false);
-const changes = ref({ moved: [], renamed: [] });
+const NO_CHANGES = { moved: [], renamed: [], returning: [] };
+const changes = ref(NO_CHANGES);
+const gradeOf = (c) => Number(String(c).slice(1, 2));
+/** แถวที่เลื่อนชั้นนักเรียนเดิมทั้งกลุ่ม แปลว่ากำลังขึ้นปีการศึกษาใหม่ด้วยการนำเข้าไฟล์ */
+const promoted = computed(() => changes.value.moved.filter((m) => gradeOf(m.to) === gradeOf(m.from) + 1).length);
+const years = ref([]);
+/** กำลังดูรายชื่อผู้ที่จบหรือย้ายออกของปีนี้ */
+const leftYear = computed(() => (classId.value.startsWith("left:") ? Number(classId.value.slice(5)) : null));
 const dateOrder = ref("dmy");
 const validRows = computed(() => rows.value.filter((r) => !r.classError && !r.birthError));
 const classErrors = computed(() => rows.value.filter((r) => r.classError));
@@ -178,67 +183,14 @@ const nidStats = computed(() => {
 });
 const allSelected = computed(() => students.value.length > 0 && selected.value.length === students.value.length);
 
-const norm = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, "");
-
 async function readFile(ev) {
   const file = ev.target.files?.[0];
   if (!file) return;
   report.value = null;
   try {
-    const XLSX = await import("xlsx");
-    const bytes = await file.arrayBuffer();
-    // CSV: อ่านทุกช่องเป็นข้อความตามที่เห็นในไฟล์ (ไม่ให้ไลบรารีเดาวันที่แบบเดือน/วัน/ปี ของสหรัฐฯ
-    // ซึ่งทำให้ 05/03/2556 กลายเป็น 3 พ.ค. หรือห้อง 1/3 กลายเป็นวันที่ และไม่ตัดเลข 0 นำหน้า)
-    const isCsv = /\.csv$/i.test(file.name) || /csv|text\/plain/i.test(file.type);
-    const wb = isCsv ? XLSX.read(decodeCsv(bytes), { type: "string", raw: true }) : XLSX.read(bytes, { type: "array", cellDates: false });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
-    const headerIdx = aoa.findIndex((r) => r.some((c) => HEADERS.studentId.map(norm).includes(norm(c))));
-    if (headerIdx < 0) throw new Error("ไม่พบหัวตาราง “รหัสนักเรียน” ในไฟล์");
-    const head = aoa[headerIdx].map(norm);
-    const col = Object.fromEntries(Object.entries(HEADERS).map(([k, names]) => [k, head.findIndex((h) => names.map(norm).includes(h))]));
-    const OPTIONAL = ["schoolEmail", "prefix", "nationalId", "gradeLevel", "room", "classCombined"];
-    const missing = Object.entries(col).filter(([k, i]) => i < 0 && !OPTIONAL.includes(k)).map(([k]) => HEADERS[k][0]);
-    if (col.classCombined < 0 && (col.gradeLevel < 0 || col.room < 0)) {
-      // ยอมให้มีคอลัมน์ "ชั้น" เดียวที่ใส่ "ม.1/3" ได้ (ตรวจรายแถว)
-      if (col.gradeLevel < 0 && col.room < 0) missing.push("ชั้น", "ห้อง");
-    }
-    if (missing.length) throw new Error(`ไม่พบคอลัมน์: ${missing.join(", ")}`);
-    const at = (r, k) => (col[k] >= 0 ? r[col[k]] ?? "" : "");
-    const text = (v) => arabicDigits(v).trim();
-    const body = aoa.slice(headerIdx + 1);
-    dateOrder.value = detectDateOrder(body.map((r) => at(r, "birthDate")));
-    rows.value = body
-      .map((r, i) => {
-        const cls = parseClassCells({ grade: at(r, "gradeLevel"), room: at(r, "room"), combined: at(r, "classCombined") });
-        const birth = at(r, "birthDate");
-        const birthRaw = String(birth ?? "").trim();
-        const birthIso = parseBirthDate(birth, dateOrder.value);
-        return {
-          row: headerIdx + i + 2,
-          studentId: text(at(r, "studentId")),
-          prefix: String(at(r, "prefix")).trim(),
-          firstName: String(at(r, "firstName")).trim(),
-          lastName: String(at(r, "lastName")).trim(),
-          gradeLevel: cls.error ? "" : String(cls.gradeLevel),
-          room: cls.error ? 0 : cls.room,
-          classId: cls.classId ?? "",
-          classError: cls.error ?? "",
-          number: Number(text(at(r, "number"))),
-          birthDate: birthIso ?? "",
-          birthRaw,
-          birthError: birthIso ? "" : birthRaw ? `วันเกิด “${birthRaw}” อ่านไม่ได้ (ใช้ วว/ดด/ปปปป เช่น 15/03/2556)` : "ไม่มีวันเกิด",
-          schoolEmail: String(at(r, "schoolEmail")).trim(),
-          nationalId: at(r, "nationalId"),
-        };
-      })
-      .filter((r) => r.studentId)
-      .map((r) => {
-        // ตรวจเลขบัตรก่อนส่ง (ส่งค่าดิบให้ Cloud Function ตรวจซ้ำและแฮช) — แสดงผลแบบปิดบังเท่านั้น
-        if (isBlankNationalId(r.nationalId)) return { ...r, nationalId: "", nidState: "none" };
-        const n = normalizeNationalId(r.nationalId);
-        return { ...r, nationalId: n ?? String(r.nationalId), nidState: n ? "ok" : "bad", nidMasked: n ? maskNationalId(n) : "" };
-      });
+    const r = await readStudentFile(file);
+    dateOrder.value = r.dateOrder;
+    rows.value = r.rows;
   } catch (e) {
     toast(e.message ?? "อ่านไฟล์ไม่สำเร็จ", "bad");
     rows.value = [];
@@ -249,7 +201,7 @@ async function readFile(ev) {
 
 /** ตรวจกับนักเรียนที่มีอยู่แล้ว: ใครจะถูกย้ายห้อง และรหัสไหนซ้ำแต่ชื่อไม่ตรง (มักเกิดจากรหัสในไฟล์ผิด) */
 async function checkExisting() {
-  changes.value = { moved: [], renamed: [] };
+  changes.value = NO_CHANGES;
   const list = validRows.value;
   if (!list.length) return;
   checking.value = true;
@@ -257,15 +209,17 @@ async function checkExisting() {
     const prev = new Map((await studentsByIds(list.map((r) => r.studentId))).map((s) => [s.studentId ?? s.id, s]));
     const moved = [];
     const renamed = [];
+    const returning = [];
     for (const r of list) {
       const s = prev.get(r.studentId);
       if (!s) continue;
-      if (s.classId !== r.classId) moved.push({ studentId: r.studentId, name: s.fullName, from: s.classId, to: r.classId });
+      if (s.status === "graduated" || s.status === "transferred") returning.push({ studentId: r.studentId, name: s.fullName, was: studentClassText(s) });
+      else if (s.classId !== r.classId) moved.push({ studentId: r.studentId, name: s.fullName, from: s.classId, to: r.classId });
       const before = `${s.firstName ?? ""} ${s.lastName ?? ""}`.trim();
       const after = `${r.firstName} ${r.lastName}`.trim();
       if (before && before.replace(/\s+/g, "") !== after.replace(/\s+/g, "")) renamed.push({ studentId: r.studentId, before: s.fullName ?? before, after: `${r.prefix}${after}` });
     }
-    changes.value = { moved, renamed };
+    changes.value = { moved, renamed, returning };
   } catch {
     /* ตรวจไม่ได้ก็ยังนำเข้าได้ (แสดงผลหลังนำเข้า) */
   }
@@ -273,8 +227,9 @@ async function checkExisting() {
 }
 
 async function upload() {
-  const { moved, renamed } = changes.value;
+  const { moved, renamed, returning } = changes.value;
   const warn = [
+    returning.length ? `· ให้คนที่เคยจบหรือย้ายออกกลับเข้าเรียน ${returning.length} คน` : "",
     moved.length ? `· ย้ายห้องนักเรียนเดิม ${moved.length} คน` : "",
     renamed.length ? `· รหัสซ้ำกับนักเรียนเดิมแต่ชื่อต่างกัน ${renamed.length} คน (ข้อมูลเดิมจะถูกเขียนทับ)` : "",
     newClasses.value.length ? `· สร้างห้องใหม่: ${newClasses.value.map(classLabel).join(", ")}` : "",
@@ -287,9 +242,8 @@ async function upload() {
   const total = { created: 0, updated: 0, moved: 0, nationalIds: 0, classes: imported, errors: badRows.value.map((r) => ({ row: r.row, message: [r.classError, r.birthError].filter(Boolean).join(" · ") })) };
   try {
     for (let i = 0; i < list.length; i += 300) {
-      // ส่งเฉพาะฟิลด์ที่ Cloud Function ใช้ (ไม่ส่งค่าที่ใช้แสดงผล)
-      const chunk = list.slice(i, i + 300).map(({ nidState, nidMasked, classId: _c, classError, birthRaw, birthError, ...r }) => r); // eslint-disable-line no-unused-vars
-      const r = await call("importStudents", { rows: chunk }, { timeout: 540_000 });
+      const chunk = list.slice(i, i + 300).map(uploadRow);
+      const r = await call("importStudents", { rows: chunk, ...(returning.length ? { reactivate: true } : {}) }, { timeout: 540_000 });
       total.created += r.created;
       total.updated += r.updated;
       total.moved += r.moved ?? 0;
@@ -300,7 +254,7 @@ async function upload() {
     total.errors.sort((a, b) => a.row - b.row);
     report.value = total;
     rows.value = [];
-    changes.value = { moved: [], renamed: [] };
+    changes.value = NO_CHANGES;
     classes.value = await loadClasses();
     // นำเข้าห้องเดียว: เปิดรายชื่อห้องนั้นให้ตรวจทันที
     if (imported.length === 1) classId.value = imported[0];
@@ -317,9 +271,9 @@ async function template() {
     [
       {
         name: "นักเรียน",
-        widths: [14, 20, 10, 16, 16, 6, 6, 6, 14, 28],
+        widths: FILE_WIDTHS,
         rows: [
-          ["รหัสนักเรียน", "เลขบัตรประจำตัวประชาชน", "คำนำหน้า", "ชื่อ", "นามสกุล", "ชั้น", "ห้อง", "เลขที่", "วันเกิด", "อีเมลโรงเรียน"],
+          FILE_HEAD,
           ["12345", "1100800123457", "ด.ช.", "สมชาย", "ใจดี", 1, 1, 1, "15/03/2556", "12345@school.ac.th"],
           ["12346", "", "ด.ญ.", "สมหญิง", "รักเรียน", 1, 1, 2, "02/11/2556", "12346@school.ac.th"],
         ],
@@ -331,7 +285,7 @@ async function template() {
 
 async function loadStudents() {
   selected.value = [];
-  students.value = classId.value ? await studentsOfClasses([classId.value], { includeInactive: showInactive.value }) : [];
+  students.value = leftYear.value ? await studentsWhoLeft(leftYear.value) : classId.value ? await studentsOfClasses([classId.value], { includeInactive: showInactive.value }) : [];
 }
 
 function toggleAll(on) {
@@ -362,7 +316,10 @@ async function printCards() {
 }
 
 watch([classId, showInactive], loadStudents);
-onMounted(async () => (classes.value = await loadClasses()));
+onMounted(async () => {
+  allSemesters().then((l) => (years.value = [...new Set(l.map((s) => s.year))]), () => undefined);
+  classes.value = await loadClasses();
+});
 </script>
 
 <style scoped>

@@ -125,9 +125,8 @@ describe("เริ่มใช้และย้อนกลับ", () => {
     // ประมวลผลปีก่อนซ้ำ: ใช้ห้องของปีนั้น ผลเหมือนเดิม
     const again = await affairs.call("processSemester", { semesterId: SEM });
     expect(again.count).toBe(8); // ไม่รวมคนที่ย้ายออกกลางปี
-    const { computedAt: _a, ...x } = before;
-    const { computedAt: _b, ...y } = await get(`results/${SEM}_10001`);
-    expect(y).toEqual(x);
+    const after = await get(`results/${SEM}_10001`);
+    expect({ ...after, computedAt: null }).toEqual({ ...before, computedAt: null });
     expect((await get(`results/${SEM}_60001`)).classId).toBe("m6-1");
     await expectError(admin.call("startSchoolYear", { from: 2569, term: TERM }), /ขึ้นปีการศึกษานี้ไปแล้ว/);
   });

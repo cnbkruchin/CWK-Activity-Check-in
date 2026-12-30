@@ -6,6 +6,7 @@ import { certOrder } from "./awards";
 import { awardData, awardTemplate, buildCertificate } from "./certificate";
 import { codeText, qrPanel } from "./certQr";
 import { awardAssets } from "./paperAssets";
+import { allSemesters } from "./semester";
 import { state } from "./state";
 import { serverSince } from "./version";
 
@@ -22,11 +23,19 @@ export async function myAwards() {
   const lists = await Promise.all(
     (sid ? [[where("studentId", "==", sid)], [where("kind", "==", "room"), where("classId", "==", classId ?? "")]] : tid ? [[where("teacherId", "==", tid)]] : []).map((c) => listOf(...c).catch(() => [])),
   );
-  return lists.flat().sort(newest);
+  if (!sid) return lists.flat().sort(newest);
+  const history = state.student?.classHistory ?? {};
+  return (await keepRooms(lists.flat(), (a, year) => history[`y${year}`]?.classId === a.classId)).sort(newest);
 }
 /** รางวัลของห้องและของนักเรียนในห้องที่ปรึกษา */
 export async function classAwards(classIds) {
-  return (await Promise.all(classIds.map((c) => listOf(where("classId", "==", c)).catch(() => [])))).flat().sort(newest);
+  return (await keepRooms((await Promise.all(classIds.map((c) => listOf(where("classId", "==", c)).catch(() => [])))).flat(), () => false)).sort(newest);
+}
+/** หลังขึ้นปีการศึกษาใหม่ ห้องชื่อเดียวกันเป็นของนักเรียนคนละรุ่น รางวัลของปีก่อนจึงแสดงเฉพาะที่ mine(รางวัล, ปี) ตอบว่าใช่ */
+async function keepRooms(list, mine) {
+  if (!list.some((a) => a.classId && a.studentId !== state.claims.sid)) return list;
+  const past = new Map((await allSemesters().catch(() => [])).filter((s) => s.frozen).map((s) => [s.id, s.year]));
+  return list.filter((a) => !past.has(a.semesterId) || (!!state.claims.sid && a.studentId === state.claims.sid) || mine(a, past.get(a.semesterId)));
 }
 export const semesterAwards = (semesterId) => listOf(where("semesterId", "==", semesterId));
 const newest = (a, b) => String(b.date).localeCompare(String(a.date)) || certOrder(a) - certOrder(b);

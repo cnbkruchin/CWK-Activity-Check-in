@@ -16,8 +16,9 @@ export interface ClassCell {
   c: number;
 }
 
-/** จำนวนนักเรียนต่อห้อง (สถานะใช้งาน) */
-export async function classCounts(): Promise<Record<string, { count: number; grade: number }>> {
+/** จำนวนนักเรียนต่อห้อง (สถานะใช้งาน) · year = ปีการศึกษาที่ผ่านไปแล้ว ใช้จำนวนที่บันทึกไว้เมื่อขึ้นปีใหม่ */
+export async function classCounts(year: number | null = null): Promise<Record<string, { count: number; grade: number }>> {
+  if (year !== null) return ((await db.doc(`schoolYears/${year}`).get()).get("classes") as Record<string, { count: number; grade: number }> | undefined) ?? {};
   const snap = await db.collection("classes").get();
   const out: Record<string, { count: number; grade: number }> = {};
   snap.forEach((d) => {
@@ -52,7 +53,8 @@ export async function activityPerClass(
 export async function rebuildSemesterSummary(semesterId: string): Promise<void> {
   const semSnap = await db.doc(`semesters/${semesterId}`).get();
   if (!semSnap.exists) return;
-  const counts = await classCounts();
+  const sem = semSnap.data() as SemesterDoc;
+  const counts = await classCounts(sem.frozen ? sem.year : null);
   const now = Date.now();
 
   const results = await db.collection("results").where("semesterId", "==", semesterId).get();
@@ -135,7 +137,8 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
     pointsTotal,
     updatedAt: FieldValue.serverTimestamp(),
   });
-  await rebuildAwardScores(semesterId, semSnap.data() as SemesterDoc, results, held);
+  // คะแนนการประกวดของปีที่ผ่านไปแล้วคงตามวันปิดภาค (ห้องที่ปรึกษาและสถานะนักเรียนเปลี่ยนไปหมดแล้ว)
+  if (!sem.frozen) await rebuildAwardScores(semesterId, sem, results, held);
 }
 
 /** สรุปกิจกรรมประจำวัน summaries/day_{YYYY-MM-DD} */

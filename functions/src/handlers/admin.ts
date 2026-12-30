@@ -1,16 +1,17 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
-import { auth, db, FieldValue, rtdb } from "../lib/firebase";
+import { auth, db, FieldValue, rtdb, Timestamp } from "../lib/firebase";
 import { fail } from "../lib/errors";
-import { ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } from "../lib/ctx";
+import { ALUMNI_DAYS, ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { clearSettingsCache, DEFAULT_SETTINGS, getSettings, mergeDeep, publicSettings, TEACHER_ROLES, type AppSettings, type Role } from "../lib/settings";
-import { arabicDigits, bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
-import { hashBirthDate, hashSecret, normalizeBirthDate } from "../lib/birthdate";
-import { isBlankNationalId, normalizeNationalId } from "../lib/nationalId";
+import { bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
+import { hashBirthDate, hashSecret } from "../lib/birthdate";
+import { parseStudentRows } from "../lib/studentImport";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
 import { loginUserByEmail } from "../lib/mailUser";
 import { deleteFaceData } from "./face";
+import { currentYear } from "../lib/results";
 import { resyncActivityTargets } from "../lib/targets";
 import { MAX_ADVISORS_PER_CLASS, MAX_HOMEROOM_CLASSES, mergeTeacherRow, normalizePhone, parseTeacherRow } from "../lib/teacherImport";
 
@@ -44,20 +45,8 @@ export async function recountClasses(classIds: string[]): Promise<void> {
   }
 }
 
-interface ImportRow {
-  row: number;
-  studentId: string;
-  prefix: string;
-  firstName: string;
-  lastName: string;
-  gradeLevel: number;
-  room: number;
-  number: number;
-  birthDate: string;
-  schoolEmail: string;
-  /** เลขบัตรประชาชน (null = ไม่ได้กรอก → คงค่าเดิมไว้) ใช้ในหน่วยความจำเท่านั้น ไม่บันทึกเป็นข้อความ */
-  nationalId: string | null;
-}
+/** กลับเข้าเรียน: ข้อมูลใบหน้าถูกลบไปแล้วตอนออก จึงถามความยินยอมใหม่ (ไม่นับว่านักเรียนเป็นผู้ถอนความยินยอม) */
+export const RETURNED = { status: "active", consent: null, statusReason: "กลับเข้าเรียน", leftYear: FieldValue.delete(), accessUntil: FieldValue.delete() } as const;
 
 /** นำเข้านักเรียนจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 300 แถว) */
 export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1GiB" }), async (req) => {
@@ -66,47 +55,13 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   const d = obj(req.data);
   if (!Array.isArray(d.rows) || d.rows.length === 0) fail("invalid-argument", "ไม่พบข้อมูลนักเรียนในไฟล์");
   if (d.rows.length > 300) fail("invalid-argument", "ส่งได้ครั้งละไม่เกิน 300 แถว");
-  const errors: { row: number; message: string }[] = [];
-  const rows: ImportRow[] = [];
-  const seen = new Set<string>();
-  const seenNationalIds = new Map<string, string>();
-  (d.rows as Record<string, unknown>[]).forEach((r, i) => {
-    const rowNo = typeof r.row === "number" ? r.row : i + 2;
-    try {
-      const studentId = arabicDigits(r.studentId).trim();
-      if (!RE.studentId.test(studentId)) throw new Error("รหัสนักเรียนไม่ถูกต้อง");
-      if (seen.has(studentId)) throw new Error("รหัสนักเรียนซ้ำในไฟล์");
-      seen.add(studentId);
-      const gradeLevel = Number(arabicDigits(r.gradeLevel).replace(/[^\d]/g, ""));
-      const room = Number(arabicDigits(r.room).trim());
-      const number = Number(arabicDigits(r.number).trim());
-      if (!(gradeLevel >= 1 && gradeLevel <= 6)) throw new Error("ระดับชั้นต้องเป็น 1–6");
-      if (!(Number.isInteger(room) && room >= 1 && room <= 20)) throw new Error("ห้องไม่ถูกต้อง");
-      if (!(Number.isInteger(number) && number >= 1 && number <= 80)) throw new Error("เลขที่ไม่ถูกต้อง");
-      const firstName = String(r.firstName ?? "").trim();
-      const lastName = String(r.lastName ?? "").trim();
-      if (!firstName || !lastName || firstName.length > 60 || lastName.length > 60) throw new Error("ชื่อหรือนามสกุลไม่ถูกต้อง");
-      const birthDate = normalizeBirthDate(r.birthDate);
-      if (!birthDate) throw new Error("วันเกิดไม่ถูกต้อง (ใช้รูปแบบ วว/ดด/ปปปป พ.ศ.)");
-      const schoolEmail = String(r.schoolEmail ?? "").trim().toLowerCase();
-      if (schoolEmail && !RE.email.test(schoolEmail)) throw new Error("อีเมลโรงเรียนไม่ถูกต้อง");
-      let nationalId: string | null = null;
-      if (!isBlankNationalId(r.nationalId)) {
-        nationalId = normalizeNationalId(r.nationalId);
-        if (!nationalId) throw new Error("เลขบัตรประจำตัวประชาชนไม่ถูกต้อง (ต้องเป็นตัวเลข 13 หลักที่หลักสุดท้ายตรวจสอบถูกต้อง)");
-        const dup = seenNationalIds.get(nationalId);
-        if (dup) throw new Error(`เลขบัตรประจำตัวประชาชนซ้ำกับรหัสนักเรียน ${dup} ในไฟล์`);
-        seenNationalIds.set(nationalId, studentId);
-      }
-      rows.push({ row: rowNo, studentId, prefix: String(r.prefix ?? "").trim().slice(0, 20), firstName, lastName, gradeLevel, room, number, birthDate, schoolEmail, nationalId });
-    } catch (e) {
-      errors.push({ row: rowNo, message: (e as Error).message });
-    }
-  });
+  const reactivate = bool(d.reactivate); // ผู้ใช้ยืนยันแล้วว่าให้คนที่จบหรือย้ายออกกลับเข้าเรียน
+  const { rows, errors } = parseStudentRows(d.rows as Record<string, unknown>[], { full: true });
 
   let created = 0;
   let updated = 0;
   let moved = 0;
+  let returned = 0;
   let nationalIds = 0;
   const classes = new Set<string>();
   for (const r of rows) {
@@ -114,6 +69,8 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       const ref = db.doc(`students/${r.studentId}`);
       const snap = await ref.get();
       const prev = snap.exists ? (snap.data() as StudentDoc) : null;
+      const back = prev?.status === "graduated" || prev?.status === "transferred";
+      if (back && !reactivate) throw new Error(`${prev.fullName} ${prev.status === "graduated" ? "จบการศึกษา" : "ย้ายออก"}ไปแล้ว ถ้ากลับเข้าเรียนให้ยืนยันก่อนนำเข้า`);
       if (r.schoolEmail) {
         const idx = await db.doc(`emailIndex/${r.schoolEmail}`).get();
         if (idx.exists && !(idx.get("type") === "student" && idx.get("studentId") === r.studentId)) {
@@ -140,6 +97,7 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
       if (!prev) {
         Object.assign(doc, { personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0, createdAt: FieldValue.serverTimestamp() });
       }
+      if (back) Object.assign(doc, RETURNED);
       await db.runTransaction(async (tx) => {
         tx.set(ref, doc, { merge: true });
         const secrets: Record<string, unknown> = { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() };
@@ -149,10 +107,11 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
         if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail && prev.schoolEmail !== prev.personalEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
         if (r.schoolEmail) tx.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
       });
-      if (prev && prev.classId !== classId) {
+      if (prev && (back || prev.classId !== classId)) {
         classes.add(prev.classId);
-        moved++;
-        await syncStudentClaims(r.studentId, { ...prev, classId, gradeLevel: r.gradeLevel });
+        if (back) returned++;
+        else moved++;
+        await syncStudentClaims(r.studentId, { ...prev, status: back ? "active" : prev.status, classId, gradeLevel: r.gradeLevel });
       }
       classes.add(classId);
       if (prev) updated++;
@@ -170,9 +129,9 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
     actorName: t.data.name,
     action: "import_students",
     target: "students",
-    after: { created, updated, moved, nationalIds, errors: errors.length, activitiesSynced, classes: [...classes].sort() },
+    after: { created, updated, moved, returned, nationalIds, errors: errors.length, activitiesSynced, classes: [...classes].sort() },
   });
-  return { created, updated, moved, nationalIds, errors, activitiesSynced };
+  return { created, updated, moved, returned, nationalIds, errors, activitiesSynced };
 });
 
 /** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */
@@ -438,7 +397,10 @@ export const setClassAdvisors = onCall(callOpts(), async (req) => {
   return { ok: true, changed: changes.length };
 });
 
-/** เปลี่ยนสถานะนักเรียน (จบการศึกษา/ย้ายออก → ลบข้อมูลใบหน้าทันที) */
+/**
+ * เปลี่ยนสถานะนักเรียน (จบการศึกษา/ย้ายออก → ลบข้อมูลใบหน้าทันที)
+ * ผู้สำเร็จการศึกษายังเข้าดูผลและดาวน์โหลดเกียรติบัตรของตนได้ถึงวันที่กำหนด จึงคงวิธีเข้าสู่ระบบไว้จนถึงวันนั้น
+ */
 export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "admin");
@@ -447,22 +409,27 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
   const status = oneOf(d.status, ["active", "graduated", "transferred", "suspended"] as const, "สถานะ");
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });
   const classes = new Set<string>();
+  const year = await currentYear();
+  const accessUntil = Timestamp.fromMillis(Date.now() + ALUMNI_DAYS * 86_400_000);
   let changed = 0;
   for (const sid of studentIds) {
     const ref = db.doc(`students/${sid}`);
     const snap = await ref.get();
     if (!snap.exists) continue;
     const s = snap.data() as StudentDoc;
+    if (!s.classId && status !== s.status) fail("failed-precondition", `${s.fullName} ออกจากห้องเรียนไปแล้วตอนขึ้นปีการศึกษาใหม่ ถ้ากลับเข้าเรียนให้นำเข้าด้วยไฟล์ Excel พร้อมระบุห้องใหม่`);
     classes.add(s.classId);
     const patch: Record<string, unknown> = { status, statusReason: reason, statusAt: FieldValue.serverTimestamp() };
     if (status === "graduated" || status === "transferred") {
       await deleteFaceData(sid);
-      // ลบค่าแฮชเลขบัตรประชาชนด้วย (คงแฮชวันเกิดไว้สำหรับดูผลย้อนหลัง/คืนสถานะ)
-      await db.doc(`studentSecrets/${sid}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
-      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, hasNationalId: false, "consent.withdrawnAt": FieldValue.serverTimestamp() });
+      Object.assign(patch, { faceStatus: "none", boundDeviceId: null, "consent.withdrawnAt": FieldValue.serverTimestamp(), leftYear: s.leftYear ?? year, accessUntil: status === "graduated" ? accessUntil : null });
     }
-    // กลับเข้าเรียน: ข้อมูลใบหน้าถูกลบไปแล้วตอนออก จึงถามความยินยอมใหม่ (ไม่นับว่านักเรียนเป็นผู้ถอนความยินยอม)
-    if (status === "active" && (s.status === "graduated" || s.status === "transferred")) patch.consent = null;
+    if (status === "transferred") {
+      // เข้าสู่ระบบไม่ได้อีก ลบค่าแฮชเลขบัตรประชาชนด้วย (คงแฮชวันเกิดไว้สำหรับคืนสถานะ)
+      await db.doc(`studentSecrets/${sid}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
+      patch.hasNationalId = false;
+    }
+    if (status === "active" && (s.status === "graduated" || s.status === "transferred")) Object.assign(patch, RETURNED, { statusReason: reason });
     if (status !== "active") {
       await rtdb.ref(`presence/${studentUid(sid)}`).remove();
       await auth.revokeRefreshTokens(studentUid(sid)).catch(() => undefined);

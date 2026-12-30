@@ -113,6 +113,8 @@ export async function expandTargetSpec(spec: TargetSpec, cache: ExpandCache = ne
       unknownStudents.push(sid);
       continue;
     }
+    // กลุ่มที่ตั้งไว้ยังมีชื่อคนที่จบหรือย้ายออกไปแล้ว ไม่นำมาเป็นเป้าหมาย
+    if (s.status === "graduated" || s.status === "transferred") continue;
     if (targets.includes(s.classId)) continue;
     targetStudents.push(sid);
     if (gradeOf(s.classId)) grades.add(gradeOf(s.classId));
@@ -144,10 +146,11 @@ export async function resyncActivityTargets(filter: { groupId?: string } = {}): 
     : db.collection("activities").where("status", "in", ["draft", "published"]);
   const snap = await q.get();
   const cache = newExpandCache();
+  const frozen = new Set((await db.collection("semesters").where("frozen", "==", true).get()).docs.map((d) => d.id));
   let changed = 0;
   for (const d of snap.docs) {
     const status = d.get("status") as string;
-    if (status !== "draft" && status !== "published") continue;
+    if ((status !== "draft" && status !== "published") || frozen.has(d.get("semesterId") as string)) continue;
     const spec = d.get("targetSpec") as TargetSpec | undefined;
     if (!spec) continue;
     try {

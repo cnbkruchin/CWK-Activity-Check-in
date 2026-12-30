@@ -2,6 +2,7 @@ import { db } from "./firebase";
 
 export type Role =
   | "student"
+  | "alumni"
   | "homeroom"
   | "activity_owner"
   | "affairs"

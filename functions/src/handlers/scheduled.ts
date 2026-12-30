@@ -1,3 +1,4 @@
+import type { DocumentReference } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { REGION } from "../config";
@@ -11,6 +12,8 @@ import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
 import { healLive } from "../lib/roomLive";
 import { backfillRegister } from "../lib/certRegister";
 import { isVerifyUid, VERIFY_DAYS } from "../lib/mailUser";
+import { studentUid } from "../lib/claims";
+import { clearOldSteps } from "../lib/yearPlan";
 import { deleteFaceData } from "./face";
 
 const TZ = "Asia/Bangkok";
@@ -53,7 +56,8 @@ export const nightlyProcessing = onSchedule(
 /**
  * งานทำความสะอาดข้อมูลประจำวัน (PDPA และความปลอดภัย)
  * - session ที่ไม่ใช้งานเกินกำหนด (ค่าเริ่มต้น 7 วัน) หมดอายุ
- * - ลบข้อมูลใบหน้าของนักเรียนที่จบการศึกษา/ย้ายออก (กันตกค้าง)
+ * - ลบข้อมูลใบหน้าของนักเรียนที่จบการศึกษา/ย้ายออก และเลขบัตร (แฮช) ของคนที่เข้าสู่ระบบไม่ได้อีกแล้ว
+ * - ผู้สำเร็จการศึกษาที่ครบกำหนดเข้าดูผลย้อนหลัง ออกจากระบบทุกเครื่อง
  * - ลบบันทึกชั่วคราวที่หมดอายุ และบัญชี Google ชั่วคราวที่ไม่ได้ผูกกับใคร
  * หมายเหตุ: ระบบไม่เก็บภาพขณะเช็กอิน จึงไม่มีภาพที่ต้องลบหลัง 30 วัน
  */
@@ -85,6 +89,20 @@ export const dailyCleanup = onSchedule(
         faces++;
       }
     }
+
+    const dropNationalId = async (ref: DocumentReference, patch: Record<string, unknown> = {}) => {
+      await db.doc(`studentSecrets/${ref.id}`).set({ nationalIdHash: FieldValue.delete() }, { merge: true });
+      await ref.update({ hasNationalId: false, ...patch });
+    };
+    const moved = await db.collection("students").where("status", "==", "transferred").where("hasNationalId", "==", true).get();
+    for (const d of moved.docs) await dropNationalId(d.ref);
+    const done = await db.collection("students").where("accessUntil", "<", Timestamp.fromMillis(now)).get();
+    for (const d of done.docs) {
+      await dropNationalId(d.ref, { accessUntil: null });
+      await rtdb.ref(`presence/${studentUid(d.id)}`).remove();
+      await auth.revokeRefreshTokens(studentUid(d.id)).catch(() => undefined);
+    }
+    const plans = await clearOldSteps(now);
 
     // 3) บันทึกชั่วคราว
     const old = Timestamp.fromMillis(now - 30 * 86_400_000);
@@ -122,6 +140,6 @@ export const dailyCleanup = onSchedule(
       pageToken = page.pageToken;
     } while (pageToken);
 
-    logger.info("ทำความสะอาดข้อมูลประจำวันเสร็จ", { expired, faces, kioskItems, pairings, attempts, tempUsers, unsent: unsent.length });
+    logger.info("ทำความสะอาดข้อมูลประจำวันเสร็จ", { expired, faces, accessEnded: done.size, plans, kioskItems, pairings, attempts, tempUsers, unsent: unsent.length });
   },
 );

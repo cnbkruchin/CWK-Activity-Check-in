@@ -3,7 +3,7 @@ import { logger } from "firebase-functions/v2";
 import { BOOTSTRAP_ADMIN_EMAIL, callOpts } from "../config";
 import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
 import { fail } from "../lib/errors";
-import { ctxOf, requireStudent, type StudentDoc, type TeacherDoc } from "../lib/ctx";
+import { canSignIn, ctxOf, requireStudent, signInError, type StudentDoc, type TeacherDoc } from "../lib/ctx";
 import { normalizeBirthDate, verifyBirthDate, verifySecret } from "../lib/birthdate";
 import { normalizeNationalId } from "../lib/nationalId";
 import { issueStudentToken, studentUid, syncTeacherClaims, teacherClaims } from "../lib/claims";
@@ -95,9 +95,7 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
     );
   }
   const data = stuSnap.data() as StudentDoc;
-  if (data.status !== "active") {
-    fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูที่ปรึกษา");
-  }
+  if (!canSignIn(data)) fail("permission-denied", signInError(data));
   await clearFailures(key);
   return { id: studentId, data };
 }
@@ -111,12 +109,12 @@ export const studentLogin = onCall(callOpts(), async (req) => {
 });
 
 /**
- * นักเรียนที่กำลังใช้งานถูกย้ายห้อง → ออก token ใหม่ตามข้อมูลล่าสุด
+ * นักเรียนที่กำลังใช้งานถูกย้ายห้อง เลื่อนชั้น หรือจบการศึกษา → ออก token ใหม่ตามข้อมูลล่าสุด
  * แอปเรียกเองเมื่อห้องใน token ไม่ตรงกับข้อมูลนักเรียน (รวมถึงเซสชันเก่าที่ฝังห้องเดิมไว้ใน token)
  */
 export const renewStudentToken = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  const s = await requireStudent(ctx);
+  const s = await requireStudent(ctx, { alumni: true });
   if (ctx.uid !== studentUid(s.id)) fail("permission-denied", "บัญชีนี้ไม่ใช่บัญชีนักเรียน");
   return { token: await issueStudentToken(s.id, s.data) };
 });
@@ -202,7 +200,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
     const sSnap = await db.doc(`students/${studentId}`).get();
     if (!sSnap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
     const s = sSnap.data() as StudentDoc;
-    if (s.status !== "active") fail("permission-denied", "บัญชีนักเรียนนี้ไม่อยู่ในสถานะใช้งาน กรุณาติดต่อครูที่ปรึกษา");
+    if (!canSignIn(s)) fail("permission-denied", signInError(s));
     if (!(s.verifiedEmails ?? []).includes(email)) {
       await sSnap.ref.update({ verifiedEmails: FieldValue.arrayUnion(email), ...(s.emailPending?.address === email ? { emailPending: FieldValue.delete() } : {}) });
     }

@@ -2,7 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
 import { db, FieldValue, rtdb } from "../lib/firebase";
 import { fail } from "../lib/errors";
-import { actorName, canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc, type Teacher } from "../lib/ctx";
+import { actorName, canManageClass, ctxOf, isAlumni, requireStudent, requireTeacher, type StudentDoc, type Teacher } from "../lib/ctx";
 import { getSettings, maxDevicesFor } from "../lib/settings";
 import { isActiveSession, type SessionRec } from "../lib/sessions";
 import { bool, obj, RE, str } from "../lib/validate";
@@ -31,6 +31,9 @@ async function bindDevice(studentId: string, deviceId: string): Promise<{ shared
   });
 }
 
+/** ผู้สำเร็จการศึกษาไม่ผูกเครื่อง (ไม่มีครูที่ปรึกษาอนุมัติย้ายเครื่อง) ใช้พร้อมกันได้ไม่เกินจำนวนนี้ */
+const ALUMNI_DEVICES = 3;
+
 /**
  * ลงทะเบียน session ของเครื่องนี้ ตรวจจำนวนเครื่องที่ใช้งานพร้อมกันตามบทบาท
  * ถ้าครบแล้วปฏิเสธเครื่องใหม่ พร้อมบอกว่าเข้าระบบอยู่ที่เครื่องใด
@@ -48,9 +51,11 @@ export const registerSession = onCall(callOpts(), async (req) => {
   let max: number;
   let isStudent = false;
 
-  if (ctx.sid) {
+  const s = ctx.sid ? await requireStudent(ctx, { alumni: true }) : null;
+  if (s && isAlumni(s.data)) {
+    max = ALUMNI_DEVICES;
+  } else if (s) {
     isStudent = true;
-    const s = await requireStudent(ctx);
     if (s.data.boundDeviceId && s.data.boundDeviceId !== deviceId) {
       fail("failed-precondition", "บัญชีนี้ผูกกับเครื่องอื่นไว้แล้ว กรุณากด \"ขอย้ายเครื่อง\" เพื่อให้ครูที่ปรึกษาอนุมัติ", {
         reason: "device_bound",

@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { arabicDigits } from "./validate";
 
 // ต้องสอดคล้องกับ web/src/lib/birthdate.js (หน้านำเข้าตรวจและแสดงผลก่อนส่ง)
@@ -65,23 +65,26 @@ export function normalizeBirthDate(input: unknown): string | null {
 }
 
 const SCRYPT = { N: 16384, r: 8, p: 1 };
+/** คำนวณนอกเส้นหลักของโปรแกรม ระหว่างนั้นเซิร์ฟเวอร์เดียวกันยังตอบคนอื่นได้ (ครั้งละหลายสิบมิลลิวินาที) */
+const derive = (value: string, salt: Buffer, size: number) =>
+  new Promise<Buffer>((resolve, reject) => scrypt(value, salt, size, SCRYPT, (e, key) => (e ? reject(e) : resolve(key))));
 
 /** แฮชข้อมูลลับ (วันเกิด / เลขบัตรประชาชน) ด้วย scrypt + salt สุ่มรายคน */
-export function hashSecret(value: string): string {
+export async function hashSecret(value: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = scryptSync(value, salt, 32, SCRYPT);
+  const hash = await derive(value, salt, 32);
   return ["s1", salt.toString("base64"), hash.toString("base64")].join("$");
 }
 
-export function verifySecret(value: string, stored: string): boolean {
+export async function verifySecret(value: string, stored: string): Promise<boolean> {
   const parts = String(stored ?? "").split("$");
   if (parts.length !== 3 || parts[0] !== "s1") return false;
   const salt = Buffer.from(parts[1], "base64");
   const expected = Buffer.from(parts[2], "base64");
-  const actual = scryptSync(value, salt, expected.length, SCRYPT);
+  const actual = await derive(value, salt, expected.length);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 /** แฮชวันเกิดด้วย scrypt + salt สุ่มรายคน */
-export const hashBirthDate = (iso: string): string => hashSecret(iso);
-export const verifyBirthDate = (iso: string, stored: string): boolean => verifySecret(iso, stored);
+export const hashBirthDate = (iso: string): Promise<string> => hashSecret(iso);
+export const verifyBirthDate = (iso: string, stored: string): Promise<boolean> => verifySecret(iso, stored);

@@ -14,8 +14,8 @@ import { AWARD_KINDS, validateAwardRules, type AdvisorRow, type AwardKind, type 
 import { GRADES, scoreDocId } from "../lib/awardScores";
 import { writeBoard } from "../lib/awardBoard";
 import { certRecord, ensureCode, newCode, registerRef, revokeInRegister, verifyLink } from "../lib/certRegister";
-import { loadSemester, recomputeResults } from "../lib/results";
-import { rebuildSemesterSummary } from "../lib/summaries";
+import { loadSemester } from "../lib/results";
+import { rebuildSemesterSummary, recomputeSemester } from "../lib/summaries";
 
 /** อนุมัติได้ครั้งละไม่เกินเท่านี้ (จำกัดการเขียนใน transaction เดียว) */
 const MAX_BATCH = 200;
@@ -93,8 +93,8 @@ export const refreshAwardScores = onCall(callOpts(heavy), async (req) => {
   await requireTeacher(ctx, "affairs", "admin");
   const semesterId = semesterArg(obj(req.data));
   const sem = await loadSemester(semesterId);
-  if (sem.status === "active") await recomputeResults(semesterId);
-  await rebuildSemesterSummary(semesterId);
+  if (sem.status === "active") await recomputeSemester(semesterId);
+  else await rebuildSemesterSummary(semesterId);
   return { ok: true };
 });
 

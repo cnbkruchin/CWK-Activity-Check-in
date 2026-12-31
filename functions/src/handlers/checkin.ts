@@ -4,15 +4,17 @@ import { callOpts, QR_SECRET } from "../config";
 import { db, FieldValue } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { usableModes } from "../lib/modules";
-import { canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
+import { canManageClass, ctxOf, requireStudent, requireTeacher, type Ctx, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
+import { ahead } from "../lib/pool";
+import { isWarmUp, warmUp } from "../lib/warm";
 import { bool, classLabel, num, obj, oneOf, RE, str } from "../lib/validate";
 import { haversineM, isValidLatLng } from "../lib/geo";
 import { bestDistance, isValidDescriptor } from "../lib/face";
 import { QR_REASON_TH, signCardToken, verifyActivityToken, verifyCardToken } from "../lib/qr";
 import { classifyCheckIn, classifyCheckOut, windowMessage } from "../lib/windows";
 import { assertSession } from "../lib/sessions";
-import { isTargeted, loadActivity, requireActivityManager, timesOf } from "../lib/activity";
+import { isTargeted, loadActivity, loadManaged, timesOf } from "../lib/activity";
 import { logRejection, recordAttendance, revokeActivityPoints, type AttendanceDoc } from "../lib/attendance";
 import { writeAudit } from "../lib/audit";
 import { recomputeResults } from "../lib/results";
@@ -23,15 +25,12 @@ import { refreshActual } from "../lib/finalize";
 /** ข้อมูลประกอบการเช็กอิน: เวลาเซิร์ฟเวอร์ สถานะช่วงเวลา และสถานะของนักเรียน */
 export const getCheckInContext = onCall(callOpts(), async (req) => {
   const ctx = ctxOf(req);
-  const s = await requireStudent(ctx);
   const d = obj(req.data);
   const id = str(d.activityId, "รหัสกิจกรรม", { pattern: RE.docId });
-  const a = await loadActivity(id);
+  const [s, a, settings, att] = await Promise.all([requireStudent(ctx), loadActivity(id), getSettings(), db.doc(`activities/${id}/attendance/${ctx.sid}`).get()]);
   if (!isTargeted(a, s.id, s.data)) fail("permission-denied", "คุณไม่อยู่ในกลุ่มเป้าหมายของกิจกรรมนี้");
-  const settings = await getSettings();
   const now = Date.now();
   const t = timesOf(a, settings);
-  const att = await db.doc(`activities/${id}/attendance/${s.id}`).get();
   return {
     serverNow: now,
     times: t,
@@ -49,24 +48,48 @@ export const getCheckInContext = onCall(callOpts(), async (req) => {
 });
 
 async function selfCheck(req: CallableRequest, kind: "in" | "out") {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
-  const s = await requireStudent(ctx);
   const d = obj(req.data);
   const activityId = str(d.activityId, "รหัสกิจกรรม", { pattern: RE.docId });
   const mode = oneOf(d.mode, ["A", "B"] as const, "รูปแบบการเช็กอิน");
   const deviceId = str(d.deviceId, "รหัสเครื่อง", { pattern: RE.uuid });
-  await assertSession(ctx.uid, d.sessionId, deviceId);
+  const session = ahead(assertSession(ctx.uid, d.sessionId, deviceId));
+  try {
+    return await verifyAndRecord(ctx, d, { kind, activityId, mode, deviceId, session });
+  } finally {
+    await session.then((x) => x.touched).catch(() => undefined);
+  }
+}
+
+interface SelfCheckArgs {
+  kind: "in" | "out";
+  activityId: string;
+  mode: "A" | "B";
+  deviceId: string;
+  session: Promise<unknown>;
+}
+
+async function verifyAndRecord(ctx: Ctx, d: Record<string, unknown>, { kind, activityId, mode, deviceId, session }: SelfCheckArgs) {
+  // อ่านทุกอย่างที่ต้องใช้พร้อมกัน แล้วตรวจตามลำดับเดิม
+  const activity = ahead(loadActivity(activityId));
+  const faceProfile = ahead(db.doc(`faceProfiles/${ctx.sid}`).get());
+  const device = ahead(db.doc(`deviceIndex/${deviceId}`).get());
+  const appSettings = ahead(getSettings());
+
+  const s = await requireStudent(ctx);
+  await session;
   if (s.data.boundDeviceId !== deviceId) {
     fail("failed-precondition", "เครื่องนี้ไม่ใช่เครื่องที่ผูกกับบัญชีของคุณ กรุณาใช้เครื่องที่ลงทะเบียนไว้ หรือกด \"ขอย้ายเครื่อง\"");
   }
 
-  const a = await loadActivity(activityId);
+  const a = await activity;
   if (a.status !== "published") fail("failed-precondition", a.status === "closed" ? "กิจกรรมนี้ปิดแล้ว" : "กิจกรรมนี้ยังไม่เปิดให้เช็กอิน");
   if (!isTargeted(a, s.id, s.data)) fail("permission-denied", "คุณไม่อยู่ในกลุ่มเป้าหมายของกิจกรรมนี้");
   if (!a.modes.includes(mode)) {
     fail("failed-precondition", mode === "A" ? "กิจกรรมนี้ไม่ได้เปิดให้สแกน QR ด้วยมือถือ" : "กิจกรรมนี้ไม่ได้เปิดให้พิมพ์รหัสเช็กอิน");
   }
-  const settings = await getSettings();
+  const settings = await appSettings;
   if (!usableModes(a.modes, settings).includes(mode)) fail("failed-precondition", "โรงเรียนปิดการเช็กอินด้วยใบหน้าอยู่ กรุณาแสดงบัตร QR ให้ครูสแกน", { code: "use_card" });
 
   // 1) เวลา (ใช้เวลาเซิร์ฟเวอร์เสมอ)
@@ -115,7 +138,7 @@ async function selfCheck(req: CallableRequest, kind: "in" | "out") {
   // 4) ใบหน้า + liveness
   const liveness = obj(d.liveness ?? {});
   if (!bool(liveness.passed)) await reject("liveness", "ตรวจสอบความมีชีวิตไม่ผ่าน กรุณาทำตามคำแนะนำบนจอ (กะพริบตา/หันหน้า)");
-  const profile = await db.doc(`faceProfiles/${s.id}`).get();
+  const profile = await faceProfile;
   if (!profile.exists || profile.get("status") !== "approved") {
     fail(
       "failed-precondition",
@@ -132,7 +155,7 @@ async function selfCheck(req: CallableRequest, kind: "in" | "out") {
 
   // 5) ติดธงเครื่องที่ใช้กับหลายรหัส
   const flags: string[] = [];
-  const idx = await db.doc(`deviceIndex/${deviceId}`).get();
+  const idx = await device;
   if (((idx.get("studentIds") as string[]) ?? []).length > 1) flags.push("shared_device");
 
   // 6) บันทึกแบบ transaction กันซ้ำ
@@ -168,14 +191,19 @@ export const checkOut = onCall(callOpts({ secrets: [QR_SECRET] }), (req) => self
  *  - เช็กอินแทน (M): เลือกนักเรียนเอง ต้องระบุเหตุผล และบันทึก Audit log
  */
 export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const activityId = str(d.activityId, "รหัสกิจกรรม", { pattern: RE.docId });
   const kind = oneOf(d.kind, ["in", "out"] as const, "ประเภท");
-  const a = await loadActivity(activityId);
-  const t = await requireActivityManager(ctx, a);
+  const appSettings = ahead(getSettings());
+  // การสแกนบัตรอ่านรหัสนักเรียนได้ทันที จึงอ่านข้อมูลนักเรียนไปพร้อมกัน (ลายมือชื่อบนบัตรตรวจด้านล่าง)
+  const claimed = typeof d.cardToken === "string" ? verifyCardToken(QR_SECRET.value(), d.cardToken.slice(0, 200)) : null;
+  const early = claimed?.ok ? claimed.studentId : typeof d.studentId === "string" && RE.studentId.test(d.studentId) ? d.studentId : null;
+  const student = early ? ahead(db.doc(`students/${early}`).get()) : null;
+  const { a, t } = await loadManaged(ctx, activityId);
   if (a.status !== "published") fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดอยู่");
-  const settings = await getSettings();
+  const settings = await appSettings;
 
   let studentId: string;
   let mode: "C" | "M";
@@ -191,7 +219,7 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
     mode = "M";
     if (reason.length < 3) fail("invalid-argument", "การเช็กอินแทนต้องระบุเหตุผล");
   }
-  const sSnap = await db.doc(`students/${studentId}`).get();
+  const sSnap = await (student && studentId === early ? student : db.doc(`students/${studentId}`).get());
   if (!sSnap.exists) fail("not-found", "ไม่พบนักเรียนรหัสนี้");
   const s = sSnap.data() as StudentDoc;
   if (s.status !== "active") fail("failed-precondition", "นักเรียนคนนี้ไม่อยู่ในสถานะใช้งาน");
@@ -245,8 +273,7 @@ export const editAttendance = onCall(callOpts(), async (req) => {
   const studentId = str(d.studentId, "รหัสนักเรียน", { pattern: RE.studentId });
   const action = oneOf(d.action, ["clear_in", "clear_out", "mark_fraud", "unmark_fraud", "set_hours"] as const, "คำสั่ง");
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });
-  const a = await loadActivity(activityId);
-  const t = await requireActivityManager(ctx, a);
+  const { a, t } = await loadManaged(ctx, activityId);
   if (action === "set_hours" && !t.roles.includes("affairs") && !t.roles.includes("admin")) {
     fail("permission-denied", "การปรับชั่วโมงทำได้เฉพาะฝ่ายกิจการนักเรียน");
   }

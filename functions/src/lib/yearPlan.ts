@@ -4,7 +4,8 @@ import { auth, db, FieldValue, messaging, rtdb, Timestamp } from "./firebase";
 import { ALUMNI_DAYS, type StudentDoc, type TeacherDoc } from "./ctx";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "./claims";
 import { fail } from "./errors";
-import { pool } from "./pool";
+import { chunks, pool } from "./pool";
+import { readDocs } from "./read";
 import { hoursRuleOf, type SemesterDoc } from "./results";
 import { assignNumbers, defaultAdvisors, defaultMove, gradeOfClass, moveError, roomOfClass, yearKey, type Move, type Seat, type YearClass } from "./schoolYear";
 import { getSettings } from "./settings";
@@ -230,14 +231,7 @@ const keep = (d: DocumentSnapshot, fields: string[]): Rec => Object.fromEntries(
 const update = (d: DocumentSnapshot, a: Rec): Change => ({ p: d.ref.path, b: keep(d, Object.keys(a).filter((k) => k !== "updatedAt")), a });
 const create = (p: string, a: Rec): Change => ({ p, b: null, a, whole: true });
 
-async function getAll(paths: string[]): Promise<DocumentSnapshot[]> {
-  const out: DocumentSnapshot[] = [];
-  for (let i = 0; i < paths.length; i += 300) out.push(...(await db.getAll(...paths.slice(i, i + 300).map((p) => db.doc(p)))));
-  return out;
-}
-
 const STEP_SIZE = 200;
-const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** แปลงแผนเป็นรายการแก้ไขทั้งหมด เรียงตามลำดับที่ต้องทำ */
 async function changesOf(d: PlanData, term: Term): Promise<Change[][]> {
@@ -246,7 +240,7 @@ async function changesOf(d: PlanData, term: Term): Promise<Change[][]> {
   const access = Timestamp.fromMillis(Date.now() + ALUMNI_DAYS * 86_400_000);
   const was = (s: PlanStudent, out = false): YearClass => ({ classId: s.classId, gradeLevel: s.gradeLevel, room: s.room, number: s.number, ...(out ? { out: true } : {}) });
 
-  const docs = new Map((await getAll(d.rows.map((r) => `students/${r.s.studentId}`))).map((x) => [x.id, x]));
+  const docs = new Map((await readDocs(d.rows.map((r) => `students/${r.s.studentId}`))).map((x) => [x.id, x]));
   const newClass = new Map<string, string>();
   const students = d.rows.map(({ s, move, n }): Change => {
     const doc = docs.get(s.studentId)!;
@@ -276,7 +270,7 @@ async function changesOf(d: PlanData, term: Term): Promise<Change[][]> {
   }
 
   const backs = d.entrants.filter((e) => e.back);
-  const before = new Map((await getAll(backs.flatMap((e) => [`students/${e.studentId}`, `studentSecrets/${e.studentId}`]))).map((x) => [x.ref.path, x]));
+  const before = new Map((await readDocs(backs.flatMap((e) => [`students/${e.studentId}`, `studentSecrets/${e.studentId}`]))).map((x) => [x.ref.path, x]));
   const entrants = d.entrants.flatMap((e): Change[] => {
     const info = {
       studentId: e.studentId,
@@ -379,11 +373,11 @@ async function changesOf(d: PlanData, term: Term): Promise<Change[][]> {
   return [
     // ปิดปีเดิมก่อนย้ายนักเรียน ถ้ามีการคำนวณผลแทรกเข้ามาระหว่างนี้ ผลของปีเดิมจะไม่เปลี่ยน
     [...semesters, create(`schoolYears/${d.from}`, { year: d.from, classes: pastClasses, closedAt: NOW })],
-    ...chunk(students, STEP_SIZE),
-    ...chunk(entrants, STEP_SIZE),
-    ...chunk(teachers, STEP_SIZE),
-    ...chunk(classes, STEP_SIZE),
-    ...chunk(links, STEP_SIZE),
+    ...chunks(students, STEP_SIZE),
+    ...chunks(entrants, STEP_SIZE),
+    ...chunks(teachers, STEP_SIZE),
+    ...chunks(classes, STEP_SIZE),
+    ...chunks(links, STEP_SIZE),
     firstTerm,
   ].filter((x) => x.length);
 }
@@ -444,9 +438,9 @@ async function moveTopics(classOf: Map<string, string>): Promise<void> {
     batches.push([t.ref, next]);
   }
   const warn = (e: unknown) => logger.warn("ปรับหัวข้อการแจ้งเตือนไม่สำเร็จ", String(e));
-  for (const [topic, ids] of leave) for (const part of chunk(ids, 1000)) await messaging().unsubscribeFromTopic(part, topic).catch(warn);
-  for (const [topic, ids] of join) for (const part of chunk(ids, 1000)) await messaging().subscribeToTopic(part, topic).catch(warn);
-  for (const part of chunk(batches, 400)) {
+  for (const [topic, ids] of leave) for (const part of chunks(ids, 1000)) await messaging().unsubscribeFromTopic(part, topic).catch(warn);
+  for (const [topic, ids] of join) for (const part of chunks(ids, 1000)) await messaging().subscribeToTopic(part, topic).catch(warn);
+  for (const part of chunks(batches, 400)) {
     const b = db.batch();
     for (const [ref, topics] of part) b.update(ref, { topics });
     await b.commit();
@@ -456,7 +450,7 @@ async function moveTopics(classOf: Map<string, string>): Promise<void> {
 /** ปรับสิทธิ์ของบัญชีและหัวข้อแจ้งเตือนให้ตรงกับข้อมูลใหม่ (ทำซ้ำได้) */
 export async function syncAccounts(changes: Change[]): Promise<void> {
   const ids = (col: string) => [...new Set(changes.map((c) => c.p.split("/")).filter(([c]) => c === col).map(([, id]) => id))];
-  const students = (await getAll(ids("students").map((id) => `students/${id}`))).filter((s) => s.exists);
+  const students = (await readDocs(ids("students").map((id) => `students/${id}`))).filter((s) => s.exists);
   await pool(students.filter((s) => s.get("uid")), 20, async (d) => {
     const s = d.data() as StudentDoc;
     await syncStudentClaims(d.id, s);
@@ -464,7 +458,7 @@ export async function syncAccounts(changes: Change[]): Promise<void> {
     await rtdb.ref(`presence/${studentUid(d.id)}`).remove();
     await auth.revokeRefreshTokens(studentUid(d.id)).catch(() => undefined);
   });
-  await pool((await getAll(ids("teachers").map((id) => `teachers/${id}`))).filter((t) => t.exists), 10, (t) => syncTeacherClaims(t.id, t.data() as TeacherDoc));
+  await pool((await readDocs(ids("teachers").map((id) => `teachers/${id}`))).filter((t) => t.exists), 10, (t) => syncTeacherClaims(t.id, t.data() as TeacherDoc));
   await moveTopics(new Map(students.map((s) => [studentUid(s.id), (s.get("classId") as string) ?? ""])));
 }
 

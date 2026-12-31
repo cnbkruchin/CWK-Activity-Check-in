@@ -12,11 +12,12 @@ import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
 import { usesTempPassword } from "./passwords";
 import { deleteUserIfAny, isVerifyUid } from "../lib/mailUser";
+import { isWarmUp, warmUp } from "../lib/warm";
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
 
-async function assertNotLocked(key: string): Promise<void> {
+async function assertNotLocked(key: string): Promise<boolean> {
   const snap = await db.doc(`loginAttempts/${key}`).get();
   const until = snap.get("lockedUntil") as Timestamp | undefined;
   if (until && until.toMillis() > Date.now()) {
@@ -26,6 +27,7 @@ async function assertNotLocked(key: string): Promise<void> {
       { lockedUntil: until.toMillis() },
     );
   }
+  return snap.exists;
 }
 
 /** บันทึกการใส่ผิด คืนจำนวนครั้งที่เหลือ (0 = ถูกล็อกแล้ว) */
@@ -67,8 +69,8 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   if (byNationalId && typeof proof.nationalId !== "string") fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
   if (byNationalId && String(proof.nationalId).length > 30) fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
   const key = `sid_${studentId}`;
-  await assertNotLocked(key);
-  const [stuSnap, secretSnap] = await Promise.all([
+  const [failedBefore, stuSnap, secretSnap] = await Promise.all([
+    assertNotLocked(key),
     db.doc(`students/${studentId}`).get(),
     db.doc(`studentSecrets/${studentId}`).get(),
   ]);
@@ -76,11 +78,11 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   if (byNationalId) {
     const nid = normalizeNationalId(proof.nationalId);
     const hash = secretSnap.get("nationalIdHash") as string | undefined;
-    ok = !!nid && stuSnap.exists && !!hash && verifySecret(nid, hash);
+    ok = !!nid && stuSnap.exists && !!hash && (await verifySecret(nid, hash));
   } else {
     const iso = normalizeBirthDate(proof.birthDate);
     const hash = secretSnap.get("birthDateHash") as string | undefined;
-    ok = !!iso && stuSnap.exists && !!hash && verifyBirthDate(iso, hash);
+    ok = !!iso && stuSnap.exists && !!hash && (await verifyBirthDate(iso, hash));
   }
   if (!ok) {
     const left = await recordFailure(key);
@@ -96,12 +98,13 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   }
   const data = stuSnap.data() as StudentDoc;
   if (!canSignIn(data)) fail("permission-denied", signInError(data));
-  await clearFailures(key);
+  if (failedBefore) await clearFailures(key);
   return { id: studentId, data };
 }
 
 /** เข้าสู่ระบบนักเรียนด้วยรหัสประจำตัว + วันเกิด หรือ รหัสประจำตัว + เลขบัตรประชาชน → custom token */
 export const studentLogin = onCall(callOpts(), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const d = obj(req.data);
   const s = await verifyStudentCredentials(d.studentId, { birthDate: d.birthDate, nationalId: d.nationalId });
   const token = await issueStudentToken(s.id, s.data);

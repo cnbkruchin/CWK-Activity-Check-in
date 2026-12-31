@@ -6,7 +6,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
 import { bool, num, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
-import { loadActivity, requireActivityManager, timesOf, type ActivityDoc } from "../lib/activity";
+import { loadActivity, loadManaged, timesOf, type ActivityDoc } from "../lib/activity";
 import { haversineM, isValidLatLng } from "../lib/geo";
 import { loadSemester } from "../lib/results";
 import { getSettings } from "../lib/settings";
@@ -60,8 +60,7 @@ export const setAdvisorPresence = onCall(callOpts(), async (req) => {
   const id = activityArg(d);
   const teacherId = str(d.teacherId, "ครูที่ปรึกษา", { pattern: RE.docId });
   const present = bool(d.present);
-  const a = await loadActivity(id);
-  const t = await requireActivityManager(ctx, a);
+  const { a, t } = await loadManaged(ctx, id);
   if (teacherId === t.id) fail("permission-denied", "บันทึกให้ตนเองไม่ได้ กรุณากดเช็กอินที่จุดกิจกรรม หรือให้ผู้อื่นบันทึกให้");
   await requireRunning(a);
   if (a.start.toMillis() > Date.now()) fail("failed-precondition", "กิจกรรมยังไม่เริ่ม");
@@ -83,8 +82,7 @@ export const saveActivityReport = onCall(callOpts(), async (req) => {
   const result = str(d.result, "ผลการดำเนินงาน", { min: 20, max: 3000 });
   const problems = str(d.problems, "ปัญหาและอุปสรรค", { optional: true, max: 2000 });
   const suggestions = str(d.suggestions, "ข้อเสนอแนะ", { optional: true, max: 2000 });
-  const a = await loadActivity(id);
-  const t = await requireActivityManager(ctx, a);
+  const { a, t } = await loadManaged(ctx, id);
   await requireRunning(a);
   if (a.status !== "closed" && a.end.toMillis() > Date.now()) fail("failed-precondition", "ส่งรายงานได้หลังกิจกรรมจบ");
   const ref = db.doc(`activityReports/${id}`);

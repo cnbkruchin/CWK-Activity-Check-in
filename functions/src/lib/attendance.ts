@@ -91,7 +91,8 @@ export async function recordAttendance(r: RecordInput): Promise<RecordResult> {
   const basePoints = r.activity.points ?? r.settings.points.perActivity;
 
   return db.runTransaction(async (tx) => {
-    const [attSnap, stuSnap, actSnap] = await Promise.all([tx.get(attRef), tx.get(stuRef), tx.get(db.doc(`activities/${r.activityId}`))]);
+    // อ่านในคำสั่งเดียว (แยก 3 คำสั่งต้องรอเปิด transaction อีกหนึ่งรอบเดินทาง)
+    const [attSnap, stuSnap, actSnap] = await tx.getAll(attRef, stuRef, db.doc(`activities/${r.activityId}`));
     // กิจกรรมอาจถูกยกเลิกหรือกำลังถูกลบหลังจากเริ่มคำสั่งนี้
     if (!actSnap.exists || actSnap.get("status") === "cancelled") fail("failed-precondition", "กิจกรรมนี้ถูกยกเลิกหรือลบไปแล้ว");
     const att = attSnap.exists ? (attSnap.data() as AttendanceDoc) : null;

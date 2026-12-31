@@ -7,7 +7,7 @@ import { bool, num, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { hoursRuleOf, loadSemester, recomputeResults } from "../lib/results";
 import { refreshRooms } from "../lib/awardScores";
-import { rebuildSemesterSummary } from "../lib/summaries";
+import { recomputeSemester } from "../lib/summaries";
 import { getSettings } from "../lib/settings";
 
 /** สร้าง/แก้ภาคเรียน และเกณฑ์ชั่วโมงต่อระดับชั้น (ฝ่ายกิจการนักเรียน) */
@@ -68,8 +68,7 @@ export const processSemester = onCall(callOpts({ timeoutSeconds: 540, memory: "1
   const finalize = bool(d.finalize);
   const hoursRule = hoursRuleOf(await loadSemester(semesterId)); // จดไว้ก่อนปิด ปิดแล้วจะได้คิดด้วยสูตรเดิมตลอด
   if (finalize) await db.doc(`semesters/${semesterId}`).update({ status: "closed", hoursRule, finalizedAt: FieldValue.serverTimestamp(), finalizedBy: t.id });
-  const res = await recomputeResults(semesterId, { finalize });
-  await rebuildSemesterSummary(semesterId);
+  const res = await recomputeSemester(semesterId, { finalize });
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: finalize ? "finalize_semester" : "process_semester", target: `semesters/${semesterId}`, after: res });
   return { ok: true, ...res, message: `ประมวลผล ${res.count} คนเรียบร้อย` };
 });

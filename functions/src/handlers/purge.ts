@@ -8,7 +8,7 @@ import { loadActivity } from "../lib/activity";
 import { activityFootprint, findTwins, rebuildStreaks, removeAttendance, removeFollowUps, removePhotos, removeRequests } from "../lib/activityPurge";
 import { finalizeActivity } from "../lib/finalize";
 import { recomputeResults } from "../lib/results";
-import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
+import { rebuildDaySummary, recomputeSemester } from "../lib/summaries";
 import { writeAudit } from "../lib/audit";
 import { releaseRequests } from "../lib/activityRequest";
 import { sendToTeachers } from "../lib/notify";
@@ -53,9 +53,10 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
     const students = await removeAttendance(id, t.id, reason);
     await removeFollowUps(id, false);
     await rebuildStreaks(students);
-    await recomputeResults(a.semesterId, { studentIds: students });
-    if (a.status === "closed") await finalizeActivity(id, "cleared"); // รวมสรุปภาคเรียน
-    else await rebuildSemesterSummary(a.semesterId);
+    if (a.status === "closed") {
+      await recomputeResults(a.semesterId, { studentIds: students });
+      await finalizeActivity(id, "cleared"); // รวมสรุปภาคเรียน
+    } else await recomputeSemester(a.semesterId, { studentIds: students });
     await rebuildDaySummary(day);
     return { ok: true, ...found };
   }
@@ -68,8 +69,7 @@ export const purgeActivity = onCall(callOpts({ timeoutSeconds: 540, memory: "1Gi
   await removePhotos(id);
   await rebuildStreaks(students);
   if (a.status !== "draft") {
-    await recomputeResults(a.semesterId, { classIds: a.targets ?? [], studentIds: [...new Set([...(a.targetStudents ?? []), ...students])] });
-    await rebuildSemesterSummary(a.semesterId);
+    await recomputeSemester(a.semesterId, { classIds: a.targets ?? [], studentIds: [...new Set([...(a.targetStudents ?? []), ...students])] });
     await rebuildDaySummary(day);
   }
   // เปิดระบบให้ตามคำขอของครู: คำขอกลับไปรอพิจารณา ไม่ค้างว่าเปิดให้แล้วทั้งที่ไม่มีกิจกรรม

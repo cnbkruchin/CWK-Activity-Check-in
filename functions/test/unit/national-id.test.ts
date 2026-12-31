@@ -41,11 +41,11 @@ describe("เลขบัตรประจำตัวประชาชน", (
     expect(isBlankNationalId("123")).toBe(false);
     expect(isBlankNationalId(0)).toBe(false);
   });
-  it("เก็บเป็นค่าแฮช (salt ต่างกันทุกครั้ง) และตรวจได้", () => {
-    const h = hashSecret("1100800123457");
+  it("เก็บเป็นค่าแฮช (salt ต่างกันทุกครั้ง) และตรวจได้", async () => {
+    const h = await hashSecret("1100800123457");
     expect(h).not.toContain("1100800123457");
-    expect(h).not.toBe(hashSecret("1100800123457"));
-    expect(verifySecret("1100800123457", h)).toBe(true);
-    expect(verifySecret("5701001234566", h)).toBe(false);
+    expect(h).not.toBe(await hashSecret("1100800123457"));
+    expect(await verifySecret("1100800123457", h)).toBe(true);
+    expect(await verifySecret("5701001234566", h)).toBe(false);
   });
 });

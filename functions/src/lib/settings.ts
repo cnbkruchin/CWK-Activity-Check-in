@@ -188,17 +188,30 @@ let cache: { at: number; value: AppSettings } | null = null;
 /** ในฐานข้อมูลจำลองอ่านใหม่ทุกครั้ง ชุดทดสอบจึงเห็นค่าที่เพิ่งเปลี่ยนทันที */
 const CACHE_MS = process.env.FUNCTIONS_EMULATOR === "true" ? 0 : 60_000;
 
-/** อ่านค่าตั้งค่าระบบ (แคช 60 วินาทีต่อ instance) */
+let loading: Promise<AppSettings> | null = null;
+
+const readSettings = async (): Promise<AppSettings> => {
+  const snap = await db.doc("settings/app").get();
+  return mergeDeep(DEFAULT_SETTINGS, snap.exists ? snap.data() : {});
+};
+
+/** อ่านค่าตั้งค่าระบบ (แคช 60 วินาทีต่อ instance · หลายคำสั่งที่มาพร้อมกันอ่านครั้งเดียวแล้วใช้ร่วมกัน) */
 export async function getSettings(force = false): Promise<AppSettings> {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.value;
-  const snap = await db.doc("settings/app").get();
-  const value = mergeDeep(DEFAULT_SETTINGS, snap.exists ? snap.data() : {});
-  cache = { at: Date.now(), value };
-  return value;
+  if (!force && loading && CACHE_MS) return loading;
+  const mine = (loading = readSettings());
+  try {
+    const value = await mine;
+    if (loading === mine) cache = { at: Date.now(), value };
+    return value;
+  } finally {
+    if (loading === mine) loading = null;
+  }
 }
 
 export function clearSettingsCache(): void {
   cache = null;
+  loading = null;
 }
 
 /** ค่าที่เปิดเผยได้ก่อนเข้าสู่ระบบ */

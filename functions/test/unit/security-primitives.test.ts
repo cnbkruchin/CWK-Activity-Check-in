@@ -95,12 +95,12 @@ describe("วันเกิด", () => {
     expect(normalizeBirthDate(serial(2556, 3, 5))).toBe("2013-03-05"); // Excel ที่ไม่ได้ตั้งปฏิทินไทย
     for (const v of ["15/13/2556", "01/01/2600", "5 ABC 2556", "", 12]) expect(normalizeBirthDate(v), String(v)).toBeNull();
   });
-  it("แฮช + salt และตรวจสอบ", () => {
-    const h = hashBirthDate("2010-03-15");
+  it("แฮช + salt และตรวจสอบ", async () => {
+    const h = await hashBirthDate("2010-03-15");
     expect(h).toMatch(/^s1\$/);
-    expect(h).not.toBe(hashBirthDate("2010-03-15"));
-    expect(verifyBirthDate("2010-03-15", h)).toBe(true);
-    expect(verifyBirthDate("2010-03-16", h)).toBe(false);
+    expect(h).not.toBe(await hashBirthDate("2010-03-15"));
+    expect(await verifyBirthDate("2010-03-15", h)).toBe(true);
+    expect(await verifyBirthDate("2010-03-16", h)).toBe(false);
   });
 });
 

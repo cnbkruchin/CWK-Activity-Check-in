@@ -6,6 +6,8 @@ import { ctxOf, requireTeacher, type StudentDoc, type Teacher } from "../lib/ctx
 import { bool, classIdOf, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { hashBirthDate, hashSecret, verifyBirthDate, verifySecret } from "../lib/birthdate";
 import { missingInfo, parseStudentRows } from "../lib/studentImport";
+import { pool } from "../lib/pool";
+import { readDocs } from "../lib/read";
 import { studentUid } from "../lib/claims";
 import { MAX_ADVISORS_PER_CLASS } from "../lib/teacherImport";
 import { moveError, nameKey, type Move } from "../lib/schoolYear";
@@ -85,11 +87,12 @@ async function addRoster(from: number, t: Teacher, input: unknown) {
   const byName = new Map<string, string[]>();
   for (const [id, s] of known) byName.set(nameKey(s.firstName, s.lastName), [...(byName.get(nameKey(s.firstName, s.lastName)) ?? []), id]);
   const inFile = new Set(rows.map((r) => r.studentId));
+  const emailOf = new Map((await readDocs([...new Set(rows.flatMap((r) => (r.schoolEmail ? [`emailIndex/${r.schoolEmail}`] : [])))])).map((x) => [x.id, x]));
 
   const moves: Record<string, Move> = {};
   const entrants: Entrant[] = [];
   const renamed: { row: number; studentId: string; before: string; after: string }[] = [];
-  for (const r of rows) {
+  await pool(rows, 6, async (r) => {
     try {
       const c = classIdOf(r.gradeLevel, r.room);
       const s = known.get(r.studentId);
@@ -99,19 +102,19 @@ async function addRoster(from: number, t: Teacher, input: unknown) {
         const wrong = moveError(s.classId, m);
         if (wrong) throw new Error(wrong);
         moves[r.studentId] = m;
-        continue;
+        return;
       }
       // อยู่ในแผนแล้ว: ไฟล์รอบหลังจัดห้องใหม่ได้โดยไม่ต้องกรอกวันเกิดซ้ำ
       const had = already.get(r.studentId);
       if (had && !r.birthDate) {
         entrants.push({ ...had, ...(r.firstName && r.lastName ? { prefix: r.prefix, firstName: r.firstName, lastName: r.lastName } : {}), classId: c, number: r.number });
-        continue;
+        return;
       }
       const missing = missingInfo(r);
       if (missing) throw new Error(s ? `${missing} (ผู้ที่กลับเข้าเรียนต้องมีชื่อและวันเกิด)` : `ไม่พบรหัสนี้ในระบบ จึงเป็นนักเรียนใหม่ · ${missing}`);
       if (r.schoolEmail) {
-        const idx = await db.doc(`emailIndex/${r.schoolEmail}`).get();
-        if (idx.exists && !(idx.get("type") === "student" && idx.get("studentId") === r.studentId)) throw new Error("อีเมลโรงเรียนนี้ถูกใช้กับบัญชีอื่นแล้ว");
+        const idx = emailOf.get(r.schoolEmail);
+        if (idx?.exists && !(idx.get("type") === "student" && idx.get("studentId") === r.studentId)) throw new Error("อีเมลโรงเรียนนี้ถูกใช้กับบัญชีอื่นแล้ว");
       }
       entrants.push({
         studentId: r.studentId,
@@ -121,20 +124,21 @@ async function addRoster(from: number, t: Teacher, input: unknown) {
         classId: c,
         number: r.number,
         schoolEmail: r.schoolEmail || null,
-        birthDateHash: hashBirthDate(r.birthDate),
-        nationalIdHash: r.nationalId ? hashSecret(r.nationalId) : null,
+        birthDateHash: await hashBirthDate(r.birthDate),
+        nationalIdHash: r.nationalId ? await hashSecret(r.nationalId) : null,
         back: !!s,
         same: s ? null : await findSame((byName.get(nameKey(r.firstName, r.lastName)) ?? []).filter((id) => !inFile.has(id)), known, r.birthDate, r.nationalId),
       });
     } catch (e) {
       errors.push({ row: r.row, message: (e as Error).message });
     }
-  }
+  });
   const batch = db.batch();
   for (const e of entrants) batch.set(planRef(from).collection("entrants").doc(e.studentId), e);
   await editPlan(from, t, (p) => ({ moves: JSON.stringify({ ...movesOf(p), ...moves }) }));
   await batch.commit();
   errors.sort((a, b) => a.row - b.row);
+  renamed.sort((a, b) => a.row - b.row);
   return { moved: Object.keys(moves).length, entrants: entrants.filter((e) => !e.back).length, back: entrants.filter((e) => e.back).length, same: entrants.filter((e) => e.same).length, renamed, errors };
 }
 
@@ -144,7 +148,7 @@ async function findSame(ids: string[], known: Map<string, Pick<StudentDoc, "full
     const secret = await db.doc(`studentSecrets/${id}`).get();
     const birth = secret.get("birthDateHash") as string | undefined;
     const nid = secret.get("nationalIdHash") as string | undefined;
-    const sure = (!!birth && verifyBirthDate(birthDate, birth)) || (!!nid && !!nationalId && verifySecret(nationalId, nid));
+    const sure = (!!birth && (await verifyBirthDate(birthDate, birth))) || (!!nid && !!nationalId && (await verifySecret(nationalId, nid)));
     if (sure || !birth) return { id, name: known.get(id)!.fullName, classId: known.get(id)!.classId, sure };
   }
   return null;

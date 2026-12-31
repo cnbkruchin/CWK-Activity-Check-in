@@ -6,6 +6,8 @@ import { ALUMNI_DAYS, ctxOf, requireTeacher, type StudentDoc, type TeacherDoc } 
 import { clearSettingsCache, DEFAULT_SETTINGS, getSettings, mergeDeep, publicSettings, TEACHER_ROLES, type AppSettings, type Role } from "../lib/settings";
 import { bool, classIdOf, classLabel, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { hashBirthDate, hashSecret } from "../lib/birthdate";
+import { pool } from "../lib/pool";
+import { readDocs } from "../lib/read";
 import { parseStudentRows } from "../lib/studentImport";
 import { writeAudit } from "../lib/audit";
 import { studentUid, syncStudentClaims, syncTeacherClaims } from "../lib/claims";
@@ -30,26 +32,26 @@ async function isEmptyClass(cid: string): Promise<boolean> {
 
 /** นับจำนวนนักเรียนต่อห้องใหม่ สร้างเอกสารห้องถ้ายังไม่มี และลบห้องที่ว่างจริงออกจากรายการ */
 export async function recountClasses(classIds: string[]): Promise<void> {
-  for (const cid of [...new Set(classIds)]) {
+  await pool([...new Set(classIds)], 8, async (cid) => {
     const m = cid.match(/^m([1-6])-(\d{1,2})$/);
-    if (!m) continue;
+    if (!m) return;
     const count = (await db.collection("students").where("classId", "==", cid).where("status", "==", "active").count().get()).data().count;
     if (count === 0 && (await isEmptyClass(cid))) {
       await db.doc(`classes/${cid}`).delete();
-      continue;
+      return;
     }
     await db.doc(`classes/${cid}`).set(
       { classId: cid, gradeLevel: Number(m[1]), room: Number(m[2]), label: classLabel(cid), studentCount: count, updatedAt: FieldValue.serverTimestamp() },
       { merge: true },
     );
-  }
+  });
 }
 
 /** กลับเข้าเรียน: ข้อมูลใบหน้าถูกลบไปแล้วตอนออก จึงถามความยินยอมใหม่ (ไม่นับว่านักเรียนเป็นผู้ถอนความยินยอม) */
 export const RETURNED = { status: "active", consent: null, statusReason: "กลับเข้าเรียน", leftYear: FieldValue.delete(), accessUntil: FieldValue.delete() } as const;
 
 /** นำเข้านักเรียนจาก Excel (ฝั่ง client อ่านไฟล์แล้วส่งเป็นชุด ชุดละไม่เกิน 300 แถว) */
-export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1GiB" }), async (req) => {
+export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1GiB", cpu: 2 }), async (req) => {
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "admin");
   const d = obj(req.data);
@@ -64,18 +66,25 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
   let returned = 0;
   let nationalIds = 0;
   const classes = new Set<string>();
-  for (const r of rows) {
+  // อ่านข้อมูลเดิมของทุกแถวพร้อมกัน แล้วบันทึกครั้งละหลายคน
+  const emails = [...new Set(rows.flatMap((r) => (r.schoolEmail ? [r.schoolEmail] : [])))];
+  const [before, emailDocs] = await Promise.all([readDocs(rows.map((r) => `students/${r.studentId}`)), readDocs(emails.map((e) => `emailIndex/${e}`))]);
+  const prevOf = new Map(before.filter((x) => x.exists).map((x) => [x.id, x.data() as StudentDoc]));
+  /** เจ้าของอีเมลแต่ละรายการ ปรับตามแถวที่บันทึกไปแล้ว ("" = บัญชีครู) */
+  const emailOwner = new Map(emailDocs.filter((x) => x.exists).map((x) => [x.id, x.get("type") === "student" ? (x.get("studentId") as string) : ""]));
+  // ไฟล์ที่ย้ายอีเมลจากคนหนึ่งไปให้อีกคน ต้องบันทึกทีละแถวตามลำดับ ไม่ให้การลบกับการตั้งใหม่สลับกัน
+  const freed = new Set(rows.map((r) => ({ old: prevOf.get(r.studentId)?.schoolEmail, now: r.schoolEmail })).filter((x) => x.old && x.old !== x.now).map((x) => x.old));
+  await pool(rows, emails.some((e) => freed.has(e)) ? 1 : 8, async (r) => {
     try {
       const ref = db.doc(`students/${r.studentId}`);
-      const snap = await ref.get();
-      const prev = snap.exists ? (snap.data() as StudentDoc) : null;
+      const prev = prevOf.get(r.studentId) ?? null;
       const back = prev?.status === "graduated" || prev?.status === "transferred";
       if (back && !reactivate) throw new Error(`${prev.fullName} ${prev.status === "graduated" ? "จบการศึกษา" : "ย้ายออก"}ไปแล้ว ถ้ากลับเข้าเรียนให้ยืนยันก่อนนำเข้า`);
+      const dropped = prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail && prev.schoolEmail !== prev.personalEmail ? prev.schoolEmail : null;
       if (r.schoolEmail) {
-        const idx = await db.doc(`emailIndex/${r.schoolEmail}`).get();
-        if (idx.exists && !(idx.get("type") === "student" && idx.get("studentId") === r.studentId)) {
-          throw new Error("อีเมลโรงเรียนนี้ถูกใช้กับบัญชีอื่นแล้ว");
-        }
+        const owner = emailOwner.get(r.schoolEmail);
+        if (owner !== undefined && owner !== r.studentId) throw new Error("อีเมลโรงเรียนนี้ถูกใช้กับบัญชีอื่นแล้ว");
+        emailOwner.set(r.schoolEmail, r.studentId);
       }
       const classId = classIdOf(r.gradeLevel, r.room);
       const fullName = `${r.prefix}${r.firstName} ${r.lastName}`.trim();
@@ -98,15 +107,16 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
         Object.assign(doc, { personalEmail: null, boundDeviceId: null, faceStatus: "none", consent: null, status: "active", onTimeStreak: 0, createdAt: FieldValue.serverTimestamp() });
       }
       if (back) Object.assign(doc, RETURNED);
-      await db.runTransaction(async (tx) => {
-        tx.set(ref, doc, { merge: true });
-        const secrets: Record<string, unknown> = { birthDateHash: hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() };
-        if (r.nationalId) secrets.nationalIdHash = hashSecret(r.nationalId);
-        // merge: นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร จะไม่ลบเลขบัตรที่เคยนำเข้าไว้
-        tx.set(db.doc(`studentSecrets/${r.studentId}`), secrets, { merge: true });
-        if (prev?.schoolEmail && prev.schoolEmail !== r.schoolEmail && prev.schoolEmail !== prev.personalEmail) tx.delete(db.doc(`emailIndex/${prev.schoolEmail}`));
-        if (r.schoolEmail) tx.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
-      });
+      const secrets: Record<string, unknown> = { birthDateHash: await hashBirthDate(r.birthDate), updatedAt: FieldValue.serverTimestamp() };
+      if (r.nationalId) secrets.nationalIdHash = await hashSecret(r.nationalId);
+      const batch = db.batch();
+      batch.set(ref, doc, { merge: true });
+      // merge: นำเข้าซ้ำโดยไม่มีคอลัมน์เลขบัตร จะไม่ลบเลขบัตรที่เคยนำเข้าไว้
+      batch.set(db.doc(`studentSecrets/${r.studentId}`), secrets, { merge: true });
+      if (dropped) batch.delete(db.doc(`emailIndex/${dropped}`));
+      if (r.schoolEmail) batch.set(db.doc(`emailIndex/${r.schoolEmail}`), { type: "student", studentId: r.studentId });
+      await batch.commit();
+      if (dropped) emailOwner.delete(dropped);
       if (prev && (back || prev.classId !== classId)) {
         classes.add(prev.classId);
         if (back) returned++;
@@ -120,7 +130,8 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
     } catch (e) {
       errors.push({ row: r.row, message: (e as Error).message });
     }
-  }
+  });
+  errors.sort((a, b) => a.row - b.row);
   await recountClasses([...classes]);
   // กิจกรรมที่ยังไม่ปิดซึ่งเลือก "ทุกคน/ทั้งระดับชั้น/กลุ่ม" จะได้ห้องที่เพิ่งนำเข้าโดยอัตโนมัติ
   const activitiesSynced = await resyncActivityTargets();
@@ -136,9 +147,9 @@ export const importStudents = onCall(callOpts({ timeoutSeconds: 540, memory: "1G
 
 /** ปรับรายชื่อครูที่ปรึกษาบนเอกสารห้อง (ใช้แสดงผลให้นักเรียนและหน้าภาพรวม) จากข้อมูลครูจริง */
 export async function syncClassAdvisors(classIds: string[]): Promise<void> {
-  for (const cid of [...new Set(classIds)]) {
+  await pool([...new Set(classIds)], 8, async (cid) => {
     const m = cid.match(/^m([1-6])-(\d{1,2})$/);
-    if (!m) continue;
+    if (!m) return;
     const snap = await db.collection("teachers").where("homeroomClasses", "array-contains", cid).where("active", "==", true).get();
     const advisors = snap.docs
       .filter((d) => ((d.get("roles") as Role[] | undefined) ?? []).includes("homeroom"))
@@ -147,7 +158,7 @@ export async function syncClassAdvisors(classIds: string[]): Promise<void> {
     // ห้องที่ไม่มีนักเรียนและไม่เหลือครูที่ปรึกษา (เช่น เพิ่มห้องผิดแล้วเอาครูออก) ไม่ต้องแสดงในรายการ
     if (!advisors.length && (await isEmptyClass(cid))) {
       await db.doc(`classes/${cid}`).delete();
-      continue;
+      return;
     }
     await db.doc(`classes/${cid}`).set(
       {
@@ -161,7 +172,7 @@ export async function syncClassAdvisors(classIds: string[]): Promise<void> {
       },
       { merge: true },
     );
-  }
+  });
 }
 
 interface SaveTeacherInput {
@@ -308,7 +319,10 @@ export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (r
   const touched = new Set<string>();
   let created = 0;
   let updated = 0;
-  for (const [i, r] of (d.rows as Record<string, unknown>[]).entries()) {
+  const failed = (row: number, e: unknown) => void errors.push({ row, message: (e as Error).message });
+
+  // จับคู่ทุกแถวกับครูเดิมพร้อมกันก่อน แล้วจึงบันทึกครั้งละหลายคน
+  const found = await pool(d.rows as Record<string, unknown>[], 8, async (r, i) => {
     const rowNo = typeof r?.row === "number" ? r.row : i + 2;
     try {
       if (!r || typeof r !== "object") throw new Error("ข้อมูลแถวไม่ถูกต้อง");
@@ -320,6 +334,17 @@ export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (r
       if (idx.exists && idx.get("type") !== "teacher") throw new Error("อีเมลนี้เป็นบัญชีนักเรียน");
       const moved = idx.exists ? null : await formerOwner(p.email, p.name);
       const ref = idx.exists ? db.doc(`teachers/${idx.get("teacherId") as string}`) : moved?.ref ?? db.collection("teachers").doc();
+      return { rowNo, p, ref, moved: !!moved };
+    } catch (e) {
+      failed(rowNo, e);
+      return null;
+    }
+  });
+  const ready = found.filter((x) => x !== null);
+  // สองแถวเป็นครูคนเดียวกัน (อีเมลเดิมและอีเมลใหม่): บันทึกทีละแถวตามลำดับในไฟล์
+  const repeated = new Set(ready.map((x) => x.ref.id)).size < ready.length;
+  await pool(ready, repeated ? 1 : 5, async ({ rowNo, p, ref, moved }) => {
+    try {
       const prevSnap = await ref.get();
       const prev = prevSnap.exists ? (prevSnap.data() as TeacherDoc) : null;
       const { roles, homeroomClasses } = mergeTeacherRow(p, prev);
@@ -342,9 +367,10 @@ export const importTeachers = onCall(callOpts({ timeoutSeconds: 300 }), async (r
       if (prev) updated++;
       else created++;
     } catch (e) {
-      errors.push({ row: rowNo, message: (e as Error).message });
+      failed(rowNo, e);
     }
-  }
+  });
+  errors.sort((x, y) => x.row - y.row);
   await syncClassAdvisors([...touched]);
   await writeAudit({ actorUid: ctx.uid, actorName: admin.data.name, action: "import_teachers", target: "teachers", after: { created, updated, errors: errors.length } });
   return { created, updated, errors };
@@ -411,13 +437,15 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
   const classes = new Set<string>();
   const year = await currentYear();
   const accessUntil = Timestamp.fromMillis(Date.now() + ALUMNI_DAYS * 86_400_000);
-  let changed = 0;
-  for (const sid of studentIds) {
-    const ref = db.doc(`students/${sid}`);
-    const snap = await ref.get();
-    if (!snap.exists) continue;
-    const s = snap.data() as StudentDoc;
+  const found = (await readDocs([...new Set(studentIds)].map((x) => `students/${x}`))).filter((x) => x.exists);
+  // ตรวจให้ครบทุกคนก่อน จึงเริ่มเปลี่ยน (ไม่ค้างครึ่งทาง)
+  for (const x of found) {
+    const s = x.data() as StudentDoc;
     if (!s.classId && status !== s.status) fail("failed-precondition", `${s.fullName} ออกจากห้องเรียนไปแล้วตอนขึ้นปีการศึกษาใหม่ ถ้ากลับเข้าเรียนให้นำเข้าด้วยไฟล์ Excel พร้อมระบุห้องใหม่`);
+  }
+  await pool(found, 10, async (snap) => {
+    const { ref, id: sid } = snap;
+    const s = snap.data() as StudentDoc;
     classes.add(s.classId);
     const patch: Record<string, unknown> = { status, statusReason: reason, statusAt: FieldValue.serverTimestamp() };
     if (status === "graduated" || status === "transferred") {
@@ -435,8 +463,8 @@ export const setStudentStatus = onCall(callOpts({ timeoutSeconds: 300 }), async 
       await auth.revokeRefreshTokens(studentUid(sid)).catch(() => undefined);
     }
     await ref.update(patch);
-    changed++;
-  }
+  });
+  const changed = found.length;
   await recountClasses([...classes]);
   await writeAudit({ actorUid: ctx.uid, actorName: t.data.name, action: "set_student_status", target: "students", reason, after: { status, studentIds } });
   return { ok: true, changed };

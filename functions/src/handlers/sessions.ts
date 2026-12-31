@@ -9,6 +9,7 @@ import { bool, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { sendToHomeroom, sendToUids } from "../lib/notify";
 import { studentUid } from "../lib/claims";
+import { isWarmUp, warmUp } from "../lib/warm";
 
 /** ผูกเครื่องกับนักเรียน และบันทึกดัชนีเครื่อง → นักเรียน เพื่อติดธงเมื่อใช้เครื่องเดียวกับหลายรหัส */
 async function bindDevice(studentId: string, deviceId: string): Promise<{ shared: boolean }> {
@@ -40,6 +41,7 @@ const ALUMNI_DEVICES = 3;
  * (iPad ส่วนกลางไม่นับรวม)
  */
 export const registerSession = onCall(callOpts(), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
   if (ctx.kioskId) return { ok: true, kiosk: true };
   const d = obj(req.data);
@@ -47,11 +49,10 @@ export const registerSession = onCall(callOpts(), async (req) => {
   const sessionId = str(d.sessionId, "รหัสเซสชัน", { pattern: RE.uuid });
   const label = str(d.label, "ชื่อเครื่อง", { max: 80, optional: true }) || "อุปกรณ์ไม่ทราบชื่อ";
   const platform = str(d.platform, "แพลตฟอร์ม", { max: 40, optional: true });
-  const settings = await getSettings();
   let max: number;
   let isStudent = false;
 
-  const s = ctx.sid ? await requireStudent(ctx, { alumni: true }) : null;
+  const [settings, s, t] = await Promise.all([getSettings(), ctx.sid ? requireStudent(ctx, { alumni: true }) : null, ctx.sid ? null : requireTeacher(ctx)]);
   if (s && isAlumni(s.data)) {
     max = ALUMNI_DEVICES;
   } else if (s) {
@@ -81,8 +82,7 @@ export const registerSession = onCall(callOpts(), async (req) => {
     }
     max = maxDevicesFor(["student"], settings);
   } else {
-    const t = await requireTeacher(ctx);
-    max = maxDevicesFor(t.roles, settings, t.data.maxDevices);
+    max = maxDevicesFor(t!.roles, settings, t!.data.maxDevices);
   }
 
   const now = Date.now();

@@ -5,8 +5,7 @@ import type { AttendanceDoc } from "./attendance";
 import type { AppSettings } from "./settings";
 import { hoursAfterEdit, pointsAfterEdit } from "./activityEdit";
 import { finalizeActivity } from "./finalize";
-import { recomputeResults } from "./results";
-import { rebuildDaySummary, rebuildSemesterSummary } from "./summaries";
+import { rebuildDaySummary, recomputeSemester } from "./summaries";
 import { dateKey } from "./time";
 
 type Edited = Pick<ActivityDoc, "name" | "semesterId" | "hours" | "points">;
@@ -126,15 +125,13 @@ export async function refreshAfterEdit(id: string, prev: ActivityDoc): Promise<v
   if (a.status === "closed") {
     await finalizeActivity(id, "refresh");
   } else {
-    await recomputeResults(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents });
-    await rebuildSemesterSummary(a.semesterId);
+    await recomputeSemester(a.semesterId, { classIds: a.targets, studentIds: a.targetStudents });
   }
   const moved = prev.semesterId !== a.semesterId;
   const classIds = (prev.targets ?? []).filter((c) => moved || !a.targets.includes(c));
   const studentIds = (prev.targetStudents ?? []).filter((s) => moved || !a.targetStudents.includes(s));
   if (classIds.length || studentIds.length) {
-    await recomputeResults(prev.semesterId, { classIds, studentIds });
-    await rebuildSemesterSummary(prev.semesterId);
+    await recomputeSemester(prev.semesterId, { classIds, studentIds });
   }
   for (const key of new Set([prev, a].map((x) => dateKey(x.start.toMillis())))) await rebuildDaySummary(key);
 }

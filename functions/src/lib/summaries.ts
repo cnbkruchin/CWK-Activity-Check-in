@@ -1,6 +1,8 @@
+import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
-import type { SemesterDoc } from "./results";
+import { recomputeWithAll, type recomputeResults, type ResultRow, type SemesterDoc } from "./results";
+import { ahead, pool } from "./pool";
 import { classLabel } from "./validate";
 import { dateKey, dayRange, round2, weekKey } from "./time";
 import { rebuildAwardScores } from "./awardScores";
@@ -28,15 +30,16 @@ export async function classCounts(year: number | null = null): Promise<Record<st
   return out;
 }
 
-/** สรุปการเข้าร่วมรายห้องของกิจกรรม 1 กิจกรรม */
+/** สรุปการเข้าร่วมรายห้องของกิจกรรม 1 กิจกรรม · known = รายการเช็กอินที่อ่านไว้แล้ว */
 export async function activityPerClass(
   id: string,
   a: Pick<ActivityDoc, "targets" | "targetStudents">,
   counts: Record<string, { count: number }>,
+  known?: QueryDocumentSnapshot[],
 ): Promise<Record<string, ClassCell>> {
   const per: Record<string, ClassCell> = {};
   for (const c of a.targets ?? []) per[c] = { e: counts[c]?.count ?? 0, a: 0, o: 0, c: 0 };
-  const att = await db.collection(`activities/${id}/attendance`).get();
+  const att = known ?? (await db.collection(`activities/${id}/attendance`).select("classId", "checkInAt", "onTime", "hoursEarned").get()).docs;
   att.forEach((d) => {
     const cid = d.get("classId") as string;
     const cell = (per[cid] ??= { e: 0, a: 0, o: 0, c: 0 });
@@ -51,22 +54,24 @@ export async function activityPerClass(
 /**
  * สร้างสรุปภาคเรียน summaries/sem_{semesterId} ให้ Dashboard อ่าน (ไม่ต้องอ่านการเช็กอินทีละแถว) พร้อมคะแนนห้องและผู้มีผลงานดีเด่น
  */
-export async function rebuildSemesterSummary(semesterId: string): Promise<void> {
+export async function rebuildSemesterSummary(semesterId: string, known?: ResultRow[]): Promise<void> {
+  const actQuery = ahead(db.collection("activities").where("semesterId", "==", semesterId).get());
+  const resultQuery = known ? null : ahead(db.collection("results").where("semesterId", "==", semesterId).get());
   const semSnap = await db.doc(`semesters/${semesterId}`).get();
   if (!semSnap.exists) return;
   const sem = semSnap.data() as SemesterDoc;
   const counts = await classCounts(sem.frozen ? sem.year : null);
   const now = Date.now();
 
-  const results = await db.collection("results").where("semesterId", "==", semesterId).get();
+  const results = known ?? (await resultQuery!).docs.map((d) => d.data() as ResultRow);
   const totals: Record<string, number> = { students: 0, pass: 0, pass_remedial: 0, at_risk: 0, fail: 0, in_progress: 0 };
   const byGrade: Record<string, Record<string, number>> = {};
   const byClass: Record<string, Record<string, number | string>> = {};
   let pointsTotal = 0;
-  results.forEach((d) => {
-    const st = d.get("status") as string;
-    const g = String(d.get("gradeLevel"));
-    const c = d.get("classId") as string;
+  results.forEach((r) => {
+    const st = r.status as string;
+    const g = String(r.gradeLevel);
+    const c = r.classId as string;
     totals.students++;
     totals[st] = (totals[st] ?? 0) + 1;
     const gr = (byGrade[g] ??= { students: 0, pass: 0, pass_remedial: 0, at_risk: 0, fail: 0, in_progress: 0 });
@@ -75,26 +80,28 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
     const cl = (byClass[c] ??= { label: classLabel(c), grade: Number(g), students: 0, pass: 0, pass_remedial: 0, at_risk: 0, fail: 0, in_progress: 0, expected: 0, attended: 0, onTime: 0, points: 0 });
     (cl.students as number)++;
     cl[st] = ((cl[st] as number) ?? 0) + 1;
-    const pts = (d.get("points") as number) ?? 0;
+    const pts = (r.points as number) ?? 0;
     cl.points = (cl.points as number) + pts;
     pointsTotal += pts;
   });
 
-  const acts = await db.collection("activities").where("semesterId", "==", semesterId).get();
+  // นับเฉพาะกิจกรรมที่ปิดแล้วหรือจบเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ทำให้อัตราเข้าร่วมของภาคเรียนลดลงชั่วคราว)
+  const ended = (await actQuery).docs.filter((doc) => {
+    const a = doc.data() as ActivityDoc;
+    return a.status === "closed" || (a.status === "published" && a.end.toMillis() <= now);
+  });
+  const cells = await pool(ended, 10, async (doc) => {
+    const a = doc.data() as ActivityDoc;
+    return a.status === "closed" && a.actual?.perClass ? (a.actual.perClass as Record<string, ClassCell>) : activityPerClass(doc.id, a, counts);
+  });
   const activities: Record<string, unknown>[] = [];
   const held: Parameters<typeof rebuildAwardScores>[3] = [];
   let expected = 0;
   let attended = 0;
   let onTime = 0;
-  for (const doc of acts.docs) {
+  for (const [i, doc] of ended.entries()) {
     const a = doc.data() as ActivityDoc;
-    if (a.status !== "published" && a.status !== "closed") continue;
-    // นับเฉพาะกิจกรรมที่ปิดแล้วหรือจบเวลาแล้ว (กิจกรรมที่กำลังดำเนินอยู่ทำให้อัตราเข้าร่วมของภาคเรียนลดลงชั่วคราว)
-    if (a.status !== "closed" && a.end.toMillis() > now) continue;
-    const per =
-      a.status === "closed" && a.actual?.perClass
-        ? (a.actual.perClass as Record<string, ClassCell>)
-        : await activityPerClass(doc.id, a, counts);
+    const per = cells[i];
     let e = 0, at = 0, o = 0, c = 0;
     for (const [cid, cell] of Object.entries(per)) {
       e += cell.e; at += cell.a; o += cell.o; c += cell.c;
@@ -142,21 +149,27 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
   if (!sem.frozen && (await moduleOn("contest"))) await rebuildAwardScores(semesterId, sem, results, held);
 }
 
+/** คำนวณผลใหม่แล้วสรุปทั้งภาคเรียนต่อทันที โดยใช้ผลที่เพิ่งคำนวณ ไม่อ่านซ้ำ */
+export async function recomputeSemester(semesterId: string, opts: Parameters<typeof recomputeWithAll>[1] = {}): Promise<Awaited<ReturnType<typeof recomputeResults>>> {
+  const { all, ...res } = await recomputeWithAll(semesterId, opts);
+  await rebuildSemesterSummary(semesterId, all);
+  return res;
+}
+
 /** สรุปกิจกรรมประจำวัน summaries/day_{YYYY-MM-DD} */
 export async function rebuildDaySummary(key: string = dateKey(Date.now())): Promise<Record<string, unknown>> {
   const { start, end } = dayRange(key);
-  const counts = await classCounts();
-  const snap = await db
-    .collection("activities")
-    .where("start", ">=", new Date(start))
-    .where("start", "<", new Date(end))
-    .get();
+  const [counts, snap] = await Promise.all([
+    classCounts(),
+    db.collection("activities").where("start", ">=", new Date(start)).where("start", "<", new Date(end)).get(),
+  ]);
+  const shown = snap.docs.filter((d) => ["published", "closed"].includes(d.get("status") as string));
+  const cells = await pool(shown, 10, (d) => activityPerClass(d.id, d.data() as ActivityDoc, counts));
   const list: Record<string, unknown>[] = [];
   let e = 0, at = 0, o = 0, c = 0;
-  for (const d of snap.docs) {
+  for (const [i, d] of shown.entries()) {
     const a = d.data() as ActivityDoc;
-    if (a.status !== "published" && a.status !== "closed") continue;
-    const per = await activityPerClass(d.id, a, counts);
+    const per = cells[i];
     const t = Object.values(per).reduce((acc, x) => ({ e: acc.e + x.e, a: acc.a + x.a, o: acc.o + x.o, c: acc.c + x.c }), { e: 0, a: 0, o: 0, c: 0 });
     e += t.e; at += t.a; o += t.o; c += t.c;
     list.push({

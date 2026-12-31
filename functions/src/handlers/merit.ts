@@ -7,7 +7,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireStudent, requireTeacher } from "../lib/ctx";
 import { num, obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
-import { isActivityOwner, loadActivity, requireActivityManager, type ActivityDoc } from "../lib/activity";
+import { isActivityOwner, loadActivity, loadManaged, type ActivityDoc } from "../lib/activity";
 import { ledgerId, revokeRow, type AttendanceDoc } from "../lib/attendance";
 import { MAX_STARS, MIN_RATERS } from "../lib/awards";
 import { MERIT_POINTS, MERIT_TYPES, meritLimit, RATE_DAYS, type MeritType } from "../lib/merits";
@@ -30,8 +30,7 @@ export const giveMerit = onCall(callOpts(), async (req) => {
   const studentIds = strArr(d.studentIds, "นักเรียน", { min: 1, max: 100, pattern: RE.studentId });
   const type = oneOf(d.type, Object.keys(MERIT_TYPES) as MeritType[], "เรื่องที่ทำความดี");
   const note = str(d.note, "รายละเอียด", { optional: true, max: 200 });
-  const a = await loadActivity(id);
-  const t = await requireActivityManager(ctx, a);
+  const { a, t } = await loadManaged(ctx, id);
   if (a.status !== "published" && a.status !== "closed") fail("failed-precondition", "บันทึกได้เฉพาะกิจกรรมที่จัดแล้วหรือกำลังจัด");
   await requireOpenSemester(a);
 
@@ -82,8 +81,7 @@ export const removeMerit = onCall(callOpts(), async (req) => {
   const id = activityArg(d);
   const studentId = str(d.studentId, "รหัสนักเรียน", { pattern: RE.studentId });
   const reason = str(d.reason, "เหตุผล", { min: 3, max: 300 });
-  const a = await loadActivity(id);
-  const t = await requireActivityManager(ctx, a);
+  const { a, t } = await loadManaged(ctx, id);
   await requireOpenSemester(a);
   const att = db.doc(`activities/${id}/attendance/${studentId}`);
   const [entry, rec] = await db.getAll(db.doc(`pointsLedger/${ledgerId(id, studentId, "merit")}`), att);

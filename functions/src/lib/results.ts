@@ -1,11 +1,14 @@
-import type { DocumentSnapshot } from "firebase-admin/firestore";
+import type { DocumentSnapshot, Timestamp } from "firebase-admin/firestore";
 import { db, FieldValue } from "./firebase";
 import { fail } from "./errors";
-import { getSettings } from "./settings";
+import { getSettings, type AppSettings } from "./settings";
 import type { StudentDoc } from "./ctx";
-import { activityEnded, timesOf, type ActivityDoc } from "./activity";
+import { activityEnded, isTargeted, timesOf, type ActivityDoc } from "./activity";
 import { evaluateStudent, statusLabel, type EvalActivity, type EvalActivityRow, type EvalAttendance, type HoursRule } from "./evaluation";
 import { evaluateShare } from "./shareHours";
+import { ahead, chunks, pool } from "./pool";
+import { readDocs, readIn } from "./read";
+import { sameContent } from "./same";
 import { classLabel } from "./validate";
 import { classInYear, yearKey } from "./schoolYear";
 import { round2 } from "./time";
@@ -39,7 +42,7 @@ export async function loadSemester(id: string): Promise<SemesterDoc> {
   return snap.data() as SemesterDoc;
 }
 
-/** นักเรียนที่จะคำนวณผล · year = ปีการศึกษาที่ผ่านไปแล้ว ใช้ห้องของปีนั้น และรวมคนที่จบไปแล้ว */
+/** นักเรียนที่จะคำนวณผล · year = ปีการศึกษาที่ผ่านไปแล้ว ใช้ห้องของปีนั้น และรวมคนที่จบหรือย้ายออกไปแล้ว */
 async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }, year: number | null): Promise<Map<string, StudentDoc>> {
   const out = new Map<string, StudentDoc>();
   const add = (d: DocumentSnapshot) => {
@@ -50,20 +53,73 @@ async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }
     else if (year === null && s.status === "active") out.set(d.id, s);
   };
   const classField = year === null ? "classId" : `classHistory.${yearKey(year)}.classId`;
+  const fields = ["fullName", "classId", "gradeLevel", "number", "status", ...(year === null ? [] : ["classHistory"])];
+  const all = db.collection("students").select(...fields);
   if (!opts.classIds && !opts.studentIds) {
-    const all = db.collection("students");
     (await (year === null ? all.where("status", "==", "active") : all.where(classField, ">", "")).get()).forEach(add);
     return out;
   }
-  const classIds = opts.classIds ?? [];
-  for (let i = 0; i < classIds.length; i += 30) {
-    (await db.collection("students").where(classField, "in", classIds.slice(i, i + 30)).get()).forEach(add);
-  }
-  const ids = (opts.studentIds ?? []).filter((x) => !out.has(x));
-  for (let i = 0; i < ids.length; i += 100) {
-    (await db.getAll(...ids.slice(i, i + 100).map((x) => db.doc(`students/${x}`)))).forEach(add);
+  (await readIn(all, classField, opts.classIds ?? [])).forEach(add);
+  (await readDocs((opts.studentIds ?? []).filter((x) => !out.has(x)).map((x) => `students/${x}`), fields)).forEach(add);
+  return out;
+}
+
+const msOf = (v: unknown): number | null => (v as Timestamp | null | undefined)?.toMillis() ?? null;
+/** ช่องของการเข้าร่วมที่ใช้คิดผล (ไม่ดึงช่องอื่นมาด้วย ข้อมูลที่ส่งข้ามเครือข่ายจึงเล็กลง) */
+const ATTENDANCE_FIELDS = ["checkInAt", "checkOutAt", "hoursEarned", "presencePercent", "onTime", "ratedAt", "flags"];
+/** นักเรียนเกินจำนวนนี้ อ่านทั้งชุดข้อมูลเร็วกว่าอ่านรายคน */
+const FEW = 60;
+
+/** การเข้าร่วมของนักเรียนที่ต้องคิดผล อ่านทุกกิจกรรมพร้อมกัน และข้ามกิจกรรมที่ไม่มีใครในกลุ่มนี้ต้องเข้า */
+async function loadAttendance(activities: (ActivityDoc & { id: string })[], students: Map<string, StudentDoc>, settings: AppSettings): Promise<Map<string, Record<string, EvalAttendance>>> {
+  const out = new Map<string, Record<string, EvalAttendance>>();
+  await pool(activities, 10, async (a) => {
+    const who = [...students].filter(([sid, s]) => isTargeted(a, sid, s)).map(([sid]) => sid);
+    if (!who.length) return;
+    const { checkOutOpen } = timesOf(a, settings);
+    const col = db.collection(`activities/${a.id}/attendance`);
+    const docs = who.length > FEW ? (await col.select(...ATTENDANCE_FIELDS).get()).docs : await readDocs(who.map((x) => `${col.path}/${x}`), ATTENDANCE_FIELDS);
+    for (const d of docs) {
+      if (!d.exists) continue;
+      const checkOutAt = msOf(d.get("checkOutAt"));
+      const presence = (d.get("presencePercent") as number | null | undefined) ?? null;
+      const onTime = d.get("onTime") === true;
+      const rec = out.get(d.id) ?? {};
+      rec[a.id] = {
+        checkInAt: msOf(d.get("checkInAt")),
+        checkOutAt,
+        hoursEarned: (d.get("hoursEarned") as number | undefined) ?? 0,
+        presencePercent: presence,
+        // มาในช่วงตรงเวลาแล้วอยู่จนเช็กเอาต์ ถือว่าครบ แม้เข้าหลังเวลาเริ่มไม่กี่นาที
+        full: presence === null || presence >= 100 || (onTime && checkOutAt !== null && checkOutAt >= checkOutOpen),
+        onTime,
+        rated: !!d.get("ratedAt"),
+        flags: (d.get("flags") as string[] | undefined) ?? [],
+      };
+      out.set(d.id, rec);
+    }
+  });
+  return out;
+}
+
+/** คะแนนรวมของนักเรียนแต่ละคนในภาคเรียน */
+async function loadPoints(semesterId: string, ids: string[]): Promise<Map<string, number>> {
+  const q = db.collection("pointsLedger").where("semesterId", "==", semesterId).select("studentId", "points");
+  const docs = ids.length > FEW ? (await q.get()).docs : await readIn(q, "studentId", ids);
+  const out = new Map<string, number>();
+  for (const d of docs) {
+    const sid = d.get("studentId") as string;
+    out.set(sid, (out.get(sid) ?? 0) + ((d.get("points") as number | undefined) ?? 0));
   }
   return out;
+}
+
+export type ResultRow = Record<string, unknown>;
+type RecomputeOpts = { classIds?: string[]; studentIds?: string[]; finalize?: boolean; activityId?: string };
+interface Recomputed {
+  count: number;
+  byStatus: Record<string, number>;
+  rows?: ActivityRows;
 }
 
 /**
@@ -71,100 +127,66 @@ async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }
  * ไม่ระบุ classIds/studentIds = ประมวลผลทั้งโรงเรียน
  * activityId = ขอผลรายคนของกิจกรรมนี้กลับไปด้วย (ใช้แจ้งนักเรียนเมื่อปิดกิจกรรม)
  */
-export async function recomputeResults(
-  semesterId: string,
-  opts: { classIds?: string[]; studentIds?: string[]; finalize?: boolean; activityId?: string } = {},
-): Promise<{ count: number; byStatus: Record<string, number>; rows?: ActivityRows }> {
-  const settings = await getSettings();
-  const sem = await loadSemester(semesterId);
+export async function recomputeResults(semesterId: string, opts: RecomputeOpts = {}): Promise<Recomputed> {
+  const { count, byStatus, rows } = await recompute(semesterId, opts, false);
+  return { count, byStatus, ...(rows ? { rows } : {}) };
+}
+
+/**
+ * คำนวณแบบเดียวกับ recomputeResults และคืนผลของทุกคนในภาคเรียน เพื่อสรุปต่อโดยไม่ต้องอ่านซ้ำ
+ * ผลที่เหมือนเดิมทุกช่องไม่ถูกเขียนซ้ำ (การปิดกิจกรรมของบางห้องและรอบกลางคืนส่วนใหญ่ผลไม่เปลี่ยน)
+ */
+export async function recomputeWithAll(semesterId: string, opts: RecomputeOpts = {}): Promise<Recomputed & { all: ResultRow[] }> {
+  const r = await recompute(semesterId, opts, true);
+  return { ...r, all: r.all ?? [] };
+}
+
+async function recompute(semesterId: string, opts: RecomputeOpts, wantAll: boolean): Promise<Recomputed & { all?: ResultRow[] }> {
+  const activityQuery = ahead(db.collection("activities").where("semesterId", "==", semesterId).get());
+  const leaveQuery = ahead(db.collection("leaves").where("semesterId", "==", semesterId).where("status", "==", "approved").select("studentId", "activityId").get());
+  const storedQuery = wantAll ? ahead(db.collection("results").where("semesterId", "==", semesterId).get()) : null;
+  const [settings, sem] = await Promise.all([getSettings(), loadSemester(semesterId)]);
   const finalized = opts.finalize || sem.status === "closed"; // ประมวลผลซ้ำหลังปิดภาคเรียนแล้ว ยังเป็นผลปลายภาค
   const rule = hoursRuleOf(sem);
   const rows: ActivityRows | undefined = opts.activityId && rule === "share" ? new Map() : undefined;
   const now = Date.now();
   const students = await loadStudents(opts, sem.frozen ? sem.year : null);
+  const stored = new Map((await storedQuery)?.docs.map((d) => [d.id, d.data() as ResultRow]));
+  const allRows = () => [...stored].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, r]) => r); // ลำดับเดียวกับที่อ่านจากฐานข้อมูล
   const byStatus: Record<string, number> = {};
-  if (students.size === 0) return { count: 0, byStatus };
+  if (students.size === 0) return { count: 0, byStatus, all: allRows() };
 
-  const actSnap = await db.collection("activities").where("semesterId", "==", semesterId).get();
-  const activities = actSnap.docs
+  const activities = (await activityQuery).docs
     .map((d) => ({ id: d.id, ...(d.data() as ActivityDoc) }))
     .filter((a) => a.status === "published" || a.status === "closed")
     .sort((x, y) => x.start.toMillis() - y.start.toMillis());
-
-  // การเข้าร่วม: อ่านทั้ง subcollection ถ้านักเรียนจำนวนมาก, รายคนถ้าน้อย
-  const attendance = new Map<string, Record<string, EvalAttendance>>();
-  const ids = [...students.keys()];
-  for (const a of activities) {
-    const times = timesOf(a, settings);
-    const put = (d: DocumentSnapshot) => {
-      if (!d.exists) return;
-      const v = d.data() as Record<string, unknown>;
-      const rec = attendance.get(d.id) ?? {};
-      const checkOutAt = (v.checkOutAt as { toMillis(): number } | null)?.toMillis() ?? null;
-      const presence = (v.presencePercent as number | null | undefined) ?? null;
-      rec[a.id] = {
-        checkInAt: (v.checkInAt as { toMillis(): number } | null)?.toMillis() ?? null,
-        checkOutAt,
-        hoursEarned: (v.hoursEarned as number) ?? 0,
-        presencePercent: presence,
-        // มาในช่วงตรงเวลาแล้วอยู่จนเช็กเอาต์ ถือว่าครบ แม้เข้าหลังเวลาเริ่มไม่กี่นาที
-        full: presence === null || presence >= 100 || (v.onTime === true && checkOutAt !== null && checkOutAt >= times.checkOutOpen),
-        onTime: v.onTime === true,
-        rated: !!v.ratedAt,
-        flags: (v.flags as string[]) ?? [],
-      };
-      attendance.set(d.id, rec);
-    };
-    if (ids.length > 60) {
-      (await db.collection(`activities/${a.id}/attendance`).get()).forEach(put);
-    } else {
-      (await db.getAll(...ids.map((x) => db.doc(`activities/${a.id}/attendance/${x}`)))).forEach(put);
-    }
-  }
-
+  const [attendance, points, leaveSnap] = await Promise.all([loadAttendance(activities, students, settings), loadPoints(semesterId, [...students.keys()]), leaveQuery]);
   const leaves = new Map<string, Set<string>>();
-  const leaveSnap = await db.collection("leaves").where("semesterId", "==", semesterId).where("status", "==", "approved").get();
   leaveSnap.forEach((d) => {
     const sid = d.get("studentId") as string;
-    if (!students.has(sid)) return;
-    const set = leaves.get(sid) ?? new Set<string>();
-    set.add(d.get("activityId") as string);
-    leaves.set(sid, set);
+    if (students.has(sid)) leaves.set(sid, (leaves.get(sid) ?? new Set<string>()).add(d.get("activityId") as string));
   });
 
-  const points = new Map<string, number>();
-  if (ids.length > 60) {
-    (await db.collection("pointsLedger").where("semesterId", "==", semesterId).get()).forEach((d) => {
-      const sid = d.get("studentId") as string;
-      points.set(sid, (points.get(sid) ?? 0) + ((d.get("points") as number) ?? 0));
-    });
-  } else {
-    for (const sid of ids) {
-      const s = await db.collection("pointsLedger").where("semesterId", "==", semesterId).where("studentId", "==", sid).get();
-      points.set(sid, s.docs.reduce((acc, d) => acc + ((d.get("points") as number) ?? 0), 0));
-    }
-  }
-
-  let batch = db.batch();
-  let n = 0;
+  const plan = activities.map((a) => ({
+    a,
+    row: {
+      id: a.id,
+      name: a.name,
+      start: a.start.toMillis(),
+      hours: a.hours,
+      isRemedial: !!a.isRemedial,
+      counts: a.countsHours !== false,
+      remedialFor: a.remedialFor ?? null,
+      ended: activityEnded(a, settings, now),
+    } satisfies EvalActivity,
+  }));
+  const writes: [string, ResultRow][] = [];
   for (const [sid, s] of students) {
-    const mine: EvalActivity[] = activities
-      .filter((a) => (a.targets ?? []).includes(s.classId) || (a.targetStudents ?? []).includes(sid))
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        start: a.start.toMillis(),
-        hours: a.hours,
-        isRemedial: !!a.isRemedial,
-        counts: a.countsHours !== false,
-        remedialFor: a.remedialFor ?? null,
-        ended: activityEnded(a, settings, now),
-      }));
     const r = (rule === "share" ? evaluateShare : evaluateStudent)({
       requiredHours: sem.requiredHours[String(s.gradeLevel)] ?? settings.hoursByGrade[String(s.gradeLevel)] ?? 3,
       passPercent: sem.passPercent ?? settings.passPercent,
       riskMarginHours: sem.riskMarginHours ?? settings.riskMarginHours,
-      activities: mine,
+      activities: plan.filter((x) => isTargeted(x.a, sid, s)).map((x) => x.row),
       attendance: attendance.get(sid) ?? {},
       approvedLeaves: leaves.get(sid) ?? new Set(),
       finalized,
@@ -172,7 +194,8 @@ export async function recomputeResults(
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
     const row = rows && r.activities.find((x) => x.id === opts.activityId);
     if (row) rows.set(sid, { row, original: row.remedialFor ? r.activities.find((x) => x.id === row.remedialFor) : undefined });
-    batch.set(db.doc(`results/${semesterId}_${sid}`), {
+    const id = `${semesterId}_${sid}`;
+    const next: ResultRow = {
       ...r,
       statusLabel: statusLabel(r, finalized),
       semesterId,
@@ -184,15 +207,17 @@ export async function recomputeResults(
       number: s.number,
       points: round2(points.get(sid) ?? 0),
       finalized,
-      computedAt: FieldValue.serverTimestamp(),
-    });
-    if (++n % 400 === 0) {
-      await batch.commit();
-      batch = db.batch();
-    }
+    };
+    const old = stored.get(id);
+    if (!old || !sameContent({ ...old, computedAt: null }, { ...next, computedAt: null })) writes.push([id, next]);
+    if (wantAll) stored.set(id, next);
   }
-  await batch.commit();
-  return { count: n, byStatus, ...(rows ? { rows } : {}) };
+  await pool(chunks(writes, 400), 4, async (part) => {
+    const batch = db.batch();
+    for (const [id, next] of part) batch.set(db.doc(`results/${id}`), { ...next, computedAt: FieldValue.serverTimestamp() });
+    await batch.commit();
+  });
+  return { count: students.size, byStatus, rows, all: allRows() };
 }
 
 /** ปีของภาคเรียนที่ขึ้นปีการศึกษาใหม่ไปแล้ว (null = ปีปัจจุบัน) */

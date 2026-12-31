@@ -96,10 +96,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { collection, collectionGroup, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { collection, collectionGroup, doc, getDoc, getDocFromCache, getDocs, getDocsFromCache, limit, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import { state } from "../../lib/state";
-import { activeSemester } from "../../lib/semester";
+import { activeSemester, savedSemester } from "../../lib/semester";
 import { activityResult, awardedHours, isShare, requiredHours, stateOfAttendance, statusText, trainingText } from "../../lib/hours";
 import { STATUS_CLASS } from "../../lib/labels";
 import { fmtNum, serverNow, thaiDateShort, thaiTime, thaiWeekday, toMs } from "../../lib/time";
@@ -193,29 +193,58 @@ function outcome(a) {
   return row ? activityResult(row) : activityResult({ state: stateOfAttendance(att[a.id]), presence: att[a.id]?.presencePercent, remedial: a.isRemedial }, { old: true });
 }
 
-async function loadResult(sid) {
-  semester.value = await activeSemester();
-  if (!semester.value) return;
-  const r = await getDoc(doc(db, `results/${semester.value.id}_${sid}`));
-  result.value = r.exists() ? r.data() : null;
+const SERVER = { list: getDocs, one: getDoc, semester: activeSemester };
+/** ข้อมูลที่เครื่องนี้จำไว้จากครั้งก่อน */
+const DEVICE = { list: getDocsFromCache, one: getDocFromCache, semester: savedSemester };
+
+async function readResult(sid, from) {
+  const sem = await from.semester();
+  if (!sem) return { sem: null, result: null };
+  const r = await from.one(doc(db, `results/${sem.id}_${sid}`)).catch(() => null);
+  return { sem, result: r ? (r.exists() ? r.data() : null) : undefined };
 }
 
 /** อ่านทุกส่วนพร้อมกัน · การเข้าร่วมอ่านครั้งเดียวทุกกิจกรรมแทนการอ่านทีละกิจกรรม */
-async function load() {
-  const sid = state.claims.sid;
-  const classId = state.claims.classId;
+async function readAll(from) {
+  const { sid, classId } = state.claims;
   const shown = where("status", "in", ["published", "closed"]);
-  const [byClass, byStudent, mine] = await Promise.all([
-    getDocs(query(collection(db, "activities"), where("targets", "array-contains", classId), shown, orderBy("start", "desc"), limit(40))).catch(() => null),
-    getDocs(query(collection(db, "activities"), where("targetStudents", "array-contains", sid), shown, orderBy("start", "desc"), limit(20))).catch(() => null),
-    getDocs(query(collectionGroup(db, "attendance"), where("studentId", "==", sid))).catch(() => null),
-    loadResult(sid).catch(() => undefined),
+  const list = (...q) => from.list(query(...q)).catch(() => null);
+  const [byClass, byStudent, mine, summary] = await Promise.all([
+    list(collection(db, "activities"), where("targets", "array-contains", classId), shown, orderBy("start", "desc"), limit(40)),
+    list(collection(db, "activities"), where("targetStudents", "array-contains", sid), shown, orderBy("start", "desc"), limit(20)),
+    list(collectionGroup(db, "attendance"), where("studentId", "==", sid)),
+    readResult(sid, from).catch(() => null),
   ]);
-  mine?.forEach((d) => (att[d.ref.parent.parent.id] = d.data()));
-  const map = new Map();
-  for (const snap of [byClass, byStudent]) snap?.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
-  activities.value = [...map.values()];
+  const found = new Map();
+  for (const snap of [byClass, byStudent]) snap?.forEach((d) => found.set(d.id, { id: d.id, ...d.data() }));
+  return { activities: byClass || byStudent ? [...found.values()] : null, mine, summary };
+}
+
+/** ส่วนที่อ่านไม่สำเร็จ (เน็ตหลุด) คงข้อมูลที่แสดงอยู่ไว้ */
+function show({ activities: list, mine, summary }) {
+  if (mine) {
+    const now = Object.fromEntries(mine.docs.map((d) => [d.ref.parent.parent.id, d.data()]));
+    for (const id of Object.keys(att)) if (!now[id]) delete att[id]; // ครูล้างหรือแก้การเข้าร่วม
+    Object.assign(att, now);
+  }
+  if (summary) semester.value = summary.sem;
+  if (summary && summary.result !== undefined) result.value = summary.result;
+  if (list) activities.value = list;
   loading.value = false;
+}
+
+let run = 0;
+/** แสดงข้อมูลที่เครื่องจำไว้ทันที แล้วเปลี่ยนเป็นข้อมูลล่าสุดเมื่อเซิร์ฟเวอร์ตอบ */
+async function load() {
+  const mine = ++run;
+  if (loading.value) {
+    readAll(DEVICE).then(
+      (r) => mine === run && loading.value && r.activities?.length && show(r),
+      () => undefined,
+    );
+  }
+  const latest = await readAll(SERVER);
+  if (mine === run) show(latest);
 }
 
 onMounted(load);

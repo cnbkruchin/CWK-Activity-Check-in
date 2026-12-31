@@ -63,12 +63,15 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, getDocFromCache } from "firebase/firestore";
 import { db } from "../../firebase";
 import QrScanner from "../../components/QrScanner.vue";
 import FaceCapture from "../../components/FaceCapture.vue";
 import { call, errorText } from "../../lib/api";
-import { deviceId, sessionId } from "../../lib/state";
+import { deviceId, sessionId, state } from "../../lib/state";
+import { prepareFace } from "../../lib/face";
+import { modesOf } from "../../lib/modules";
+import { warm, whenIdle } from "../../lib/prepare";
 import { geoErrorText, haversineM, watchBestPosition } from "../../lib/geo";
 import { setServerOffset } from "../../lib/time";
 
@@ -89,15 +92,16 @@ const showCardHint = ref(false);
 let face = null;
 let stopGps = () => {};
 
-const allowA = computed(() => ctx.value?.modes?.includes("A"));
-const allowB = computed(() => ctx.value?.modes?.includes("B"));
+const modes = computed(() => ctx.value?.modes ?? modesOf(activity.value));
+const allowA = computed(() => modes.value.includes("A"));
+const allowB = computed(() => modes.value.includes("B"));
 const maxAcc = computed(() => ctx.value?.maxAccuracyM ?? 30);
 const modeLabel = computed(() => (mode.value === "A" ? "QR + ใบหน้า + GPS" : "รหัส + ใบหน้า + GPS"));
 const distance = computed(() => (pos.value && activity.value ? haversineM(pos.value, activity.value.location) : 0));
 const gpsClass = computed(() => {
   if (gpsError.value) return "bad";
   if (!pos.value) return "";
-  return pos.value.accuracy <= maxAcc.value && distance.value <= (ctx.value?.radiusM ?? 30) ? "ok" : "warn";
+  return pos.value.accuracy <= maxAcc.value && distance.value <= (ctx.value?.radiusM ?? activity.value?.radiusM ?? 30) ? "ok" : "warn";
 });
 
 function fail(msg, cardHint = false) {
@@ -121,7 +125,28 @@ function firstStep() {
   }
 }
 
-async function init() {
+/** ใช้มือถือเช็กอินกิจกรรมนี้ได้จากข้อมูลที่มีในเครื่อง (เซิร์ฟเวอร์ตรวจซ้ำเสมอ) */
+const looksReady = () => state.student?.faceStatus === "approved" && (allowA.value || allowB.value);
+/** ยังไม่ได้ส่งผลหรือแจ้งผล จึงเปลี่ยนหน้าจอตามที่เซิร์ฟเวอร์ตอบได้ */
+const early = () => ["loading", "qr", "code", "face"].includes(step.value);
+
+/** ข้อมูลกิจกรรมที่หน้าหลักเพิ่งอ่านไว้ ใช้เปิดกล้องได้ทันที */
+async function loadActivityDoc() {
+  const at = doc(db, `activities/${id}`);
+  const a = await getDocFromCache(at).catch(() => getDoc(at));
+  if (a.exists()) activity.value = { id: a.id, ...a.data(), ...activity.value };
+  if (step.value === "loading" && looksReady()) firstStep();
+}
+
+let checked = Promise.resolve();
+function init() {
+  warm(kind === "in" ? "checkIn" : "checkOut");
+  checked = askServer();
+  return checked;
+}
+
+async function askServer() {
+  stopGps();
   stopGps = watchBestPosition(
     (p) => {
       pos.value = p;
@@ -129,12 +154,15 @@ async function init() {
     },
     (e) => (gpsError.value = geoErrorText(e)),
   );
+  const local = loadActivityDoc().catch(() => undefined);
   try {
     const sent = Date.now();
-    const [a, c] = await Promise.all([getDoc(doc(db, `activities/${id}`)), call("getCheckInContext", { activityId: id })]);
+    const c = await call("getCheckInContext", { activityId: id });
     setServerOffset(c.serverNow, sent);
-    activity.value = a.exists() ? { id: a.id, ...a.data() } : null;
+    await local;
+    if (activity.value) activity.value = { ...activity.value, location: c.location };
     ctx.value = c;
+    if (!early()) return;
     if (kind === "in" && c.checkedInAt) return fail("คุณเช็กอินกิจกรรมนี้ไปแล้ว");
     if (kind === "out" && c.checkedOutAt) return fail("คุณเช็กเอาต์กิจกรรมนี้ไปแล้ว");
     if (kind === "out" && !c.checkedInAt) return fail("ยังไม่ได้เช็กอินกิจกรรมนี้ กรุณาเช็กอินก่อน");
@@ -142,12 +170,13 @@ async function init() {
     if (c.faceStatus !== "approved") {
       return fail("ใบหน้าของคุณยังไม่ได้รับอนุมัติ (หรือไม่ได้ยินยอม) กรุณาให้ครูสแกนบัตร QR (รูปแบบ C) หรือเช็กอินที่ iPad ส่วนกลาง", true);
     }
-    const state = kind === "in" ? c.inState : c.outState;
-    if (kind === "in" && (state === "not_open" || state === "closed")) return fail(state === "closed" ? "ปิดเช็กอินแล้ว" : "ยังไม่ถึงเวลาเช็กอิน");
-    if (kind === "out" && state !== "open") return fail(state === "closed" ? "ปิดเช็กเอาต์แล้ว" : "ยังไม่ถึงเวลาเช็กเอาต์");
-    firstStep();
+    const when = kind === "in" ? c.inState : c.outState;
+    if (kind === "in" && (when === "not_open" || when === "closed")) return fail(when === "closed" ? "ปิดเช็กอินแล้ว" : "ยังไม่ถึงเวลาเช็กอิน");
+    if (kind === "out" && when !== "open") return fail(when === "closed" ? "ปิดเช็กเอาต์แล้ว" : "ยังไม่ถึงเวลาเช็กเอาต์");
+    // เปิดกล้องไปก่อนแล้ว: เปลี่ยนขั้นตอนเฉพาะเมื่อรูปแบบที่เปิดอยู่ใช้ไม่ได้
+    if (step.value === "loading" || (step.value === "qr" && !allowA.value) || (step.value === "code" && !allowB.value)) firstStep();
   } catch (e) {
-    fail(errorText(e));
+    if (early()) fail(errorText(e));
   }
 }
 
@@ -169,6 +198,7 @@ async function waitForGps(ms = 15_000) {
 async function onFace(res) {
   face = res;
   step.value = "submit";
+  await checked; // เกณฑ์ GPS ของโรงเรียนมาจากเซิร์ฟเวอร์
   await waitForGps();
   if (!pos.value) return fail(gpsError.value || "ไม่สามารถระบุตำแหน่ง GPS ได้ กรุณาเปิด GPS แล้วลองใหม่");
   submitText.value = "กำลังบันทึก…";
@@ -208,7 +238,11 @@ function retry() {
   else firstStep();
 }
 
-onMounted(init);
+onMounted(() => {
+  init();
+  // โหลดโมเดลใบหน้าระหว่างที่นักเรียนสแกน QR (~6.8 MB ครั้งแรก)
+  if (state.student?.faceStatus === "approved") whenIdle(prepareFace);
+});
 onBeforeUnmount(() => stopGps());
 </script>
 

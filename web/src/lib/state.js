@@ -19,6 +19,7 @@ import { call, errorText } from "./api";
 import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./platform";
 import { setServerOffset } from "./time";
 import { serverVersion } from "./version";
+import { forgetAll } from "./remember";
 import { toast } from "./toast";
 import { classLabel } from "./labels";
 import { activeRole, defaultGroup, GROUPS, groupsOf } from "./groups";
@@ -289,6 +290,7 @@ const isKnown = (user) => store.get(KNOWN_KEY) === `${user.uid}|${sessionId()}`;
  * เปิดแอปซ้ำบนเครื่องที่ยืนยันแล้ว: แสดงหน้าแรกทันทีจาก token ในเครื่อง แล้วยืนยันกับเซิร์ฟเวอร์ตามหลัง
  * เน็ตหลุดไม่ทำให้ออกจากระบบ จะลองใหม่เมื่อเน็ตกลับมา (การเช็กอินตรวจเซสชันที่เซิร์ฟเวอร์ทุกครั้งอยู่แล้ว)
  */
+const CONFIRM_AFTER = 2500;
 async function confirmLater(user, attempt = 0) {
   const live = () => auth.currentUser?.uid === user.uid;
   try {
@@ -320,11 +322,18 @@ async function syncTeacher() {
   return r;
 }
 
+/** เพิ่งกรอกรหัสเข้าสู่ระบบในหน้านี้: token ที่ได้มามีสิทธิ์ล่าสุดอยู่แล้ว ไม่ต้องขอใหม่อีกรอบ */
+let freshUntil = 0;
+const freshSignIn = () => (freshUntil = Date.now() + 20_000);
+
 async function afterSignIn(user) {
   const known = isKnown(user);
+  const force = !known && Date.now() > freshUntil;
+  freshUntil = 0;
+  let session = null;
   let claims;
   try {
-    claims = (await user.getIdTokenResult(!known)).claims;
+    claims = (await user.getIdTokenResult(force)).claims;
   } catch (e) {
     if (!known || isRefusal(e)) throw e;
     claims = storedClaims(user);
@@ -346,9 +355,11 @@ async function afterSignIn(user) {
     }
     claims = (await user.getIdTokenResult(true)).claims;
   } else if (claims.tid) {
-    // ซิงก์บทบาทล่าสุดของครู (กรณีผู้ดูแลระบบเพิ่ม/ถอนบทบาท)
-    await syncTeacher().catch(() => undefined);
-    claims = (await user.getIdTokenResult(true)).claims;
+    // ซิงก์บทบาทล่าสุดของครู (กรณีผู้ดูแลระบบเพิ่ม/ถอนบทบาท) ไปพร้อมกับลงทะเบียนเครื่อง
+    session = registerDeviceSession();
+    session.catch(() => undefined); // ข้อผิดพลาดจัดการตอนรอผลด้านล่าง
+    const r = await syncTeacher().catch(() => undefined);
+    if (r?.refresh !== false) claims = (await user.getIdTokenResult(true)).claims;
   }
   state.claims = claims;
   state.roles = claims.roles ?? [];
@@ -398,9 +409,10 @@ async function afterSignIn(user) {
   if (state.kind === "kiosk") return true;
   if (instant) {
     state.session = { status: "ok", error: null, details: null };
-    confirmLater(user);
+    // การขอ token ใหม่ทำให้ฐานข้อมูลตัดแล้วต่อการเชื่อมต่อใหม่ จึงรอให้หน้าแรกโหลดข้อมูลเสร็จก่อน
+    setTimeout(() => auth.currentUser?.uid === user.uid && confirmLater(user), CONFIRM_AFTER);
   } else {
-    await registerDeviceSession();
+    await (session ?? registerDeviceSession());
   }
   return true;
 }
@@ -410,6 +422,7 @@ export function initAuth() {
   getRedirectResult(auth).catch((e) => (state.loginError = errorText(e)));
   onAuthStateChanged(auth, async (user) => {
     cleanup();
+    forgetAll();
     state.user = user;
     state.student = null;
     state.teacher = null;
@@ -437,6 +450,7 @@ export function initAuth() {
 /** proof = { birthDate } หรือ { nationalId } (เลขบัตรประชาชนส่งไปให้ Cloud Function ตรวจกับค่าแฮช ไม่เก็บในเครื่อง) */
 export async function loginStudent(studentId, proof) {
   const { token } = await call("studentLogin", { studentId: String(studentId).trim(), ...proof });
+  freshSignIn();
   await signInWithCustomToken(auth, token);
 }
 
@@ -463,6 +477,7 @@ export async function loginGoogle() {
 
 export async function loginTeacherEmail(email, password) {
   try {
+    freshSignIn();
     await signInWithEmailAndPassword(auth, email.trim(), password);
   } catch (e) {
     if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(e?.code)) {

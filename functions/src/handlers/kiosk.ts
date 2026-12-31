@@ -1,3 +1,4 @@
+import type { DocumentSnapshot } from "firebase-admin/firestore";
 import { onCall } from "firebase-functions/v2/https";
 import { createPublicKey, pbkdf2Sync, randomBytes, randomInt, timingSafeEqual, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import { APP_URL, callOpts, QR_SECRET } from "../config";
@@ -5,7 +6,10 @@ import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
 import { isOn, requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireKiosk, requireTeacher, type StudentDoc } from "../lib/ctx";
-import { getSettings } from "../lib/settings";
+import { getSettings, type AppSettings } from "../lib/settings";
+import { ahead, pool } from "../lib/pool";
+import { readDocs, readIn } from "../lib/read";
+import { isWarmUp, warmUp } from "../lib/warm";
 import { bool, classLabel, num, obj, RE, str } from "../lib/validate";
 import { writeAudit } from "../lib/audit";
 import { haversineM, isValidLatLng } from "../lib/geo";
@@ -224,20 +228,20 @@ export const revokeKiosk = onCall(callOpts(), async (req) => {
  * - ส่ง descriptor เฉพาะนักเรียนกลุ่มเป้าหมายที่ยินยอมและได้รับอนุมัติแล้ว (iPad เก็บแบบเข้ารหัสใน IndexedDB)
  */
 export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSeconds: 120 }), async (req) => {
+  const appSettings = ahead(getSettings());
   await requireModule("kiosk");
   const ctx = ctxOf(req);
-  const k = await requireKiosk(ctx);
   const d = obj(req.data);
   const activityId = str(d.activityId, "กิจกรรม", { pattern: RE.docId });
   const pin = str(d.pin, "PIN", { pattern: RE.pin });
-  const lockRef = db.doc(`loginAttempts/kpin_${k.id}`);
-  const lock = await lockRef.get();
+  const lockRef = db.doc(`loginAttempts/kpin_${ctx.kioskId}`);
+  const siteRef = db.doc(`activities/${activityId}/kioskSites/${ctx.kioskId}`);
+  const [k, lock] = await Promise.all([requireKiosk(ctx), lockRef.get()]);
   const until = lock.get("lockedUntil") as Timestamp | undefined;
   if (until && until.toMillis() > Date.now()) fail("resource-exhausted", "ใส่ PIN ผิดหลายครั้ง กรุณารอ 15 นาที");
-  const a = await loadActivity(activityId);
+  const [a, secret, site] = await Promise.all([loadActivity(activityId), db.doc(`activities/${activityId}/private/secrets`).get(), siteRef.get()]);
   if (a.status !== "published") fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดอยู่");
   if (!a.modes.includes("D")) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดใช้ iPad ส่วนกลาง (รูปแบบ D)");
-  const secret = await db.doc(`activities/${activityId}/private/secrets`).get();
   const expected = String(secret.get("kioskPin") ?? "");
   const ok = expected.length === pin.length && timingSafeEqual(Buffer.from(expected), Buffer.from(pin));
   if (!ok) {
@@ -245,48 +249,39 @@ export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSecond
     await lockRef.set(fails >= 5 ? { fails: 0, lockedUntil: Timestamp.fromMillis(Date.now() + 15 * 60_000) } : { fails, lockedUntil: null });
     fail("permission-denied", "PIN ไม่ถูกต้อง");
   }
-  await lockRef.delete();
 
-  const siteRef = db.doc(`activities/${activityId}/kioskSites/${k.id}`);
-  const site = await siteRef.get();
   let siteDistance: number | null = null;
+  let newSite: Record<string, unknown> | null = null;
   if (!site.exists && d.lat !== undefined) {
     const lat = num(d.lat, "ละติจูด");
     const lng = num(d.lng, "ลองจิจูด");
     if (isValidLatLng(lat, lng)) {
       siteDistance = Math.round(haversineM({ lat, lng }, a.location));
-      await siteRef.set({ lat, lng, accuracy: num(d.accuracy ?? 0, "ความแม่นยำ", { min: 0 }), distanceM: siteDistance, at: FieldValue.serverTimestamp() });
+      newSite = { lat, lng, accuracy: num(d.accuracy ?? 0, "ความแม่นยำ", { min: 0 }), distanceM: siteDistance, at: FieldValue.serverTimestamp() };
     }
   } else if (site.exists) {
     siteDistance = (site.get("distanceM") as number) ?? null;
   }
 
   // รายชื่อกลุ่มเป้าหมาย + descriptor ของผู้ที่ยินยอมและได้รับอนุมัติ
-  const students: StudentDoc[] = [];
-  for (let i = 0; i < a.targets.length; i += 30) {
-    const s = await db.collection("students").where("classId", "in", a.targets.slice(i, i + 30)).where("status", "==", "active").get();
-    s.forEach((x) => students.push(x.data() as StudentDoc));
-  }
-  const extra = (a.targetStudents ?? []).filter((id) => !students.some((s) => s.studentId === id));
-  for (let i = 0; i < extra.length; i += 100) {
-    (await db.getAll(...extra.slice(i, i + 100).map((x) => db.doc(`students/${x}`)))).forEach((x) => {
-      if (x.exists && x.get("status") === "active") students.push(x.data() as StudentDoc);
-    });
-  }
+  const fields = ["studentId", "fullName", "classId", "number", "status", "faceStatus"];
+  const [inClasses, picked] = await Promise.all([
+    readIn(db.collection("students").where("status", "==", "active").select(...fields), "classId", a.targets),
+    readDocs((a.targetStudents ?? []).map((x) => `students/${x}`), fields),
+    lockRef.delete(),
+    db.doc(`kiosks/${k.id}`).update({ "stats.activityId": activityId, "stats.openedAt": FieldValue.serverTimestamp() }),
+    newSite && siteRef.set(newSite),
+  ]);
+  const students = [...new Map([...inClasses, ...picked.filter((x) => x.get("status") === "active")].map((x) => [x.id, x.data() as StudentDoc])).values()];
   // ปิดโมดูลใบหน้า: ไม่ส่งข้อมูลใบหน้าลงเครื่อง ใช้บัตร QR อย่างเดียว
-  const settings = await getSettings();
+  const settings = await appSettings;
   const faces = isOn(settings, "face");
-  const approved = faces ? students.filter((s) => s.faceStatus === "approved").map((s) => s.studentId) : [];
+  const approved = faces ? students.filter((s) => s.faceStatus === "approved") : [];
   const profiles = new Map<string, string[]>();
-  for (let i = 0; i < approved.length; i += 100) {
-    const snaps = await db.getAll(...approved.slice(i, i + 100).map((x) => db.doc(`faceProfiles/${x}`)));
-    snaps.forEach((p) => {
-      if (p.exists && p.get("status") === "approved") {
-        profiles.set(p.id, ((p.get("descriptors") as { v: number[] }[]) ?? []).map((x) => encodeDescriptor(x.v)));
-      }
-    });
+  for (const p of await readDocs(approved.map((s) => `faceProfiles/${s.studentId}`), ["status", "descriptors"])) {
+    if (p.get("status") !== "approved") continue;
+    profiles.set(p.id, ((p.get("descriptors") as { v: number[] }[]) ?? []).map((x) => encodeDescriptor(x.v)));
   }
-  await db.doc(`kiosks/${k.id}`).update({ "stats.activityId": activityId, "stats.openedAt": FieldValue.serverTimestamp() });
   return {
     activity: {
       id: activityId,
@@ -343,125 +338,151 @@ function verifySig(key: KeyObject, i: KioskItem): boolean {
  * ตรวจลายมือชื่อเครื่อง ตรวจใบหน้าซ้ำกับข้อมูลที่ลงทะเบียน และกันบันทึกซ้ำด้วยรหัสรายการ
  */
 export const kioskSubmit = onCall(callOpts({ secrets: [QR_SECRET], memory: "512MiB", timeoutSeconds: 120 }), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
+  const appSettings = ahead(getSettings());
   const k = await requireKiosk(ctx);
   const jwk = k.data.publicKeyJwk as Record<string, string> | null;
   if (!jwk) fail("failed-precondition", "เครื่องนี้ยังไม่ได้จับคู่");
   const key = createPublicKey({ key: jwk, format: "jwk" });
   const d = obj(req.data);
   if (!Array.isArray(d.items) || d.items.length === 0 || d.items.length > 100) fail("invalid-argument", "รายการไม่ถูกต้อง (ส่งได้ครั้งละ 1–100 รายการ)");
-  const settings = await getSettings();
   const now = Date.now();
-  const acts = new Map<string, ActivityDoc>();
-  const sites = new Map<string, number | null>();
-  const toRecompute = new Map<string, { students: Set<string>; rooms: Set<string> }>();
-  const results: { id: string; ok: boolean; message: string; code?: string; name?: string }[] = [];
 
-  for (const raw of d.items as Record<string, unknown>[]) {
+  // ตรวจรูปแบบและลายมือชื่อเครื่องก่อน รหัสรายการที่ซ้ำกันในชุดเดียวทำครั้งเดียวแล้วใช้ผลร่วมกัน
+  const checked = (d.items as Record<string, unknown>[]).map((raw) => {
     const item = raw as unknown as KioskItem;
     const id = typeof item?.id === "string" && RE.uuid.test(item.id) ? item.id : "";
-    const done = (ok: boolean, message: string, code?: string, name?: string) => {
-      results.push({ id, ok, message, code, name });
-      return { ok, message, code, name };
-    };
-    if (!id || typeof item.sig !== "string" || !RE.docId.test(String(item.activityId)) || !RE.studentId.test(String(item.studentId)) || !["in", "out"].includes(item.kind) || !["face", "face_code", "card"].includes(item.method) || typeof item.at !== "number") {
-      done(false, "รายการไม่ถูกต้อง", "invalid");
-      continue;
-    }
-    if (!verifySig(key, item)) {
-      done(false, "ลายมือชื่อเครื่องไม่ถูกต้อง", "bad_signature");
-      continue;
-    }
-    const itemRef = db.doc(`kioskItems/${id}`);
-    const prev = await itemRef.get();
-    if (prev.exists) {
-      const r = prev.get("result") as { ok: boolean; message: string; code?: string; name?: string };
-      done(r.ok, r.message, r.code, r.name);
-      continue;
-    }
-    let outcome: { ok: boolean; message: string; code?: string; name?: string };
+    const error = !id || !wellFormed(item) ? INVALID : verifySig(key, item) ? null : BAD_SIGNATURE;
+    return { id, item, error };
+  });
+  const todo = checked.filter((c, i) => !c.error && checked.findIndex((x) => x.id === c.id && !x.error) === i).map((c) => c.item);
+  const outcomes = new Map<string, Outcome>();
+
+  // อ่านข้อมูลของทุกรายการพร้อมกัน แทนที่จะอ่านทีละคน
+  const settings = await appSettings;
+  const unique = (list: string[]) => [...new Set(list)];
+  const activityIds = unique(todo.map((i) => i.activityId));
+  const acts = new Map(activityIds.map((x) => [x, ahead(loadActivity(x))]));
+  const [done, students, profiles, sites] = await Promise.all([
+    readDocs(todo.map((i) => `kioskItems/${i.id}`)),
+    readDocs(unique(todo.map((i) => `students/${i.studentId}`))),
+    readDocs(unique(todo.filter((i) => i.method !== "card").map((i) => `faceProfiles/${i.studentId}`))),
+    readDocs(activityIds.map((x) => `activities/${x}/kioskSites/${k.id}`)),
+  ]);
+  for (const x of done) if (x.exists) outcomes.set(x.id, x.get("result") as Outcome);
+  const byId = (docs: DocumentSnapshot[]) => new Map(docs.map((x) => [x.id, x]));
+  const loaded = { students: byId(students), profiles: byId(profiles), sites: new Map(activityIds.map((x, i) => [x, sites[i]])) };
+
+  const toRecompute = new Map<string, { students: Set<string>; rooms: Set<string> }>();
+  const handle = async (item: KioskItem): Promise<Outcome> => {
     try {
-      let a = acts.get(item.activityId);
-      if (!a) {
-        a = await loadActivity(item.activityId);
-        acts.set(item.activityId, a);
-      }
-      if (!(a.status === "published" || (a.status === "closed" && item.offline))) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดอยู่");
-      const sSnap = await db.doc(`students/${item.studentId}`).get();
-      if (!sSnap.exists) fail("not-found", "ไม่พบนักเรียน");
-      const s = sSnap.data() as StudentDoc;
-      if (s.status !== "active") fail("failed-precondition", "นักเรียนไม่อยู่ในสถานะใช้งาน");
-      if (!isTargeted(a, item.studentId, s)) fail("failed-precondition", "นักเรียนไม่อยู่ในกลุ่มเป้าหมาย");
-      if (item.offline && item.at > now + 60_000) fail("invalid-argument", "เวลาในรายการไม่ถูกต้อง");
-      if (item.offline && item.at <= (a.attendanceClearedAt?.toMillis() ?? 0)) fail("failed-precondition", "ผลการเช็กอินช่วงนี้ถูกล้างไปแล้ว");
-      const times = timesOf(a, settings);
-      const at = item.offline ? Math.min(item.at, now) : now;
-      const flags: string[] = item.offline ? ["offline_sync"] : [];
-      let faceScore: number | null = null;
-
-      if (item.method === "card") {
-        const v = verifyCardToken(QR_SECRET.value(), String(item.cardToken ?? ""));
-        if (!v.ok || v.studentId !== item.studentId) fail("permission-denied", "QR บนบัตรไม่ถูกต้อง");
-        flags.push("card_visual_check");
-      } else {
-        const probe = decodeDescriptor(item.descriptor);
-        if (!probe) fail("invalid-argument", "ข้อมูลใบหน้าไม่ถูกต้อง");
-        const p = await db.doc(`faceProfiles/${item.studentId}`).get();
-        if (!p.exists || p.get("status") !== "approved") fail("failed-precondition", "นักเรียนยังไม่มีใบหน้าที่อนุมัติ");
-        const dist = bestDistance(probe, ((p.get("descriptors") as { v: number[] }[]) ?? []).map((x) => x.v));
-        const limit = item.method === "face" ? settings.face.kioskThreshold : settings.face.threshold;
-        if (!(dist <= limit)) fail("permission-denied", "ใบหน้าไม่ตรงกับข้อมูลที่ลงทะเบียน");
-        faceScore = Math.round(dist * 1000) / 1000;
-        if (item.method === "face_code") flags.push("face_1to1");
-      }
-      if (!sites.has(item.activityId)) {
-        const site = await db.doc(`activities/${item.activityId}/kioskSites/${k.id}`).get();
-        sites.set(item.activityId, site.exists ? ((site.get("distanceM") as number) ?? null) : null);
-      }
-      const siteDist = sites.get(item.activityId) ?? null;
-      if (siteDist !== null && siteDist > a.radiusM * 2) flags.push("kiosk_far_from_site");
-
-      const r = await recordAttendance({
-        activityId: item.activityId,
-        activity: a,
-        studentId: item.studentId,
-        student: s,
-        kind: item.kind,
-        mode: "D",
-        at,
-        times,
-        settings,
-        recordedBy: `kiosk:${k.id}`,
-        enforceWindow: true,
-        kioskId: k.id,
-        faceScore,
-        distanceM: siteDist,
-        flags,
-      });
-      outcome = { ok: true, message: `${s.fullName} ${r.message}`, name: s.fullName };
+      const a = await acts.get(item.activityId)!;
+      const { s, message } = await recordItem(item, a, loaded, { kioskId: k.id, settings, now });
       if (a.status === "closed") {
         const late = toRecompute.get(a.semesterId) ?? { students: new Set<string>(), rooms: new Set<string>() };
         late.students.add(item.studentId);
         late.rooms.add(s.classId);
         toRecompute.set(a.semesterId, late);
       }
+      return { ok: true, message: `${s.fullName} ${message}`, name: s.fullName };
     } catch (e) {
       const err = e as { message?: string; code?: string };
-      outcome = { ok: false, message: err.message ?? "บันทึกไม่สำเร็จ", code: err.code ?? "error" };
+      return { ok: false, message: err.message ?? "บันทึกไม่สำเร็จ", code: err.code ?? "error" };
     }
-    // เก็บผลไว้กันส่งซ้ำ (ยกเว้นข้อผิดพลาดชั่วคราว)
-    if (outcome.ok || ["already-exists", "permission-denied", "failed-precondition", "invalid-argument", "not-found"].includes(outcome.code ?? "")) {
-      await itemRef.set({ kioskId: k.id, result: outcome, at: FieldValue.serverTimestamp() });
+  };
+  // นักเรียนหลายคนพร้อมกัน แต่รายการของคนเดียวกันทำตามลำดับ (เช็กอินก่อนเช็กเอาต์)
+  const queues = new Map<string, KioskItem[]>();
+  for (const item of todo) if (!outcomes.has(item.id)) queues.set(item.studentId, [...(queues.get(item.studentId) ?? []), item]);
+  await pool([...queues.values()], 12, async (items) => {
+    for (const item of items) {
+      const outcome = await handle(item);
+      outcomes.set(item.id, outcome);
+      // เก็บผลไว้กันส่งซ้ำ (ยกเว้นข้อผิดพลาดชั่วคราว)
+      if (outcome.ok || FINAL_ERRORS.includes(outcome.code ?? "")) {
+        await db.doc(`kioskItems/${item.id}`).set({ kioskId: k.id, result: outcome, at: FieldValue.serverTimestamp() });
+      }
     }
-    done(outcome.ok, outcome.message, outcome.code, outcome.name);
-  }
-  for (const [sem, { students, rooms }] of toRecompute) {
-    await recomputeResults(sem, { studentIds: [...students] });
+  });
+  for (const [sem, { students: ids, rooms }] of toRecompute) {
+    await recomputeResults(sem, { studentIds: [...ids] });
     await refreshRooms(sem, [...rooms].slice(0, 30));
   }
   await db.doc(`kiosks/${k.id}`).update({ "stats.lastSyncAt": FieldValue.serverTimestamp() });
+  const results = checked.map(({ id, error }) => {
+    const { ok, message, code, name } = error ?? outcomes.get(id)!;
+    return { id, ok, message, code, name };
+  });
   return { serverNow: Date.now(), results };
 });
+
+interface Outcome {
+  ok: boolean;
+  message: string;
+  code?: string;
+  name?: string;
+}
+const INVALID: Outcome = { ok: false, message: "รายการไม่ถูกต้อง", code: "invalid" };
+const BAD_SIGNATURE: Outcome = { ok: false, message: "ลายมือชื่อเครื่องไม่ถูกต้อง", code: "bad_signature" };
+const FINAL_ERRORS = ["already-exists", "permission-denied", "failed-precondition", "invalid-argument", "not-found"];
+
+const wellFormed = (item: KioskItem): boolean =>
+  !(typeof item.sig !== "string" || !RE.docId.test(String(item.activityId)) || !RE.studentId.test(String(item.studentId)) || !["in", "out"].includes(item.kind) || !["face", "face_code", "card"].includes(item.method) || typeof item.at !== "number");
+
+/** ตรวจ 1 รายการกับข้อมูลที่อ่านไว้แล้ว แล้วบันทึกการเข้าร่วม */
+async function recordItem(
+  item: KioskItem,
+  a: ActivityDoc,
+  loaded: { students: Map<string, DocumentSnapshot>; profiles: Map<string, DocumentSnapshot>; sites: Map<string, DocumentSnapshot> },
+  { kioskId, settings, now }: { kioskId: string; settings: AppSettings; now: number },
+): Promise<{ s: StudentDoc; message: string }> {
+  if (!(a.status === "published" || (a.status === "closed" && item.offline))) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดอยู่");
+  const s = loaded.students.get(item.studentId)?.data() as StudentDoc | undefined;
+  if (!s) fail("not-found", "ไม่พบนักเรียน");
+  if (s.status !== "active") fail("failed-precondition", "นักเรียนไม่อยู่ในสถานะใช้งาน");
+  if (!isTargeted(a, item.studentId, s)) fail("failed-precondition", "นักเรียนไม่อยู่ในกลุ่มเป้าหมาย");
+  if (item.offline && item.at > now + 60_000) fail("invalid-argument", "เวลาในรายการไม่ถูกต้อง");
+  if (item.offline && item.at <= (a.attendanceClearedAt?.toMillis() ?? 0)) fail("failed-precondition", "ผลการเช็กอินช่วงนี้ถูกล้างไปแล้ว");
+  const flags: string[] = item.offline ? ["offline_sync"] : [];
+  let faceScore: number | null = null;
+
+  if (item.method === "card") {
+    const v = verifyCardToken(QR_SECRET.value(), String(item.cardToken ?? ""));
+    if (!v.ok || v.studentId !== item.studentId) fail("permission-denied", "QR บนบัตรไม่ถูกต้อง");
+    flags.push("card_visual_check");
+  } else {
+    const probe = decodeDescriptor(item.descriptor);
+    if (!probe) fail("invalid-argument", "ข้อมูลใบหน้าไม่ถูกต้อง");
+    const p = loaded.profiles.get(item.studentId);
+    if (p?.get("status") !== "approved") fail("failed-precondition", "นักเรียนยังไม่มีใบหน้าที่อนุมัติ");
+    const dist = bestDistance(probe, ((p.get("descriptors") as { v: number[] }[]) ?? []).map((x) => x.v));
+    const limit = item.method === "face" ? settings.face.kioskThreshold : settings.face.threshold;
+    if (!(dist <= limit)) fail("permission-denied", "ใบหน้าไม่ตรงกับข้อมูลที่ลงทะเบียน");
+    faceScore = Math.round(dist * 1000) / 1000;
+    if (item.method === "face_code") flags.push("face_1to1");
+  }
+  const siteDist = (loaded.sites.get(item.activityId)?.get("distanceM") as number | undefined) ?? null;
+  if (siteDist !== null && siteDist > a.radiusM * 2) flags.push("kiosk_far_from_site");
+
+  const { message } = await recordAttendance({
+    activityId: item.activityId,
+    activity: a,
+    studentId: item.studentId,
+    student: s,
+    kind: item.kind,
+    mode: "D",
+    at: item.offline ? Math.min(item.at, now) : now,
+    times: timesOf(a, settings),
+    settings,
+    recordedBy: `kiosk:${kioskId}`,
+    enforceWindow: true,
+    kioskId,
+    faceScore,
+    distanceM: siteDist,
+    flags,
+  });
+  return { s, message };
+}
 
 /** สถานะช่วงเวลา (ใช้บน iPad เพื่อแสดงว่าตอนนี้เป็นช่วงเช็กอินหรือเช็กเอาต์) */
 export const kioskStatus = onCall(callOpts(), async (req) => {

@@ -12,11 +12,14 @@ import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
 import { usesTempPassword } from "./passwords";
 import { deleteUserIfAny, isVerifyUid } from "../lib/mailUser";
+import { ahead } from "../lib/pool";
+import { isWarmUp, warmUp } from "../lib/warm";
+import { sameContent } from "../lib/same";
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
 
-async function assertNotLocked(key: string): Promise<void> {
+async function assertNotLocked(key: string): Promise<boolean> {
   const snap = await db.doc(`loginAttempts/${key}`).get();
   const until = snap.get("lockedUntil") as Timestamp | undefined;
   if (until && until.toMillis() > Date.now()) {
@@ -26,6 +29,7 @@ async function assertNotLocked(key: string): Promise<void> {
       { lockedUntil: until.toMillis() },
     );
   }
+  return snap.exists;
 }
 
 /** บันทึกการใส่ผิด คืนจำนวนครั้งที่เหลือ (0 = ถูกล็อกแล้ว) */
@@ -67,8 +71,8 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   if (byNationalId && typeof proof.nationalId !== "string") fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
   if (byNationalId && String(proof.nationalId).length > 30) fail("invalid-argument", "เลขบัตรประจำตัวประชาชนไม่ถูกต้อง");
   const key = `sid_${studentId}`;
-  await assertNotLocked(key);
-  const [stuSnap, secretSnap] = await Promise.all([
+  const [failedBefore, stuSnap, secretSnap] = await Promise.all([
+    assertNotLocked(key),
     db.doc(`students/${studentId}`).get(),
     db.doc(`studentSecrets/${studentId}`).get(),
   ]);
@@ -76,11 +80,11 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   if (byNationalId) {
     const nid = normalizeNationalId(proof.nationalId);
     const hash = secretSnap.get("nationalIdHash") as string | undefined;
-    ok = !!nid && stuSnap.exists && !!hash && verifySecret(nid, hash);
+    ok = !!nid && stuSnap.exists && !!hash && (await verifySecret(nid, hash));
   } else {
     const iso = normalizeBirthDate(proof.birthDate);
     const hash = secretSnap.get("birthDateHash") as string | undefined;
-    ok = !!iso && stuSnap.exists && !!hash && verifyBirthDate(iso, hash);
+    ok = !!iso && stuSnap.exists && !!hash && (await verifyBirthDate(iso, hash));
   }
   if (!ok) {
     const left = await recordFailure(key);
@@ -96,12 +100,13 @@ async function verifyStudentCredentials(studentIdRaw: unknown, proof: StudentPro
   }
   const data = stuSnap.data() as StudentDoc;
   if (!canSignIn(data)) fail("permission-denied", signInError(data));
-  await clearFailures(key);
+  if (failedBefore) await clearFailures(key);
   return { id: studentId, data };
 }
 
 /** เข้าสู่ระบบนักเรียนด้วยรหัสประจำตัว + วันเกิด หรือ รหัสประจำตัว + เลขบัตรประชาชน → custom token */
 export const studentLogin = onCall(callOpts(), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const d = obj(req.data);
   const s = await verifyStudentCredentials(d.studentId, { birthDate: d.birthDate, nationalId: d.nationalId });
   const token = await issueStudentToken(s.id, s.data);
@@ -135,6 +140,7 @@ async function deleteTempUser(uid: string): Promise<void> {
  * - Gmail ที่ยังไม่ผูก: ให้ยืนยันด้วยรหัส + วันเกิดเพื่อผูก
  */
 export const resolveLogin = onCall(callOpts(), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
   if (ctx.sid) return { type: "student" };
   if (ctx.kioskId) return { type: "kiosk" };
@@ -143,6 +149,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
   const isGoogle = ctx.provider === "google.com";
   if (isGoogle && !ctx.emailVerified) fail("failed-precondition", "อีเมล Google นี้ยังไม่ได้รับการยืนยัน");
 
+  const known = ctx.tid ? ahead(db.doc(`teachers/${ctx.tid}`).get()) : null;
   const idx = await db.doc(`emailIndex/${email}`).get();
   if (!idx.exists) {
     const bootstrap = BOOTSTRAP_ADMIN_EMAIL.value().trim().toLowerCase();
@@ -175,7 +182,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
   const type = idx.get("type") as string;
   if (type === "teacher") {
     const teacherId = idx.get("teacherId") as string;
-    const tSnap = await db.doc(`teachers/${teacherId}`).get();
+    const tSnap = await (known && ctx.tid === teacherId ? known : db.doc(`teachers/${teacherId}`).get());
     if (!tSnap.exists) fail("not-found", "ไม่พบข้อมูลครู กรุณาติดต่อผู้ดูแลระบบ");
     const t = tSnap.data() as TeacherDoc;
     if (!t.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
@@ -192,7 +199,10 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
       await db.doc(`teachers/${teacherId}`).update({ verifiedEmails: [email], ...(t.emailPending?.address === email ? { emailPending: FieldValue.delete() } : {}) });
     }
     const newPassword = ctx.provider === "password" && (await usesTempPassword(teacherId, t, ctx.uid));
-    return { type: "teacher", roles: t.roles, refresh: true, newPassword };
+    // token ที่ใช้อยู่มีสิทธิ์ตรงกับข้อมูลครูแล้ว แอปไม่ต้องขอใหม่
+    const want = teacherClaims(teacherId, t);
+    const current = ctx.tid === want.tid && sameContent([ctx.roles, ctx.hc], [want.roles, want.hc]);
+    return { type: "teacher", roles: t.roles, refresh: !current, newPassword };
   }
   if (type === "student") {
     if (!ctx.emailVerified) fail("failed-precondition", "อีเมลนี้ยังไม่ได้รับการยืนยัน");

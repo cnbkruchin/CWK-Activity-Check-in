@@ -7,9 +7,10 @@ import { getSettings } from "../lib/settings";
 import { isActiveSession, type SessionRec } from "../lib/sessions";
 import { canAutoClose } from "../lib/activityEdit";
 import { finalizeActivity } from "../lib/finalize";
-import { activeSemesterId, recomputeResults } from "../lib/results";
-import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
+import { activeSemesterId } from "../lib/results";
+import { rebuildDaySummary, recomputeSemester } from "../lib/summaries";
 import { moduleOn } from "../lib/modules";
+import { pool } from "../lib/pool";
 import { healLive } from "../lib/roomLive";
 import { backfillRegister } from "../lib/certRegister";
 import { isVerifyUid, VERIFY_DAYS } from "../lib/mailUser";
@@ -47,8 +48,7 @@ export const nightlyProcessing = onSchedule(
   async () => {
     const sem = await activeSemesterId();
     if (!sem) return;
-    const r = await recomputeResults(sem);
-    await rebuildSemesterSummary(sem);
+    const r = await recomputeSemester(sem);
     await backfillRegister();
     logger.info("ประมวลผลประจำคืนเสร็จ", { semesterId: sem, ...r });
   },
@@ -70,25 +70,21 @@ export const dailyCleanup = onSchedule(
 
     // 1) session หมดอายุ
     const presence = (await rtdb.ref("presence").get()).val() as Record<string, Record<string, SessionRec>> | null;
-    let expired = 0;
-    for (const [uid, sessions] of Object.entries(presence ?? {})) {
-      for (const [sid, s] of Object.entries(sessions ?? {})) {
-        if (!isActiveSession(s, now, settings.sessionTtlDays)) {
-          await rtdb.ref(`presence/${uid}/${sid}`).remove();
-          expired++;
-        }
-      }
-    }
+    const stale = Object.entries(presence ?? {}).flatMap(([uid, sessions]) =>
+      Object.entries(sessions ?? {}).filter(([, s]) => !isActiveSession(s, now, settings.sessionTtlDays)).map(([sid]) => `presence/${uid}/${sid}`),
+    );
+    await pool(stale, 20, (path) => rtdb.ref(path).remove());
+    const expired = stale.length;
 
     // 2) ข้อมูลใบหน้าของนักเรียนที่ไม่ใช้งานแล้ว
     let faces = 0;
     for (const status of ["graduated", "transferred"]) {
       const s = await db.collection("students").where("status", "==", status).where("faceStatus", "!=", "none").get();
-      for (const d of s.docs) {
+      await pool(s.docs, 10, async (d) => {
         await deleteFaceData(d.id);
         await d.ref.update({ faceStatus: "none" });
-        faces++;
-      }
+      });
+      faces += s.size;
     }
 
     const dropNationalId = async (ref: DocumentReference, patch: Record<string, unknown> = {}) => {
@@ -96,27 +92,33 @@ export const dailyCleanup = onSchedule(
       await ref.update({ hasNationalId: false, ...patch });
     };
     const moved = await db.collection("students").where("status", "==", "transferred").where("hasNationalId", "==", true).get();
-    for (const d of moved.docs) await dropNationalId(d.ref);
+    await pool(moved.docs, 10, (d) => dropNationalId(d.ref));
     const done = await db.collection("students").where("accessUntil", "<", Timestamp.fromMillis(now)).get();
-    for (const d of done.docs) {
+    await pool(done.docs, 10, async (d) => {
       await dropNationalId(d.ref, { accessUntil: null });
       await rtdb.ref(`presence/${studentUid(d.id)}`).remove();
       await auth.revokeRefreshTokens(studentUid(d.id)).catch(() => undefined);
-    }
+    });
     const plans = await clearOldSteps(now);
 
     // 3) บันทึกชั่วคราว
     const old = Timestamp.fromMillis(now - 30 * 86_400_000);
     const purge = async (col: string, field: string, before: Timestamp) => {
-      const snap = await db.collection(col).where(field, "<", before).limit(450).get();
-      const b = db.batch();
-      snap.forEach((d) => b.delete(d.ref));
-      await b.commit();
-      return snap.size;
+      let removed = 0;
+      for (let size = 450; size === 450 && removed < 9000; removed += size) {
+        const snap = await db.collection(col).where(field, "<", before).limit(450).select().get();
+        const b = db.batch();
+        snap.forEach((d) => b.delete(d.ref));
+        await b.commit();
+        size = snap.size;
+      }
+      return removed;
     };
-    const kioskItems = await purge("kioskItems", "at", old);
-    const pairings = await purge("kioskPairings", "expiresAt", Timestamp.fromMillis(now));
-    const attempts = await purge("loginAttempts", "updatedAt", Timestamp.fromMillis(now - 86_400_000));
+    const [kioskItems, pairings, attempts] = await Promise.all([
+      purge("kioskItems", "at", old),
+      purge("kioskPairings", "expiresAt", Timestamp.fromMillis(now)),
+      purge("loginAttempts", "updatedAt", Timestamp.fromMillis(now - 86_400_000)),
+    ]);
 
     // ไฟล์แนบที่อัปโหลดแล้วแต่ไม่ได้ส่งคำขอจัดกิจกรรม
     const [uploads] = await bucket().getFiles({ prefix: "requestUploads/" });

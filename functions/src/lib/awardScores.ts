@@ -1,12 +1,14 @@
-import type { QueryDocumentSnapshot, QuerySnapshot } from "firebase-admin/firestore";
+import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import type { StudentDoc, TeacherDoc } from "./ctx";
-import type { SemesterDoc } from "./results";
+import type { ResultRow, SemesterDoc } from "./results";
 import { awardRulesOf, computeAwardScores, isTracked, rankRooms, type ActivityInput, type AwardKind, type AwardRules, type CareInput, type RegisterInput, type ResultInput, type RoomRow, type Tracking } from "./awards";
 import { careOf, type CareRequest } from "./care";
 import { classLabel } from "./validate";
 import { isOn } from "./modules";
+import { ahead } from "./pool";
+import { readDocs } from "./read";
 import { getSettings } from "./settings";
 import { dayRange, toMs } from "./time";
 
@@ -82,11 +84,13 @@ async function careOfSemester(semesterId: string, sem: Pick<SemesterDoc, "startD
 export async function rebuildAwardScores(
   semesterId: string,
   sem: SemesterDoc,
-  results: QuerySnapshot,
+  results: ResultRow[],
   held: { doc: QueryDocumentSnapshot; totals: { e: number; a: number; c: number } }[],
 ): Promise<void> {
   const finalized = sem.status === "closed";
-  const perActivity = async (col: string) => (held.length ? db.getAll(...held.map(({ doc }) => db.doc(`${col}/${doc.id}`))) : []);
+  const perActivity = (col: string) => readDocs(held.map(({ doc }) => `${col}/${doc.id}`));
+  const roomRef = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
+  const oldRooms = ahead(roomRef.get());
   const [rules, teacherSnap, students, ratings, presence, tracking, settings] = await Promise.all([
     loadAwardRules(),
     db.collection("teachers").where("active", "==", true).get(),
@@ -120,13 +124,12 @@ export async function rebuildAwardScores(
   });
   const care = await careOfSemester(semesterId, sem, faces ? students.faces : [], teachers);
   // ระหว่างภาค: ไม่นำผลของนักเรียนที่ย้ายออกมาจัดอันดับ · ปิดภาคแล้วใช้รายชื่อ ณ วันปิด (รวมคนที่จบการศึกษาไปแล้ว)
-  const rows = results.docs.filter((d) => finalized || students.ids.has(d.get("studentId") as string));
-  const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: faces ? students.register : {}, care, rules });
+  const rows = results.filter((r) => finalized || students.ids.has(r.studentId as string));
+  const scores = computeAwardScores({ results: rows.map((r) => ({ activities: [], points: 0, ...r }) as unknown as ResultInput), activities, teachers, register: faces ? students.register : {}, care, rules });
 
   const counted = activities.filter((a) => a.closed && !a.isRemedial).map((a) => a.id).sort();
   const base = { semesterId, finalized, rules, activities: counted.length, trackedSince: tracking.since, updatedAt: FieldValue.serverTimestamp() };
-  const roomRef = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
-  const old = await roomRef.get();
+  const old = await oldRooms;
   const before = new Map(((old.get("rows") as StoredRoom[] | undefined) ?? []).map((r) => [r.id, r]));
   // มีกิจกรรมปิดเพิ่ม: อันดับที่เคยเห็นกลายเป็นอันดับก่อนหน้า · คิดซ้ำด้วยกิจกรรมชุดเดิม: คงอันดับก่อนหน้าไว้
   const same = JSON.stringify(old.get("counted") ?? []) === JSON.stringify(counted);

@@ -31,6 +31,8 @@
 <script setup>
 import { computed, ref } from "vue";
 import FaceCapture from "../../components/FaceCapture.vue";
+import { prepareFace } from "../../lib/face";
+import { whenIdle } from "../../lib/prepare";
 import { call, errorText } from "../../lib/api";
 import { deviceId, state } from "../../lib/state";
 import { toast } from "../../lib/toast";
@@ -50,6 +52,8 @@ const c = state.student?.consent;
 if (c && !c.declined && !c.withdrawnAt && c.version === consent.value.version && state.student?.faceStatus !== "approved" && state.student?.faceStatus !== "pending") {
   step.value = "face";
 }
+// โหลดโมเดลใบหน้าระหว่างที่นักเรียนอ่านหนังสือยินยอม
+whenIdle(prepareFace);
 
 async function submit(yes) {
   busy.value = true;

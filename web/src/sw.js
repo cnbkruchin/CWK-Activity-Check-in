@@ -58,6 +58,10 @@ registerRoute(
   }),
 );
 
+// เปิดแอปครั้งแรก: ดูแลหน้าที่เปิดอยู่ทันที ไฟล์ที่โหลดในรอบนี้ (เช่น โมเดลใบหน้าตอนลงทะเบียน) จึงถูกเก็บไว้ใช้ครั้งต่อไป
+// (การอัปเดตเวอร์ชันยังรอผู้ใช้หรือจังหวะที่ปลอดภัยเหมือนเดิม ดู lib/updates.js)
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
 });

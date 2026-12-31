@@ -1,5 +1,7 @@
 import { logger } from "firebase-functions/v2";
 import { db, messaging } from "./firebase";
+import { chunks } from "./pool";
+import { readDocs } from "./read";
 import { APP_URL } from "../config";
 
 export interface PushMessage {
@@ -51,8 +53,6 @@ export async function sendToUids(uids: string[], m: PushMessage): Promise<void> 
   for (const part of chunks(tokens, 500)) await sendToTokens(part, m); // FCM รับได้ครั้งละไม่เกิน 500 เครื่อง
 }
 
-const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
-
 async function sendToTokens(tokens: string[], m: PushMessage): Promise<void> {
   try {
     const res = await messaging().sendEachForMulticast({ tokens, ...webpush(m) });
@@ -85,7 +85,7 @@ export async function sendToHomeroom(classId: string, m: PushMessage): Promise<v
 export async function sendToTeachers(teacherIds: string[], m: PushMessage): Promise<void> {
   const ids = [...new Set(teacherIds)].filter(Boolean);
   if (!ids.length) return;
-  const snaps = await db.getAll(...ids.map((id) => db.doc(`teachers/${id}`)));
+  const snaps = await readDocs(ids.map((id) => `teachers/${id}`));
   await sendToUids(snaps.filter((s) => s.get("active") === true).flatMap((s) => (s.get("authUids") as string[] | undefined) ?? []), m);
 }
 

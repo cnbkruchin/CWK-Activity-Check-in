@@ -35,6 +35,7 @@ import { storage } from "../../lib/storage";
 import QrScanner from "../../components/QrScanner.vue";
 import { call, errorText } from "../../lib/api";
 import { thaiTime } from "../../lib/time";
+import { warm } from "../../lib/prepare";
 
 const route = useRoute();
 const id = route.params.id;
@@ -43,6 +44,13 @@ const last = ref(null);
 const thumb = ref("");
 const log = ref([]);
 let busy = false;
+warm("teacherCheckIn");
+
+/** รูปตามมาทีหลัง ไม่ต้องรอรูปจึงสแกนคนถัดไปได้ */
+async function showThumb(sid, shown) {
+  const url = await getDownloadURL(sref(storage, `faces/${sid}/thumb.jpg`)).catch(() => "");
+  if (last.value === shown) thumb.value = url;
+}
 
 async function onScan(text) {
   if (busy) return;
@@ -52,9 +60,7 @@ async function onScan(text) {
     const r = await call("teacherCheckIn", { activityId: id, kind: kind.value, cardToken: text });
     last.value = { ok: true, name: r.student.name, classLabel: r.student.classLabel, number: r.student.number, message: r.message };
     log.value.unshift(`${thaiTime(Date.now())} ✔ ${r.student.name}: ${r.message}`);
-    if (r.student.hasThumb) {
-      thumb.value = await getDownloadURL(sref(storage, `faces/${r.student.studentId}/thumb.jpg`)).catch(() => "");
-    }
+    if (r.student.hasThumb) showThumb(r.student.studentId, last.value);
     navigator.vibrate?.(80);
   } catch (e) {
     last.value = { ok: false, message: errorText(e) };

@@ -1,22 +1,29 @@
 import * as path from "node:path";
-import pdfmake from "pdfmake";
+import type pdfmake from "pdfmake";
 import { logger } from "firebase-functions/v2";
 import { bucket } from "./firebase";
 import type { AppSettings } from "./settings";
 import { thaiDate } from "./time";
 
+type PdfMake = typeof pdfmake;
 const FONTS_DIR = path.resolve(__dirname, "../../assets/fonts");
 
-pdfmake.addFonts({
-  THSarabunNew: {
-    normal: path.join(FONTS_DIR, "THSarabunNew-Regular.ttf"),
-    bold: path.join(FONTS_DIR, "THSarabunNew-Bold.ttf"),
-    italics: path.join(FONTS_DIR, "THSarabunNew-Italic.ttf"),
-    bolditalics: path.join(FONTS_DIR, "THSarabunNew-BoldItalic.ttf"),
-  },
-});
-pdfmake.setLocalAccessPolicy((p) => path.resolve(p).startsWith(FONTS_DIR));
-pdfmake.setUrlAccessPolicy(() => false);
+/** โหลดตัวสร้าง PDF เมื่อใช้จริงเท่านั้น (ทุกฟังก์ชันใช้โค้ดชุดเดียวกัน จึงไม่ต้องรอส่วนนี้ตอนเปิดเครื่อง) */
+let ready: Promise<PdfMake> | null = null;
+const engine = (): Promise<PdfMake> =>
+  (ready ??= import("pdfmake").then(({ default: pdfmake }) => {
+    pdfmake.addFonts({
+      THSarabunNew: {
+        normal: path.join(FONTS_DIR, "THSarabunNew-Regular.ttf"),
+        bold: path.join(FONTS_DIR, "THSarabunNew-Bold.ttf"),
+        italics: path.join(FONTS_DIR, "THSarabunNew-Italic.ttf"),
+        bolditalics: path.join(FONTS_DIR, "THSarabunNew-BoldItalic.ttf"),
+      },
+    });
+    pdfmake.setLocalAccessPolicy((p) => path.resolve(p).startsWith(FONTS_DIR));
+    pdfmake.setUrlAccessPolicy(() => false);
+    return pdfmake;
+  }));
 
 /** โหลดโลโก้จาก Storage เป็น data URL (ถ้าไม่มีคืน null) */
 export async function loadLogo(settings: AppSettings): Promise<string | null> {
@@ -59,7 +66,7 @@ export const baseStyles = {
 };
 
 export async function renderPdf(doc: Record<string, unknown>): Promise<Buffer> {
-  return pdfmake
+  return (await engine())
     .createPdf({
       pageSize: "A4",
       pageMargins: [36, 36, 36, 40],

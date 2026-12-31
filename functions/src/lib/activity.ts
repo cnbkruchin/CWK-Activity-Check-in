@@ -3,6 +3,7 @@ import { db } from "./firebase";
 import { fail } from "./errors";
 import type { Ctx, StudentDoc, Teacher } from "./ctx";
 import { requireTeacher } from "./ctx";
+import { ahead } from "./pool";
 import { computeWindowTimes, type WindowTimes } from "./windows";
 import type { AppSettings, WindowSettings } from "./settings";
 import type { KioskPlan } from "./kiosk";
@@ -87,11 +88,17 @@ export function isActivityOwner(a: Pick<ActivityDoc, "owner" | "owners">, teache
 }
 
 /** ครูที่จัดการกิจกรรมได้: ครูผู้รับผิดชอบ หรือ ฝ่ายกิจการฯ / ผู้ดูแลระบบ */
-export async function requireActivityManager(ctx: Ctx, a: ActivityDoc): Promise<Teacher> {
-  const t = await requireTeacher(ctx);
+function assertManager(t: Teacher, a: ActivityDoc): Teacher {
   if (t.roles.includes("affairs") || t.roles.includes("admin")) return t;
   if (isActivityOwner(a, t.id)) return t;
   fail("permission-denied", "เฉพาะครูผู้รับผิดชอบกิจกรรมหรือฝ่ายกิจการนักเรียนเท่านั้น");
+}
+
+/** อ่านกิจกรรมพร้อมกับตรวจสิทธิ์ครูที่จัดการกิจกรรมได้ */
+export async function loadManaged(ctx: Ctx, id: string): Promise<{ a: ActivityDoc; t: Teacher }> {
+  const teacher = ahead(requireTeacher(ctx));
+  const a = await loadActivity(id);
+  return { a, t: assertManager(await teacher, a) };
 }
 
 export function activityEnded(a: Pick<ActivityDoc, "status" | "start" | "end" | "windows">, settings: AppSettings, now: number): boolean {

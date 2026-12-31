@@ -3,8 +3,15 @@ let faceapi = null;
 const MODELS = `${import.meta.env.BASE_URL}models`;
 let loading = null;
 
-/** โหลดโมเดล (~6.8 MB ครั้งแรก จากนั้น Service Worker แคชไว้) */
+let used = false; // เริ่มสแกนใบหน้าจริงแล้ว ไม่ต้องเตรียมต่อ
+
+/** โหลดโมเดลเพื่อสแกนใบหน้าทันที (~6.8 MB ครั้งแรก จากนั้น Service Worker แคชไว้) */
 export function loadFaceModels() {
+  used = true;
+  return load();
+}
+
+function load() {
   if (faceapi) return Promise.resolve(faceapi);
   loading ??= (async () => {
     const fa = await import("@vladmandic/face-api");
@@ -26,6 +33,32 @@ export function loadFaceModels() {
     throw e;
   });
   return loading;
+}
+
+/**
+ * โหลดโมเดลและให้เครื่องคำนวณเปล่า 1 รอบไว้ก่อนถึงขั้นสแกนใบหน้า (รอบแรกของเครื่องช้ากว่าปกติหลายเท่า)
+ * เว้นจังหวะให้ภาพจากกล้องเดินต่อระหว่างแต่ละส่วน และหยุดทันทีเมื่อเริ่มสแกนจริง
+ * ล้มเหลวได้โดยไม่กระทบอะไร เพราะตอนสแกนจริงจะโหลดใหม่
+ */
+export async function prepareFace() {
+  try {
+    const fa = await load();
+    const blank = document.createElement("canvas");
+    blank.width = 640; // ขนาดเดียวกับภาพจากกล้อง (openCamera) เครื่องจึงใช้ผลเตรียมซ้ำได้
+    blank.height = 480;
+    const steps = [
+      () => fa.tinyFaceDetector(blank, options()),
+      () => fa.nets.faceLandmark68Net.detectLandmarks(blank),
+      () => fa.nets.faceRecognitionNet.computeFaceDescriptor(blank),
+    ];
+    for (const step of steps) {
+      await new Promise((r) => setTimeout(r, 60));
+      if (used) return;
+      await step();
+    }
+  } catch (e) {
+    console.warn("เตรียมโมเดลใบหน้าไม่สำเร็จ", e);
+  }
 }
 
 const options = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
@@ -137,8 +170,9 @@ export function fromBase64(b64) {
 
 export async function openCamera(video, facingMode = "user") {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("อุปกรณ์นี้ไม่รองรับการใช้กล้องผ่านเว็บ");
+  let stream = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false,
     });
@@ -148,6 +182,7 @@ export async function openCamera(video, facingMode = "user") {
     await video.play();
     return stream;
   } catch (e) {
+    stopCamera(stream);
     if (e?.name === "NotAllowedError") throw new Error("ไม่ได้รับอนุญาตให้ใช้กล้อง กรุณาอนุญาตการใช้กล้องแล้วลองใหม่");
     throw new Error("เปิดกล้องไม่ได้ กรุณาปิดแอปอื่นที่ใช้กล้องแล้วลองใหม่");
   }

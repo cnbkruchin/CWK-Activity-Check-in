@@ -8,6 +8,7 @@ import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
 import { classLabel, obj, RE, str } from "../lib/validate";
+import { classInYear } from "../lib/schoolYear";
 import { writeAudit } from "../lib/audit";
 import { rebuildDaySummary, type ClassCell } from "../lib/summaries";
 import { loadLogo, renderPdf, reportHeader } from "../lib/pdf";
@@ -127,10 +128,12 @@ export const exportBehaviorScores = onCall(callOpts({ timeoutSeconds: 300, memor
 
   let q: Query = db.collection("pointsLedger").where("exportedBatchId", "==", null);
   let rangeText: string;
+  let year: number | null = null; // ภาคเรียนของปีก่อน: แสดงห้องของปีนั้น
   if (semesterId) {
     q = q.where("semesterId", "==", semesterId);
     const sem = await db.doc(`semesters/${semesterId}`).get();
     rangeText = (sem.get("label") as string) ?? semesterId;
+    if (sem.get("frozen") === true) year = sem.get("year") as number;
   } else {
     q = q.where("createdAt", ">=", Timestamp.fromMillis(dayRange(from).start)).where("createdAt", "<", Timestamp.fromMillis(dayRange(to).end));
     rangeText = `${thaiDateShort(dayRange(from).start)} – ${thaiDateShort(dayRange(to).start)}`;
@@ -153,7 +156,9 @@ export const exportBehaviorScores = onCall(callOpts({ timeoutSeconds: 300, memor
   const students = new Map<string, StudentDoc>();
   for (let i = 0; i < ids.length; i += 100) {
     (await db.getAll(...ids.slice(i, i + 100).map((x) => db.doc(`students/${x}`)))).forEach((s) => {
-      if (s.exists) students.set(s.id, s.data() as StudentDoc);
+      if (!s.exists) return;
+      const v = s.data() as StudentDoc;
+      students.set(s.id, { ...v, ...(year === null ? null : classInYear(v, year)) });
     });
   }
   const rows = ids

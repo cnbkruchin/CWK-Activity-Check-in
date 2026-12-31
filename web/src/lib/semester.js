@@ -1,4 +1,4 @@
-import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 
 let cache = null;
@@ -19,6 +19,14 @@ export async function allSemesters() {
     .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
 }
 
+const byId = new Map();
+/** ภาคเรียน 1 ภาค (อ่านครั้งเดียว) · อ่านไม่ได้ = null */
+export function semesterById(id) {
+  if (!byId.has(id)) byId.set(id, getDoc(doc(db, `semesters/${id}`)).then((s) => (s.exists() ? { id, ...s.data() } : null), () => (byId.delete(id), null)));
+  return byId.get(id);
+}
+
 export function clearSemesterCache() {
+  byId.clear();
   cache = null;
 }

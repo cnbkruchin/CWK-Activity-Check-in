@@ -30,6 +30,7 @@ export const upsertSemester = onCall(callOpts(), async (req) => {
   const active = bool(d.active, true);
   const ref = db.doc(`semesters/${id}`);
   const prev = await ref.get();
+  if (active && prev.get("frozen") === true) fail("failed-precondition", `ขึ้นปีการศึกษาใหม่ไปแล้ว ตั้ง${prev.get("label")}เป็นภาคเรียนปัจจุบันไม่ได้`);
   if (active) {
     const others = await db.collection("semesters").where("status", "==", "active").get();
     const batch = db.batch();

@@ -7,6 +7,7 @@ import { activityEnded, timesOf, type ActivityDoc } from "./activity";
 import { evaluateStudent, statusLabel, type EvalActivity, type EvalActivityRow, type EvalAttendance, type HoursRule } from "./evaluation";
 import { evaluateShare } from "./shareHours";
 import { classLabel } from "./validate";
+import { classInYear, yearKey } from "./schoolYear";
 import { round2 } from "./time";
 
 export interface SemesterDoc {
@@ -22,6 +23,8 @@ export interface SemesterDoc {
   /** วิธีคิดชั่วโมงสาธารณประโยชน์ บันทึกไว้เมื่อสร้างหรือปิดภาคเรียน */
   hoursRule?: HoursRule;
   finalizedAt?: unknown;
+  /** ขึ้นปีการศึกษาใหม่ไปแล้ว: รายชื่อห้องของภาคเรียนนี้ใช้ตามปีนั้น (students.classHistory) ไม่ใช่ห้องปัจจุบัน */
+  frozen?: boolean;
 }
 
 /** ภาคเรียนที่ปิดไปก่อนมีสูตรสัดส่วนคงผลเดิม ที่เหลือคิดตามสัดส่วน */
@@ -36,18 +39,25 @@ export async function loadSemester(id: string): Promise<SemesterDoc> {
   return snap.data() as SemesterDoc;
 }
 
-async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }): Promise<Map<string, StudentDoc>> {
+/** นักเรียนที่จะคำนวณผล · year = ปีการศึกษาที่ผ่านไปแล้ว ใช้ห้องของปีนั้น และรวมคนที่จบไปแล้ว */
+async function loadStudents(opts: { classIds?: string[]; studentIds?: string[] }, year: number | null): Promise<Map<string, StudentDoc>> {
   const out = new Map<string, StudentDoc>();
   const add = (d: DocumentSnapshot) => {
-    if (d.exists && d.get("status") === "active") out.set(d.id, d.data() as StudentDoc);
+    if (!d.exists) return;
+    const s = d.data() as StudentDoc;
+    const then = year === null ? null : classInYear(s, year);
+    if (then) out.set(d.id, { ...s, ...then });
+    else if (year === null && s.status === "active") out.set(d.id, s);
   };
+  const classField = year === null ? "classId" : `classHistory.${yearKey(year)}.classId`;
   if (!opts.classIds && !opts.studentIds) {
-    (await db.collection("students").where("status", "==", "active").get()).forEach(add);
+    const all = db.collection("students");
+    (await (year === null ? all.where("status", "==", "active") : all.where(classField, ">", "")).get()).forEach(add);
     return out;
   }
   const classIds = opts.classIds ?? [];
   for (let i = 0; i < classIds.length; i += 30) {
-    (await db.collection("students").where("classId", "in", classIds.slice(i, i + 30)).get()).forEach(add);
+    (await db.collection("students").where(classField, "in", classIds.slice(i, i + 30)).get()).forEach(add);
   }
   const ids = (opts.studentIds ?? []).filter((x) => !out.has(x));
   for (let i = 0; i < ids.length; i += 100) {
@@ -67,11 +77,11 @@ export async function recomputeResults(
 ): Promise<{ count: number; byStatus: Record<string, number>; rows?: ActivityRows }> {
   const settings = await getSettings();
   const sem = await loadSemester(semesterId);
-  const finalized = opts.finalize ?? sem.status === "closed";
+  const finalized = opts.finalize || sem.status === "closed"; // ประมวลผลซ้ำหลังปิดภาคเรียนแล้ว ยังเป็นผลปลายภาค
   const rule = hoursRuleOf(sem);
   const rows: ActivityRows | undefined = opts.activityId && rule === "share" ? new Map() : undefined;
   const now = Date.now();
-  const students = await loadStudents(opts);
+  const students = await loadStudents(opts, sem.frozen ? sem.year : null);
   const byStatus: Record<string, number> = {};
   if (students.size === 0) return { count: 0, byStatus };
 
@@ -183,6 +193,18 @@ export async function recomputeResults(
   }
   await batch.commit();
   return { count: n, byStatus, ...(rows ? { rows } : {}) };
+}
+
+/** ปีของภาคเรียนที่ขึ้นปีการศึกษาใหม่ไปแล้ว (null = ปีปัจจุบัน) */
+export async function frozenYear(semesterId: string): Promise<number | null> {
+  const s = (await db.doc(`semesters/${semesterId}`).get()).data() as SemesterDoc | undefined;
+  return s?.frozen ? s.year : null;
+}
+
+/** ปีการศึกษาปัจจุบัน: ปีของภาคเรียนที่ใช้งานอยู่ ถ้าไม่มีใช้ภาคเรียนล่าสุด */
+export async function currentYear(): Promise<number> {
+  const id = (await activeSemesterId()) ?? (await db.collection("semesters").orderBy("startDate", "desc").limit(1).get()).docs[0]?.id;
+  return id ? (await loadSemester(id)).year : new Date().getFullYear() + 543;
 }
 
 /** หาภาคเรียนที่ใช้งานอยู่ */

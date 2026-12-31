@@ -23,6 +23,7 @@ const PROJECT_ID = "demo-cwk-activity";
 let env;
 
 const STUDENT = { roles: ["student"], sid: "10001", classId: "m1-1", grade: 1 };
+const ALUMNI = { roles: ["alumni"], sid: "10001", classId: "", grade: 6 };
 const HOMEROOM = { roles: ["homeroom"], tid: "t-home", hc: ["m1-1"] };
 const OWNER = { roles: ["activity_owner"], tid: "t-owner", hc: [] };
 const OTHER_OWNER = { roles: ["activity_owner"], tid: "t-owner2", hc: [] };
@@ -158,6 +159,29 @@ describe("นักเรียน", () => {
     await assertSucceeds(getDocs(query(collection(db, "pointsLedger"), where("studentId", "==", "10001"))));
     await assertFails(getDoc(doc(db, "summaries/sem_2569-2")));
     await assertSucceeds(getDoc(doc(db, "deviceRequests/10001")));
+  });
+});
+
+describe("ผู้สำเร็จการศึกษา", () => {
+  it("อ่านได้เฉพาะข้อมูลและผลของตนเอง เช็กอินหรือยื่นคำร้องไม่ได้", async () => {
+    const db = as("stu_10001", ALUMNI);
+    await assertSucceeds(getDoc(doc(db, "students/10001")));
+    await assertSucceeds(getDocs(query(collection(db, "results"), where("studentId", "==", "10001"))));
+    await assertSucceeds(getDocs(query(collection(db, "pointsLedger"), where("studentId", "==", "10001"))));
+    await assertFails(getDoc(doc(db, "students/10002")));
+    await assertFails(getDoc(doc(db, "results/2569-2_10002")));
+    await assertFails(getDoc(doc(db, "activities/act1")));
+    await assertFails(getDoc(doc(db, "teachers/t-home")));
+    await assertFails(setDoc(doc(db, "appeals/x1"), { studentId: "10001", studentName: "ด.ช.ทดสอบ หนึ่ง", classId: "", activityId: "act1", activityName: "อบรมคุณธรรม", semesterId: "2569-2", type: "other", detail: "ทดสอบคำร้อง", evidencePath: null, status: "pending", createdAt: serverTimestamp() }));
+  });
+  it("แผนขึ้นปีการศึกษาใหม่อ่านได้เฉพาะผู้ดูแลระบบ รายชื่อนักเรียนใหม่อ่านไม่ได้ทุกบทบาท · ห้องของปีก่อนอ่านได้เฉพาะครู", async () => {
+    await assertSucceeds(getDoc(doc(as("a", ADMIN), "yearPlans/2569")));
+    await assertFails(getDoc(doc(as("b", AFFAIRS), "yearPlans/2569")));
+    await assertFails(getDoc(doc(as("a", ADMIN), "yearPlans/2569/entrants/11001")));
+    await assertFails(getDoc(doc(as("a", ADMIN), "yearPlans/2569/steps/0000")));
+    await assertFails(setDoc(doc(as("a", ADMIN), "yearPlans/2569"), { status: "applied" }));
+    await assertSucceeds(getDoc(doc(as("h", HOMEROOM), "schoolYears/2569")));
+    await assertFails(getDoc(doc(as("stu_10001", STUDENT), "schoolYears/2569")));
   });
 });
 

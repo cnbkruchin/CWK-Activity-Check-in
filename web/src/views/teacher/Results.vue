@@ -71,7 +71,7 @@ import { db } from "../../firebase";
 import CertificateIssue from "../../components/CertificateIssue.vue";
 import { call, errorText } from "../../lib/api";
 import { allSemesters, clearSemesterCache } from "../../lib/semester";
-import { loadClasses } from "../../lib/data";
+import { classesOf } from "../../lib/data";
 import { classLabel, classSort, passersOf, STATUS_CLASS } from "../../lib/labels";
 import { hoursText, statusLabelsOf, statusText, trainingText } from "../../lib/hours";
 import { askForm, confirmBox, reasonField } from "../../lib/dialog";
@@ -158,11 +158,13 @@ async function exportXlsx() {
 
 watch(semesterId, async () => {
   loading.value = true;
+  classId.value = "";
+  classesOf(semester.value).then((l) => (classes.value = l), () => undefined);
   await load().catch((e) => toast(errorText(e), "bad"));
   loading.value = false;
 });
 onMounted(async () => {
-  [semesters.value, classes.value] = await Promise.all([allSemesters(), loadClasses()]);
+  semesters.value = await allSemesters();
   semesterId.value = semesters.value.find((s) => s.status === "active")?.id ?? semesters.value[0]?.id ?? "";
   if (!semesterId.value) loading.value = false;
 });

@@ -9,7 +9,7 @@
         <RouterLink :to="group.home" aria-label="หน้าหลัก"><img :src="logo" :class="{ own: state.publicSettings.logoUrl }" alt="" width="34" height="34" /></RouterLink>
         <span>
           <RouterLink :to="group.home" class="names"><strong>{{ state.publicSettings.schoolName }}</strong><small>{{ displayName }}</small></RouterLink>
-          <EmailStatus v-if="myEmail.status !== 'verified'" :kind="myKind" :doc="myDoc" :to="accountPath" />
+          <EmailStatus v-if="myEmail.status !== 'verified' && state.group !== 'alumni'" :kind="myKind" :doc="myDoc" :to="accountPath" />
         </span>
       </div>
       <button v-if="others.length" class="group-badge" type="button" :aria-label="`${group.label} กดเพื่อสลับหน้าที่`" @click="openSwitch"><AppIcon :name="group.icon" size="16" />{{ group.short ?? group.label }}<AppIcon name="swap" size="14" /></button>
@@ -31,7 +31,7 @@
 
       <div class="group-box">
         <AppIcon :name="group.icon" size="22" />
-        <span><strong>{{ group.label }}</strong><small>{{ isStudent ? classLabel(state.claims.classId) : group.desc }}</small></span>
+        <span><strong>{{ group.label }}</strong><small>{{ state.group === "student" ? classLabel(state.claims.classId) : group.desc }}</small></span>
       </div>
       <button v-if="others.length > 1" class="switch-btn" type="button" :aria-expanded="switching" aria-controls="duties" @click="switching = !switching"><AppIcon name="swap" size="16" />สลับหน้าที่ (อีก {{ others.length }})</button>
       <div v-if="others.length === 1 || switching" id="duties" class="switch" role="group" aria-label="สลับหน้าที่">
@@ -50,7 +50,7 @@
       </nav>
 
       <div class="side-foot">
-        <span class="me"><strong>{{ displayName }}</strong><small v-if="subName">{{ subName }}</small><EmailStatus :kind="myKind" :doc="myDoc" :to="accountPath" /></span>
+        <span class="me"><strong>{{ displayName }}</strong><small v-if="subName">{{ subName }}</small><EmailStatus v-if="state.group !== 'alumni'" :kind="myKind" :doc="myDoc" :to="accountPath" /></span>
         <button class="icon-btn" type="button" aria-label="ออกจากระบบ" title="ออกจากระบบ" @click="$emit('logout')"><AppIcon name="logout" size="20" /></button>
       </div>
       <VersionLink class="ver" />
@@ -77,7 +77,7 @@ import EmailStatus from "./EmailStatus.vue";
 import VersionLink from "./VersionLink.vue";
 import { hasRole, myClasses, state } from "../lib/state";
 import { GROUPS, groupsOf, mobileTabs, navSections } from "../lib/groups";
-import { classLabel } from "../lib/labels";
+import { classLabel, studentClassText } from "../lib/labels";
 import { myDoc, myEmail, myKind } from "../lib/email";
 import { refreshWork, work } from "../lib/work";
 
@@ -88,7 +88,8 @@ const side = ref(null);
 const topbar = ref(null);
 
 const group = computed(() => GROUPS[state.group] ?? GROUPS.student);
-const isStudent = computed(() => state.group === "student");
+/** แอปของนักเรียนและผู้สำเร็จการศึกษา: ไม่มีปุ่มเมนู ใช้แถบล่างแทน */
+const isStudent = computed(() => state.kind === "student");
 /** หน้าที่อื่นของบัญชีนี้ที่สลับไปได้ */
 const others = computed(() => groupsOf(state.roles).filter((g) => g !== state.group));
 const switching = ref(false);
@@ -101,7 +102,7 @@ const sections = computed(() => navSections(state.group, { classes: myClasses(),
 const tabs = computed(() => mobileTabs(state.group, sections.value));
 
 const displayName = computed(() => (state.kind === "student" ? state.student?.fullName : state.teacher?.name ?? state.user?.email) ?? "");
-const subName = computed(() => (state.kind === "student" ? classLabel(state.claims.classId) : state.teacher?.name ? state.teacher.email : ""));
+const subName = computed(() => (isStudent.value ? (state.group === "alumni" ? studentClassText(state.student) : classLabel(state.claims.classId)) : state.teacher?.name ? state.teacher.email : ""));
 const accountPath = computed(() => (isStudent.value ? "/s/profile#email" : "/t/devices#email"));
 
 const HOMES = Object.values(GROUPS).map((g) => g.home);

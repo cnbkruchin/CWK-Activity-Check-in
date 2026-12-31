@@ -1,6 +1,6 @@
 // เลขบัตรประจำตัวประชาชน (ตรรกะเดียวกับ functions/src/lib/nationalId.ts — ใช้ตรวจก่อนส่ง/แสดงตัวอย่าง)
 // ระบบไม่เก็บเลขจริง: ส่งให้ Cloud Function แฮชทันที
-import { arabicDigits } from "./classes";
+import { arabicDigits } from "./classes.js";
 
 export function isValidThaiId(digits) {
   if (!/^\d{13}$/.test(digits)) return false;

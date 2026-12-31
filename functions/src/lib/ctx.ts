@@ -2,6 +2,7 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { db } from "./firebase";
 import { fail, MSG } from "./errors";
 import type { Role } from "./settings";
+import type { ClassHistory } from "./schoolYear";
 
 export interface Ctx {
   uid: string;
@@ -121,14 +122,29 @@ export interface StudentDoc extends EmailState {
   status: "active" | "graduated" | "transferred" | "suspended";
   onTimeStreak?: number;
   uid?: string;
+  /** ห้องของแต่ละปีการศึกษาที่ผ่านมา (คีย์ y2569) บันทึกเมื่อขึ้นปีการศึกษาใหม่ */
+  classHistory?: ClassHistory;
+  /** ปีการศึกษาที่จบหรือย้ายออก */
+  leftYear?: number;
+  /** ผู้สำเร็จการศึกษาเข้าดูผลและดาวน์โหลดเกียรติบัตรได้ถึงเวลานี้ */
+  accessUntil?: { toMillis(): number } | null;
 }
 
-export async function requireStudent(ctx: Ctx): Promise<{ id: string; data: StudentDoc }> {
-  if (!ctx.sid || !ctx.roles.includes("student")) fail("permission-denied", MSG.forbidden);
+/** ผู้สำเร็จการศึกษาเข้าดูผลย้อนหลังได้อีกกี่วัน */
+export const ALUMNI_DAYS = 365;
+/** จบการศึกษาแล้วและยังอยู่ในช่วงที่เข้าดูผลย้อนหลังได้ */
+export const isAlumni = (s: Pick<StudentDoc, "status" | "accessUntil">): boolean => s.status === "graduated" && (s.accessUntil?.toMillis() ?? 0) > Date.now();
+/** เข้าสู่ระบบได้: นักเรียนปัจจุบัน หรือผู้สำเร็จการศึกษาที่ยังไม่ครบกำหนด */
+export const canSignIn = (s: Pick<StudentDoc, "status" | "accessUntil">): boolean => s.status === "active" || isAlumni(s);
+export const signInError = (s: Pick<StudentDoc, "status">): string => (s.status === "graduated" ? "ครบกำหนดเข้าดูผลย้อนหลังของผู้สำเร็จการศึกษาแล้ว หากต้องการเอกสาร กรุณาติดต่อฝ่ายกิจการนักเรียน" : MSG.studentInactive);
+
+/** นักเรียนที่เข้าสู่ระบบ · alumni = ให้ผู้สำเร็จการศึกษาใช้ได้ด้วย (เฉพาะการดูผลของตนเอง) */
+export async function requireStudent(ctx: Ctx, opts: { alumni?: boolean } = {}): Promise<{ id: string; data: StudentDoc }> {
+  if (!ctx.sid || !(ctx.roles.includes("student") || (opts.alumni && ctx.roles.includes("alumni")))) fail("permission-denied", MSG.forbidden);
   const snap = await db.doc(`students/${ctx.sid}`).get();
   if (!snap.exists) fail("not-found", "ไม่พบข้อมูลนักเรียน");
   const data = snap.data() as StudentDoc;
-  if (data.status !== "active") fail("permission-denied", MSG.studentInactive);
+  if (data.status !== "active" && !(opts.alumni && isAlumni(data))) fail("permission-denied", signInError(data));
   return { id: snap.id, data };
 }
 

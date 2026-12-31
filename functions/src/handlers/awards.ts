@@ -4,7 +4,7 @@ import type { Timestamp } from "firebase-admin/firestore";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
 import { fail } from "../lib/errors";
-import { canManageClass, ctxOf, requireStudent, requireTeacher } from "../lib/ctx";
+import { canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { obj, oneOf, RE, str, strArr } from "../lib/validate";
 import { auditDoc, writeAudit } from "../lib/audit";
 import { sendToTopic, sendToUids } from "../lib/notify";
@@ -266,6 +266,11 @@ async function countPrints(codes: string[]): Promise<void> {
   await batch.commit().catch((e) => logger.warn("นับการออกเกียรติบัตรไม่สำเร็จ", { error: String(e) }));
 }
 
+/** ห้องของนักเรียนในภาคเรียนนั้น (เลื่อนชั้นหรือจบไปแล้ว รางวัลของห้องยังเป็นของห้องเดิม) */
+async function classThen(semesterId: string, s: { id: string; data: StudentDoc }): Promise<string> {
+  return ((await db.doc(`results/${semesterId}_${s.id}`).get()).get("classId") as string | undefined) ?? s.data.classId;
+}
+
 /**
  * ข้อมูลสำหรับสร้างเกียรติบัตรของรางวัลที่อนุมัติแล้ว
  * นักเรียนได้เฉพาะรางวัลของตนและของห้อง · ครูได้ของตนและของห้องที่ปรึกษา · แบบ ภาพฟอร์ม และลายเซ็นไม่เปิดให้ผู้อื่นอ่าน
@@ -276,12 +281,12 @@ export const getAwardCertificate = onCall(callOpts({ memory: "512MiB" }), async 
   const d = obj(req.data);
   const id = str(d.awardId, "รางวัล", { max: 100, pattern: /^[A-Za-z0-9_-]+$/ });
   const also = strArr(d.also, "รางวัล", { max: MAX_BATCH, pattern: /^[A-Za-z0-9_-]{1,100}$/ });
-  const student = ctx.sid ? await requireStudent(ctx) : null;
+  const student = ctx.sid ? await requireStudent(ctx, { alumni: true }) : null;
   const teacher = student ? null : await requireTeacher(ctx);
   const snap = await db.doc(`awards/${id}`).get();
   const a = snap.data() as AwardDoc | undefined;
   const mine = student
-    ? a?.studentId === student.id || (a?.kind === "room" && a.classId === student.data.classId)
+    ? a?.studentId === student.id || (a?.kind === "room" && a.classId === (await classThen(a.semesterId, student)))
     : !!a && (a.teacherId === teacher!.id || teacher!.roles.includes("executive") || canManageClass(teacher!, a.classId ?? ""));
   if (!a || !mine) fail("not-found", "ไม่พบรางวัลนี้ในบัญชีของคุณ อาจถูกยกเลิกไปแล้ว");
 

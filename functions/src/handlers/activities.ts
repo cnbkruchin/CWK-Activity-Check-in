@@ -17,6 +17,7 @@ import { loadActivity, requireActivityManager, type ActivityDoc, type ActivitySt
 import { assignKiosks, availableKiosks, countTargets, planContext, type PlanContext } from "../lib/kioskAssign";
 import { currentSlot, signActivityToken } from "../lib/qr";
 import { finalizeActivity } from "../lib/finalize";
+import { frozenYear } from "../lib/results";
 import { thaiDateShort, thaiTime } from "../lib/time";
 import { MAX_KEEP_OPEN_DAYS, planReopen, type ReopenPlan } from "../lib/activityEdit";
 import { clearNoCheckout, refreshAfterEdit, syncActivityRecords } from "../lib/activityRecords";
@@ -27,6 +28,8 @@ import { expandTargetSpec, readSpec, unknownStudentsMessage, type ExpandedTarget
 const MAX_OWNERS = 10;
 
 const MODES: CheckMode[] = ["A", "B", "C", "D"];
+/** ห้องของปีก่อนเป็นนักเรียนรุ่นใหม่ไปแล้ว กิจกรรมที่เปิดเพิ่มให้ปีก่อน (เช่น กิจกรรมซ่อม) จึงเลือกได้เฉพาะรายบุคคล */
+const PAST_YEAR = "ภาคเรียนนี้ขึ้นปีการศึกษาใหม่ไปแล้ว เปิดกิจกรรมได้เฉพาะแบบเลือกนักเรียนรายบุคคล (เช่น กิจกรรมซ่อม)";
 
 function parseWindows(v: unknown, def: WindowSettings, prev?: WindowSettings): WindowSettings {
   const w = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
@@ -182,6 +185,7 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
   if (expanded.unknownStudents.length) fail("invalid-argument", unknownStudentsMessage(expanded.unknownStudents));
   if (expanded.missingGroups.length) fail("invalid-argument", "ไม่พบกลุ่มนักเรียนที่เลือก (อาจถูกลบไปแล้ว)");
   const { targets, targetStudents } = expanded;
+  if (semSnap.get("frozen") === true && targets.length && !keepTargets) fail("failed-precondition", PAST_YEAR);
   if (targets.length === 0 && targetStudents.length === 0 && status === "published" && !dryRun) {
     fail(
       "failed-precondition",
@@ -397,6 +401,7 @@ export const setActivityStatus = onCall(callOpts({ timeoutSeconds: 300, memory: 
   const isAffairs = t.roles.includes("affairs") || t.roles.includes("admin");
   const ref = db.doc(`activities/${id}`);
   let reopenUntil: number | null | undefined;
+  if ((action === "publish" || action === "reopen") && (a.targets ?? []).length && (await frozenYear(a.semesterId)) !== null) fail("failed-precondition", PAST_YEAR);
 
   if (action === "publish") {
     if (!isAffairs) fail("permission-denied", "เฉพาะฝ่ายกิจการนักเรียนเท่านั้น");

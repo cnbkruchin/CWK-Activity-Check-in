@@ -35,9 +35,9 @@
 
     <template v-else>
       <div class="groups" role="radiogroup" aria-label="เข้าสู่ระบบในฐานะ">
-        <button v-for="(g, id) in GROUPS" :key="id" type="button" role="radio" :aria-checked="tab === id" :class="{ active: tab === id }" @click="pick(id)">
-          <span class="ic"><AppIcon :name="g.icon" size="26" /></span>
-          <strong>{{ g.label }}</strong>
+        <button v-for="id in GROUP_IDS" :key="id" type="button" role="radio" :aria-checked="tab === id" :class="{ active: tab === id }" @click="pick(id)">
+          <span class="ic"><AppIcon :name="GROUPS[id].icon" size="26" /></span>
+          <strong>{{ GROUPS[id].label }}</strong>
         </button>
       </div>
 
@@ -113,7 +113,7 @@ import { toast } from "../lib/toast";
 import { normalizeNationalId } from "../lib/nationalId";
 import { arabicDigits } from "../lib/classes";
 import { store } from "../lib/platform";
-import { GROUPS } from "../lib/groups";
+import { GROUP_IDS, GROUPS } from "../lib/groups";
 
 const BASE = import.meta.env.BASE_URL;
 // เลือกกลุ่มไว้ล่วงหน้าได้ด้วยลิงก์ /login?as=student | advisor | owner | affairs | executive | admin · เครื่องเดิมจำกลุ่มที่ใช้ครั้งล่าสุด

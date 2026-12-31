@@ -118,6 +118,14 @@ export const classLabel = (classId) => {
   return m ? `ม.${m[1]}/${m[2]}` : classId ?? "";
 };
 
+/** ห้องและเลขที่ของนักเรียน · ผู้ที่จบหรือย้ายออกแล้วใช้ห้องสุดท้าย เช่น "จบ ม.6/2 ปีการศึกษา 2569" */
+export function studentClassText(s) {
+  if (!s) return "";
+  if (!["graduated", "transferred"].includes(s.status)) return `${classLabel(s.classId)} เลขที่ ${s.number}`;
+  const last = s.classId || s.classHistory?.[`y${s.leftYear}`]?.classId;
+  return [s.status === "graduated" ? "จบ" : "ย้ายออก", last && classLabel(last), s.leftYear && `ปีการศึกษา ${s.leftYear}`].filter(Boolean).join(" ");
+}
+
 /** ชั้นแบบเต็มสำหรับเอกสารทางการ: m1-3 → มัธยมศึกษาปีที่ 1/3 */
 export const classLabelFull = (classId) => classLabel(classId).replace(/^ม\./, "มัธยมศึกษาปีที่ ");
 

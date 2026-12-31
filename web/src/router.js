@@ -26,10 +26,10 @@ const routes = [
   { path: "/s", component: () => import("./views/student/StudentHome.vue"), meta: { roles: ["student"], title: "หน้าหลัก" } },
   { path: "/s/onboarding", component: () => import("./views/student/Onboarding.vue"), meta: { roles: ["student"], title: "ลงทะเบียนใบหน้า", busy: true } },
   { path: "/s/checkin/:id", component: () => import("./views/student/CheckInFlow.vue"), meta: { roles: ["student"], title: "เช็กอิน", full: true, busy: true } },
-  { path: "/s/history", component: () => import("./views/student/History.vue"), meta: { roles: ["student"], title: "ประวัติและคะแนน" } },
+  { path: "/s/history", component: () => import("./views/student/History.vue"), meta: { roles: ["student", "alumni"], title: "ชั่วโมงและคะแนน" } },
   { path: "/s/contest", component: () => import("./views/Contest.vue"), meta: { roles: ["student"], title: "การประกวดดีเด่น" } },
   { path: "/s/requests", component: () => import("./views/student/Requests.vue"), meta: { roles: ["student"], title: "ใบลาและคำร้อง", busy: true } },
-  { path: "/s/profile", component: () => import("./views/student/Profile.vue"), meta: { roles: ["student"], title: "บัญชีของฉัน" } },
+  { path: "/s/profile", component: () => import("./views/student/Profile.vue"), meta: { roles: ["student", "alumni"], title: "บัญชีของฉัน" } },
 
   // หน้าแรกของแต่ละกลุ่ม
   { path: "/t", component: () => import("./views/teacher/TeacherHome.vue"), meta: { roles: ["homeroom"], title: "ครูที่ปรึกษา" } },
@@ -70,6 +70,7 @@ const routes = [
   // ผู้ดูแลระบบ
   { path: "/t/admin/teachers", component: () => import("./views/admin/Teachers.vue"), meta: { roles: ADMIN, title: "ครูและผู้ดูแลระบบ", busy: true } },
   { path: "/t/admin/students", component: () => import("./views/admin/Students.vue"), meta: { roles: ADMIN, title: "นักเรียน", busy: true } },
+  { path: "/t/admin/school-year", component: () => import("./views/admin/SchoolYear.vue"), meta: { roles: ADMIN, title: "ขึ้นปีการศึกษาใหม่", busy: true } },
   { path: "/t/admin/kiosks", component: () => import("./views/admin/Kiosks.vue"), meta: { roles: ADMIN, title: "iPad ส่วนกลาง" } },
   { path: "/t/admin/settings", component: () => import("./views/admin/Settings.vue"), meta: { roles: ADMIN, title: "ตั้งค่าระบบ", busy: true } },
   { path: "/t/admin/sessions", component: () => import("./views/admin/Sessions.vue"), meta: { roles: ADMIN, title: "เครื่องที่เข้าสู่ระบบ" } },

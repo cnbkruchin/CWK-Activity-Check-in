@@ -32,6 +32,7 @@ import MyContest from "../components/MyContest.vue";
 import RoomBoard from "../components/RoomBoard.vue";
 import { errorText } from "../lib/api";
 import { rulesOf } from "../lib/awards";
+import { classesOf } from "../lib/data";
 import { useRoomBoard } from "../lib/liveBoard";
 import { allSemesters } from "../lib/semester";
 import { hasRole, myClasses, state } from "../lib/state";
@@ -40,7 +41,10 @@ import { toast } from "../lib/toast";
 
 const route = useRoute();
 const isStudent = computed(() => hasRole("student"));
-const myRooms = computed(() => (isStudent.value ? [state.claims.classId] : hasRole("homeroom") ? myClasses() : []).filter(Boolean));
+const roomsNow = computed(() => (isStudent.value ? [state.claims.classId] : hasRole("homeroom") ? myClasses() : []).filter(Boolean));
+/** ห้องของฉันในปีการศึกษาที่ผ่านไปแล้ว (null = ปีปัจจุบัน) */
+const roomsThen = ref(null);
+const myRooms = computed(() => roomsThen.value ?? roomsNow.value);
 // ฝ่ายกิจการฯ และผู้บริหารไม่มีคะแนนของตนเองในหน้านี้ (ดูทุกคนได้ที่หน้าคะแนนห้องและรางวัล)
 const tabs = computed(() => ({ rooms: "คะแนนห้อง", ...(hasRole("student", "homeroom", "activity_owner") ? { mine: "คะแนนของฉัน" } : {}), rules: "เกณฑ์", results: "ประกาศผล" }));
 const tab = ref("rooms");
@@ -57,6 +61,12 @@ const semesterId = ref("");
 const saved = ref(null);
 const loading = ref(true);
 const semester = computed(() => semesters.value.find((s) => s.id === semesterId.value));
+watch(semester, async (s) => {
+  roomsThen.value = s?.frozen ? [] : null;
+  if (!s?.frozen) return;
+  const rooms = isStudent.value ? [state.student?.classHistory?.[`y${s.year}`]?.classId].filter(Boolean) : hasRole("homeroom") ? (await classesOf(s).catch(() => [])).filter((c) => c.homeroomTeachers.includes(state.claims.tid)).map((c) => c.id) : [];
+  if (semester.value?.id === s.id) roomsThen.value = rooms;
+});
 const { base } = useRoomBoard(() => semesterId.value);
 // เกณฑ์ที่ใช้คิดคะแนนที่แสดงอยู่ · ยังไม่มีคะแนนใช้เกณฑ์ที่โรงเรียนตั้งไว้
 const rules = computed(() => rulesOf(base.value?.rules ?? saved.value));

@@ -15,6 +15,9 @@ service cloud.firestore {
     function tid() { return request.auth.token.get('tid', ''); }
     function myClass() { return request.auth.token.get('classId', ''); }
     function isStudent() { return hasRole('student') && sid() != ''; }
+    // ผู้สำเร็จการศึกษา: ดูผลของตนเองได้อย่างเดียวจนครบกำหนด (เช็กอิน ยื่นใบลา และคำร้องไม่ได้)
+    function isAlumni() { return hasRole('alumni') && sid() != ''; }
+    function isOwner(studentId) { return (isStudent() || isAlumni()) && sid() == studentId; }
     function isStaff() { return hasAnyRole(['homeroom', 'activity_owner', 'affairs', 'executive', 'admin']); }
     function isAffairs() { return hasAnyRole(['affairs', 'admin']); }
     function isAdmin() { return hasRole('admin'); }
@@ -41,7 +44,7 @@ service cloud.firestore {
 
     // ---------- ผู้ใช้ ----------
     match /students/{studentId} {
-      allow read: if (isStudent() && sid() == studentId) || isStaff();
+      allow read: if isOwner(studentId) || isStaff();
       allow write: if false;
     }
     match /teachers/{teacherId} {
@@ -163,11 +166,21 @@ service cloud.firestore {
 
     // ---------- คะแนน ผลการประเมิน และสรุป ----------
     match /pointsLedger/{entryId} {
-      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow read: if isOwner(resource.data.studentId) || canSeeClass(resource.data.classId);
       allow write: if false;
     }
     match /results/{resultId} {
-      allow read: if (isStudent() && resource.data.studentId == sid()) || canSeeClass(resource.data.classId);
+      allow read: if isOwner(resource.data.studentId) || canSeeClass(resource.data.classId);
+      allow write: if false;
+    }
+    // รายชื่อห้อง จำนวนนักเรียน และครูที่ปรึกษาของปีการศึกษาที่ผ่านมา
+    match /schoolYears/{year} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+    // แผนขึ้นปีการศึกษาใหม่ (รายชื่อนักเรียนใหม่และรายการย้อนกลับอยู่ใน collection ย่อย ซึ่งอ่านจากหน้าเว็บไม่ได้)
+    match /yearPlans/{year} {
+      allow read: if isAdmin();
       allow write: if false;
     }
     match /summaries/{summaryId} {

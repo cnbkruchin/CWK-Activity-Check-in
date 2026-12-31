@@ -196,7 +196,7 @@ async function startPresence(uid, sid) {
 let claimRun = 0;
 const sorted = (a) => [...(a ?? [])].sort();
 const teacherKey = (c) => JSON.stringify([sorted(c.roles), sorted(c.hc)]);
-const studentKey = (c) => JSON.stringify([c.classId ?? "", Number(c.grade ?? 0)]);
+const studentKey = (c) => JSON.stringify([c.roles?.[0], c.classId ?? "", Number(c.grade ?? 0)]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function applyClaims(c) {
@@ -231,13 +231,14 @@ async function refreshTeacherClaims(uid, t) {
 }
 
 /**
- * ผู้ดูแลระบบย้ายห้องนักเรียนที่กำลังใช้งานอยู่ → ขอ token ใหม่จากเซิร์ฟเวอร์ (ตามข้อมูลล่าสุด)
+ * ผู้ดูแลระบบย้ายห้อง เลื่อนชั้น หรือให้นักเรียนที่กำลังใช้งานอยู่จบการศึกษา → ขอ token ใหม่จากเซิร์ฟเวอร์ (ตามข้อมูลล่าสุด)
  * หน้ากิจกรรม/คำร้องจึงโหลดของห้องใหม่ทันทีโดยไม่ต้องออกจากระบบ
  * (ใช้ token ใหม่แทนการรีเฟรช เพราะเซสชันที่เข้าระบบก่อนรุ่นนี้ฝังห้องเดิมไว้ในเซสชัน รีเฟรชแล้วห้องไม่เปลี่ยน)
  */
 async function refreshStudentClaims(uid, s) {
-  if (!s.classId || (s.status ?? "active") !== "active") return;
-  const want = studentKey({ classId: s.classId, grade: s.gradeLevel });
+  const alumni = s.status === "graduated";
+  if (!alumni && (!s.classId || (s.status ?? "active") !== "active")) return;
+  const want = studentKey({ roles: [alumni ? "alumni" : "student"], classId: alumni ? "" : s.classId, grade: s.gradeLevel });
   const run = ++claimRun;
   if (studentKey(state.claims) === want) return;
   const live = () => run === claimRun && auth.currentUser?.uid === uid;
@@ -251,7 +252,8 @@ async function refreshStudentClaims(uid, s) {
       if (c && studentKey(c) === want) {
         state.user = auth.currentUser;
         const before = applyClaims(c);
-        if (before.classId && before.classId !== c.classId) toast(`ห้องเรียนของคุณเปลี่ยนเป็น ${classLabel(c.classId)} แล้ว`, "info", 6000);
+        if (alumni) toast("คุณสำเร็จการศึกษาแล้ว ดูผลและดาวน์โหลดเกียรติบัตรได้อีก 1 ปี", "info", 8000);
+        else if (before.classId && before.classId !== c.classId) toast(`ห้องเรียนของคุณเปลี่ยนเป็น ${classLabel(c.classId)} แล้ว`, "info", 6000);
         return;
       }
     }
@@ -340,7 +342,7 @@ async function afterSignIn(user) {
   state.roles = claims.roles ?? [];
   state.kind = claims.kiosk ? "kiosk" : claims.sid ? "student" : "teacher";
   state.group = defaultGroup(state.roles, store.get(GROUP_KEY));
-  if (askedGroup && state.group && askedGroup !== state.group) {
+  if (askedGroup && state.group && askedGroup !== state.group && state.group !== "alumni") {
     toast(`บัญชีนี้ไม่ได้อยู่ในกลุ่ม${GROUPS[askedGroup].label} เปิดหน้าของ${GROUPS[state.group].label}ให้แทน`, "info", 6000);
   }
   askedGroup = null;

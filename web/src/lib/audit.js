@@ -9,6 +9,7 @@ export const AUDIT_LABEL = {
   approve_device_transfer: "อนุมัติย้ายเครื่อง", reject_device_transfer: "ไม่อนุมัติย้ายเครื่อง", reset_student_device: "ล้างการผูกเครื่อง", flag_shared_device: "ธงเครื่องใช้ร่วม",
   approve_leave: "อนุมัติใบลา", reject_leave: "ไม่อนุมัติใบลา", record_leave: "บันทึกการลา", approve_appeal: "อนุมัติคำร้อง", reject_appeal: "ไม่อนุมัติคำร้อง",
   process_semester: "ประมวลผล", finalize_semester: "ประมวลผลปลายภาค", create_semester: "สร้างภาคเรียน", update_semester: "แก้ไขภาคเรียน",
+  start_school_year: "ขึ้นปีการศึกษาใหม่", undo_school_year: "ย้อนกลับการขึ้นปีการศึกษา", reset_school_year_plan: "ล้างแผนปีการศึกษาใหม่",
   import_students: "นำเข้านักเรียน", set_student_status: "เปลี่ยนสถานะนักเรียน", create_teacher: "เพิ่มครู", update_teacher: "แก้ไขครู",
   save_settings: "ตั้งค่าระบบ", force_sign_out: "บังคับออกจากระบบ", create_kiosk: "เพิ่ม iPad", revoke_kiosk: "ยกเลิก iPad",
   create_certificate: "สร้างแบบเกียรติบัตร", update_certificate: "แก้ไขแบบเกียรติบัตร", delete_certificate: "ลบแบบเกียรติบัตร", save_consent_letter: "แก้ไขหนังสือขออนุญาตผู้ปกครอง",

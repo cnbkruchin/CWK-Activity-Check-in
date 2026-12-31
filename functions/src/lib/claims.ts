@@ -9,8 +9,10 @@ export function studentUid(studentId: string): string {
   return `stu_${studentId}`;
 }
 
-export function studentClaims(studentId: string, s: Pick<StudentDoc, "classId" | "gradeLevel">) {
-  return { roles: ["student"], sid: studentId, classId: s.classId, grade: s.gradeLevel };
+/** ผู้สำเร็จการศึกษาได้บทบาท alumni แทน student จึงอ่านได้เฉพาะผลของตน และเช็กอินหรือยื่นคำร้องไม่ได้ */
+export function studentClaims(studentId: string, s: Pick<StudentDoc, "classId" | "gradeLevel" | "status">) {
+  const alumni = s.status === "graduated";
+  return { roles: [alumni ? "alumni" : "student"], sid: studentId, classId: alumni ? "" : s.classId, grade: s.gradeLevel };
 }
 
 export function teacherClaims(teacherId: string, t: Pick<TeacherDoc, "roles" | "homeroomClasses">) {

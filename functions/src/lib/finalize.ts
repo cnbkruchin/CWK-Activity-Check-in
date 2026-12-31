@@ -3,7 +3,7 @@ import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import type { AttendanceDoc } from "./attendance";
 import { announceOutcomes, type AnnounceMode } from "./outcomes";
-import { recomputeResults } from "./results";
+import { frozenYear, recomputeResults } from "./results";
 import { removeLive } from "./roomLive";
 import { getSettings } from "./settings";
 import { activityPerClass, classCounts, rebuildSemesterSummary } from "./summaries";
@@ -24,7 +24,7 @@ async function attendanceStats(id: string, a: ActivityDoc, records: AttendanceDo
     late: count((v) => !v.onTime),
     kioskUsers,
     kioskSharePercent: came.length > 0 ? round2((kioskUsers / came.length) * 100) : null,
-    perClass: await activityPerClass(id, a, await classCounts()),
+    perClass: await activityPerClass(id, a, await classCounts(await frozenYear(a.semesterId))),
   };
 }
 

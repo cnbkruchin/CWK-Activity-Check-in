@@ -132,12 +132,14 @@ import { storage } from "../../lib/storage";
 import QrScanner from "../../components/QrScanner.vue";
 import { alertBox, askText, confirmBox } from "../../lib/dialog";
 import { call, errorText } from "../../lib/api";
+import { warm, whenIdle } from "../../lib/prepare";
+import { moduleOn } from "../../lib/modules";
 import { signOut, state, whenReady } from "../../lib/state";
 import { deviceLabel, uuid } from "../../lib/platform";
 import { currentPosition } from "../../lib/geo";
 import { dateKey, serverNow, setServerOffset, thaiTime } from "../../lib/time";
 import { checkInState, checkOutState } from "../../lib/windows";
-import { Liveness, CHALLENGE_TEXT, detectAll, detectWithDescriptor, euclidean, fromBase64, isFrontal, loadFaceModels, openCamera, randomChallenge, stopCamera, toBase64 } from "../../lib/face";
+import { Liveness, CHALLENGE_TEXT, detectAll, detectWithDescriptor, euclidean, fromBase64, isFrontal, loadFaceModels, openCamera, prepareFace, randomChallenge, stopCamera, toBase64 } from "../../lib/face";
 import * as K from "../../lib/kioskdb";
 
 const route = useRoute();
@@ -288,6 +290,7 @@ async function openActivity() {
     await K.savePackage(r);
     pin.value = "";
     chosen.value = null;
+    warm("kioskSubmit");
     await enterRun(r);
   } catch (e) {
     msg.value = errorText(e);
@@ -327,7 +330,9 @@ async function enterRun(p) {
     })),
   );
   await loadFaceModels();
-  stream = await openCamera(video.value, "user");
+  const opened = await openCamera(video.value, "user");
+  if (!alive || phase.value !== "run") return stopCamera(opened); // ออกไปแล้วระหว่างเปิดกล้อง
+  stream = opened;
   faceLoop();
 }
 
@@ -610,7 +615,10 @@ async function start() {
   try {
     const saved = await K.loadPackage();
     if (saved) await enterRun(saved);
-    else await loadActivities();
+    else {
+      await loadActivities();
+      if (moduleOn("face")) whenIdle(prepareFace);
+    }
   } catch (e) {
     // ถ้าเครื่องถูกล้างการจับคู่ระหว่างโหลด ข้อความจาก resetDevice สำคัญกว่าข้อผิดพลาดของการโหลด
     if (cfg.value) throw e;

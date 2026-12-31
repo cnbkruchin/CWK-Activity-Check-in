@@ -12,7 +12,9 @@ import { writeAudit } from "../lib/audit";
 import { thaiTime } from "../lib/time";
 import { usesTempPassword } from "./passwords";
 import { deleteUserIfAny, isVerifyUid } from "../lib/mailUser";
+import { ahead } from "../lib/pool";
 import { isWarmUp, warmUp } from "../lib/warm";
+import { sameContent } from "../lib/same";
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60_000;
@@ -138,6 +140,7 @@ async function deleteTempUser(uid: string): Promise<void> {
  * - Gmail ที่ยังไม่ผูก: ให้ยืนยันด้วยรหัส + วันเกิดเพื่อผูก
  */
 export const resolveLogin = onCall(callOpts(), async (req) => {
+  if (isWarmUp(req)) return warmUp();
   const ctx = ctxOf(req);
   if (ctx.sid) return { type: "student" };
   if (ctx.kioskId) return { type: "kiosk" };
@@ -146,6 +149,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
   const isGoogle = ctx.provider === "google.com";
   if (isGoogle && !ctx.emailVerified) fail("failed-precondition", "อีเมล Google นี้ยังไม่ได้รับการยืนยัน");
 
+  const known = ctx.tid ? ahead(db.doc(`teachers/${ctx.tid}`).get()) : null;
   const idx = await db.doc(`emailIndex/${email}`).get();
   if (!idx.exists) {
     const bootstrap = BOOTSTRAP_ADMIN_EMAIL.value().trim().toLowerCase();
@@ -178,7 +182,7 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
   const type = idx.get("type") as string;
   if (type === "teacher") {
     const teacherId = idx.get("teacherId") as string;
-    const tSnap = await db.doc(`teachers/${teacherId}`).get();
+    const tSnap = await (known && ctx.tid === teacherId ? known : db.doc(`teachers/${teacherId}`).get());
     if (!tSnap.exists) fail("not-found", "ไม่พบข้อมูลครู กรุณาติดต่อผู้ดูแลระบบ");
     const t = tSnap.data() as TeacherDoc;
     if (!t.active) fail("permission-denied", "บัญชีครูนี้ถูกปิดการใช้งาน");
@@ -195,7 +199,10 @@ export const resolveLogin = onCall(callOpts(), async (req) => {
       await db.doc(`teachers/${teacherId}`).update({ verifiedEmails: [email], ...(t.emailPending?.address === email ? { emailPending: FieldValue.delete() } : {}) });
     }
     const newPassword = ctx.provider === "password" && (await usesTempPassword(teacherId, t, ctx.uid));
-    return { type: "teacher", roles: t.roles, refresh: true, newPassword };
+    // token ที่ใช้อยู่มีสิทธิ์ตรงกับข้อมูลครูแล้ว แอปไม่ต้องขอใหม่
+    const want = teacherClaims(teacherId, t);
+    const current = ctx.tid === want.tid && sameContent([ctx.roles, ctx.hc], [want.roles, want.hc]);
+    return { type: "teacher", roles: t.roles, refresh: !current, newPassword };
   }
   if (type === "student") {
     if (!ctx.emailVerified) fail("failed-precondition", "อีเมลนี้ยังไม่ได้รับการยืนยัน");

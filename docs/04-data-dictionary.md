@@ -377,7 +377,8 @@
 | reasons | `[{code: "F1"\|"F2"\|"F3"\|"F4", text, activities[]}]` |
 | activities | `[{id, name, start?, hours, earned, state, remedial, counts, remedialFor?, was?, presence?, full?}]` presence = อยู่ร่วมกี่ %, full = เข้าร่วมครบ, was = สถานะก่อนซ่อมผ่าน · state: attended, remedied (ผ่านซ่อมแล้ว), partial, no_checkout, absent, leave, fraud, upcoming |
 | points | คะแนนรวมในภาค |
-| studentName, classId, classLabel, gradeLevel, number, semesterId, studentId, finalized, computedAt | |
+| studentName, classId, classLabel, gradeLevel, number, semesterId, studentId, finalized | |
+| computedAt | เวลาที่ผลเปลี่ยนล่าสุด · งานประจำคืนและการประมวลผลทั้งภาคข้ามคนที่ผลเหมือนเดิม (เวลาที่ประมวลผลทั้งโรงเรียนล่าสุดอยู่ที่ `summaries.updatedAt`) |
 
 ### `summaries/sem_{semesterId}` (CF) — สรุปสำหรับ Dashboard
 `totals` {students, pass, pass_remedial, at_risk, fail, in_progress}, `byGrade`, `byClass` {label, grade, students, สถานะ…, expected, attended, onTime, points, rate}, `activities[]` {id, name, type, date, week, start, hours, isRemedial, countsHours, status, totals {e,a,o,c}, perClass {classId: {e,a,o,c}}}, `participationRate`, `onTimeRate`, `pointsTotal`, `updatedAt`, `finalized` (ปิดภาคเรียนแล้ว)

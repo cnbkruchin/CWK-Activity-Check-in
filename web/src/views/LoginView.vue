@@ -101,8 +101,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import BirthDateInput from "../components/BirthDateInput.vue";
 import InstallHint from "../components/InstallHint.vue";
@@ -111,6 +111,7 @@ import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, m
 import { errorText } from "../lib/api";
 import { moduleOn } from "../lib/modules";
 import { toast } from "../lib/toast";
+import { preloadPage, warm, whenIdle } from "../lib/prepare";
 import { normalizeNationalId } from "../lib/nationalId";
 import { arabicDigits } from "../lib/classes";
 import { store } from "../lib/platform";
@@ -127,6 +128,15 @@ function pick(id) {
   info.value = "";
   state.loginError = null;
 }
+// ระหว่างที่ผู้ใช้กรอกข้อมูล: ปลุกเซิร์ฟเวอร์ที่ใช้ตอนเข้าสู่ระบบ และโหลดหน้าแรกของกลุ่มที่เลือกไว้ก่อน
+const router = useRouter();
+function prepare() {
+  warm(tab.value === "student" ? "studentLogin" : "resolveLogin", "registerSession");
+  preloadPage(router, GROUPS[tab.value].home);
+}
+onMounted(() => whenIdle(prepare));
+watch(tab, prepare);
+
 const sid = ref("");
 const birth = ref("");
 const nid = ref("");

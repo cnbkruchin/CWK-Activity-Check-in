@@ -1,5 +1,9 @@
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../firebase";
+import { forgetAll } from "./remember";
+
+/** คำสั่งที่ไม่เปลี่ยนรายชื่อห้อง ครู หรือภาคเรียน นอกจากนี้ถือว่าข้อมูลอาจเปลี่ยน */
+const READ_ONLY = /^(get|preview|check|verify|server|register|resolveLogin|renew|kiosk)/;
 
 const GENERIC = {
   "functions/unavailable": "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่",
@@ -40,6 +44,7 @@ export async function call(name, data = {}, { timeout = 120_000 } = {}) {
     throw new ApiError(thaiMessage(e), e?.code ?? "unknown", e?.details);
   } finally {
     clearTimeout(timer);
+    if (!READ_ONLY.test(name) && !data?.warm) forgetAll(); // รวมกรณีผิดพลาด ข้อมูลบางส่วนอาจบันทึกไปแล้ว
   }
 }
 

@@ -2,7 +2,11 @@ import { collection, doc, documentId, getDoc, getDocs, orderBy, query, where } f
 import { db } from "../firebase";
 import { classLabel, classSort } from "./labels";
 import { semesterById } from "./semester";
+import { remember } from "./remember";
 import { dateKey } from "./time";
+
+/** Firestore ค้นแบบ "in" ได้ครั้งละ 30 ค่า */
+const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** กิจกรรมที่ครูคนนี้รับผิดชอบ (คนแรก = ข้อมูลเดิม + ผู้รับผิดชอบร่วม) ใหม่สุดก่อน */
 export async function activitiesOwnedBy(tid) {
@@ -13,11 +17,11 @@ export async function activitiesOwnedBy(tid) {
   return [...byId.values()].sort((x, y) => (y.start?.toMillis?.() ?? 0) - (x.start?.toMillis?.() ?? 0));
 }
 
-/** ห้องเรียนทั้งหมด เรียง ม.1/1 → ม.6/x */
-export async function loadClasses() {
+/** ห้องเรียนทั้งหมด เรียง ม.1/1 → ม.6/x (ใช้ซ้ำได้ 1 นาที · บันทึกข้อมูลแล้วอ่านใหม่ทันที) */
+export const loadClasses = remember(async () => {
   const snap = await getDocs(collection(db, "classes"));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => classSort(a.id, b.id));
-}
+});
 
 /** ห้องเรียนในภาคเรียนนั้น · ขึ้นปีการศึกษาใหม่แล้วใช้ทะเบียนห้องของปีนั้น (ห้องชื่อเดียวกันเป็นของนักเรียนรุ่นใหม่) */
 export async function classesOf(semester) {
@@ -28,22 +32,17 @@ export async function classesOf(semester) {
     .sort((a, b) => classSort(a.id, b.id));
 }
 
-export async function loadTeachers() {
+export const loadTeachers = remember(async () => {
   const snap = await getDocs(collection(db, "teachers"));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name).localeCompare(String(b.name), "th"));
-}
+});
 
 /** นักเรียน (สถานะใช้งาน) ของหลายห้อง */
 export async function studentsOfClasses(classIds, { includeInactive = false } = {}) {
-  const out = [];
-  for (let i = 0; i < classIds.length; i += 30) {
-    const snap = await getDocs(query(collection(db, "students"), where("classId", "in", classIds.slice(i, i + 30))));
-    snap.forEach((d) => {
-      const s = { id: d.id, ...d.data() };
-      if (includeInactive || s.status === "active") out.push(s);
-    });
-  }
-  return out.sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
+  const col = collection(db, "students");
+  const only = includeInactive ? [] : [where("status", "==", "active")];
+  const snaps = await Promise.all(chunk(classIds, 30).map((c) => getDocs(query(col, where("classId", "in", c), ...only))));
+  return snaps.flatMap((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }))).sort((a, b) => classSort(a.classId, b.classId) || a.number - b.number);
 }
 
 /** ผู้ที่จบหรือย้ายออกในปีการศึกษานั้น เรียงตามห้องสุดท้าย */
@@ -53,18 +52,15 @@ export async function studentsWhoLeft(year) {
 }
 
 export async function studentsByIds(ids) {
-  const chunks = [];
-  for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30));
-  const snaps = await Promise.all(chunks.map((c) => getDocs(query(collection(db, "students"), where(documentId(), "in", c)))));
+  const snaps = await Promise.all(chunk(ids, 30).map((c) => getDocs(query(collection(db, "students"), where(documentId(), "in", c)))));
   return snaps.flatMap((snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })));
 }
 
 /** นักเรียนของหลายห้องในปีการศึกษาที่ผ่านไปแล้ว (ห้องและเลขที่ของปีนั้น) */
 async function studentsOfYear(classIds, year) {
   const field = `classHistory.y${year}`;
-  const snaps = [];
-  for (let i = 0; i < classIds.length; i += 30) snaps.push(getDocs(query(collection(db, "students"), where(`${field}.classId`, "in", classIds.slice(i, i + 30)))));
-  return (await Promise.all(snaps)).flatMap((s) => s.docs.map((d) => inYear({ id: d.id, ...d.data() }, year))).filter((s) => !s.outThen);
+  const snaps = await Promise.all(chunk(classIds, 30).map((c) => getDocs(query(collection(db, "students"), where(`${field}.classId`, "in", c)))));
+  return snaps.flatMap((s) => s.docs.map((d) => inYear({ id: d.id, ...d.data() }, year))).filter((s) => !s.outThen);
 }
 const inYear = (s, year) => {
   const h = s.classHistory?.[`y${year}`];

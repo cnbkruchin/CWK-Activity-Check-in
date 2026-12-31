@@ -79,12 +79,16 @@ async function start() {
   descriptors.length = 0;
   Object.keys(captured).forEach((k) => delete captured[k]);
   try {
-    const [, s] = await Promise.all([loadFaceModels(), openCamera(video.value, "user")]);
-    stream = s;
+    // ออกจากหน้าระหว่างโหลดโมเดลหรือเปิดกล้อง ต้องปิดกล้องด้วย
+    const camera = openCamera(video.value, "user").then((s) => (alive ? (stream = s) : stopCamera(s)));
+    await Promise.all([loadFaceModels(), camera]);
+    if (!alive) return;
     loadingModels.value = false;
     instruction.value = props.mode === "enroll" ? `ยืนยันว่าเป็นคนจริง: ${CHALLENGE_TEXT.blink}` : "วางใบหน้าให้อยู่ในกรอบ มองตรงที่กล้อง";
     loop();
   } catch (e) {
+    if (!alive) return;
+    stopCamera(stream);
     loadingModels.value = false;
     error.value = e.message ?? "เปิดกล้องไม่ได้";
     emit("error", error.value);

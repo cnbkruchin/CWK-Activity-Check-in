@@ -32,7 +32,7 @@ onMounted(async () => {
       {
         fps: 12,
         qrbox: (w, h) => {
-          const s = Math.floor(Math.min(w, h) * 0.78);
+          const s = Math.max(50, Math.floor(Math.min(w, h) * 0.78)); // ขนาดเป็น 0 ได้ถ้าออกจากหน้าไปแล้ว ตัวสแกนรับต่ำสุด 50
           return { width: s, height: s };
         },
       },

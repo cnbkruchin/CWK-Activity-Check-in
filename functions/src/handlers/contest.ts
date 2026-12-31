@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { bool, obj, oneOf, RE, str } from "../lib/validate";
@@ -32,6 +33,7 @@ function mine(rows: Row[], id: string, groups: Record<string, (r: Row) => boolea
  * คะแนนรายคนของผู้อื่นไม่เปิดเผย (คะแนนห้องเปิดให้ทุกคนดูได้ ดู awardScores/{semesterId}_rooms)
  */
 export const getContest = onCall(callOpts(), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   const semesterId = semesterArg(obj(req.data));
   const read = async (id: string) => (await db.doc(`awardScores/${id}`).get()).data();
@@ -65,6 +67,7 @@ export const getContest = onCall(callOpts(), async (req) => {
 
 /** ความเห็นของครูที่ปรึกษาต่อการเสนอชื่อนักเรียนในห้อง (ฝ่ายกิจการฯ เห็นก่อนอนุมัติ นักเรียนไม่เห็น) */
 export const saveAwardOpinion = onCall(callOpts(), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom");
   const d = obj(req.data);
@@ -88,6 +91,7 @@ export const saveAwardOpinion = onCall(callOpts(), async (req) => {
 
 /** ประกาศผลรางวัลของภาคเรียนให้นักเรียนและครูทุกคนเห็น หรือยกเลิกการประกาศ (อนุมัติ/ยกเลิกรางวัลภายหลัง ประกาศปรับตามเอง) */
 export const announceAwards = onCall(callOpts(), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);

@@ -1,4 +1,5 @@
 import { db } from "./firebase";
+import type { ModuleId } from "./modules";
 
 export type Role =
   | "student"
@@ -81,6 +82,8 @@ export interface AppSettings {
     sheetName: string;
   };
   consent: { version: string; title: string; text: string };
+  /** โมดูลที่ปิดใช้งาน = false · ไม่มีในรายการ = เปิด (ดู lib/modules.ts) */
+  modules: Partial<Record<ModuleId, boolean>>;
 }
 
 export const DEFAULT_CONSENT_TEXT = [
@@ -155,6 +158,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     title: "หนังสือแจ้งและขอความยินยอมเก็บข้อมูลใบหน้าเพื่อการศึกษา",
     text: DEFAULT_CONSENT_TEXT,
   },
+  modules: {},
 };
 
 /** รวมค่าแบบลึก (deep merge) โดยใช้ค่าเริ่มต้นเติมช่องที่ขาด */
@@ -181,10 +185,12 @@ export function mergeDeep<T>(base: T, patch: unknown): T {
 }
 
 let cache: { at: number; value: AppSettings } | null = null;
+/** ในฐานข้อมูลจำลองอ่านใหม่ทุกครั้ง ชุดทดสอบจึงเห็นค่าที่เพิ่งเปลี่ยนทันที */
+const CACHE_MS = process.env.FUNCTIONS_EMULATOR === "true" ? 0 : 60_000;
 
 /** อ่านค่าตั้งค่าระบบ (แคช 60 วินาทีต่อ instance) */
 export async function getSettings(force = false): Promise<AppSettings> {
-  if (!force && cache && Date.now() - cache.at < 60_000) return cache.value;
+  if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.value;
   const snap = await db.doc("settings/app").get();
   const value = mergeDeep(DEFAULT_SETTINGS, snap.exists ? snap.data() : {});
   cache = { at: Date.now(), value };
@@ -203,6 +209,7 @@ export function publicSettings(s: AppSettings) {
     schoolAddress: s.schoolAddress,
     logoUrl: s.logoUrl,
     themeColor: s.themeColor,
+    modules: s.modules,
   };
 }
 

@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { callOpts } from "../config";
 import { bucket, db, FieldValue, Timestamp } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
 import { bool, num, obj, oneOf, RE, str, strArr } from "../lib/validate";
@@ -75,6 +76,7 @@ export const checkActivityRequest = onCall(callOpts(), async (req) => {
 
 /** ครูส่งคำขอใหม่ หรือแก้คำขอของตนที่ยังไม่ได้ข้อสรุป (แก้คำขอที่ถูกส่งกลับ = ส่งใหม่) */
 export const saveActivityRequest = onCall(callOpts(), async (req) => {
+  await requireModule("requests");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, ...TEACHERS);
   const d = obj(req.data);
@@ -227,6 +229,7 @@ export const withdrawActivityRequest = onCall(callOpts(), async (req) => {
 
 /** ฝ่ายกิจการนักเรียนส่งคำขอกลับให้แก้ไข หรือไม่อนุมัติ · การอนุมัติคือการเปิดระบบให้ผ่าน upsertActivity */
 export const reviewActivityRequest = onCall(callOpts(), async (req) => {
+  await requireModule("requests");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);

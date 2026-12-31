@@ -18,7 +18,7 @@
             <tr v-for="l in logs" :key="l.id">
               <td class="small">{{ thaiDateTime(l.at) }}</td>
               <td>{{ l.actorName }}</td>
-              <td>{{ ACTIONS[l.action] ?? l.action }}</td>
+              <td>{{ auditText(l) }}</td>
               <td class="small mono">{{ l.target }}</td>
               <td>{{ l.reason }}</td>
               <td><details v-if="l.before || l.after"><summary class="small">ดู</summary><pre class="small">{{ JSON.stringify({ before: l.before, after: l.after }, null, 1) }}</pre></details></td>
@@ -35,7 +35,7 @@
 import { onMounted, ref, watch } from "vue";
 import { collection, getDocs, limit, orderBy, query, startAfter, where } from "firebase/firestore";
 import { db } from "../../firebase";
-import { AUDIT_LABEL as ACTIONS } from "../../lib/audit";
+import { AUDIT_LABEL as ACTIONS, auditText } from "../../lib/audit";
 import { thaiDateTime } from "../../lib/time";
 
 const action = ref("");

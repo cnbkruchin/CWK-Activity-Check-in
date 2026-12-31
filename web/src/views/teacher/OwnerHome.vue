@@ -8,7 +8,7 @@
       <RouterLink class="btn" to="/t/activities">กิจกรรมที่รับผิดชอบทั้งหมด</RouterLink>
     </header>
 
-    <p v-if="mine && !mine.length" class="alert info">ยังไม่มีกิจกรรมที่กำหนดให้คุณเป็นผู้รับผิดชอบ เมื่อฝ่ายกิจการนักเรียนเปิดระบบให้แล้ว กิจกรรมจะแสดงที่หน้านี้ · <RouterLink to="/t/requests">ขอจัดกิจกรรม</RouterLink></p>
+    <p v-if="mine && !mine.length" class="alert info">ยังไม่มีกิจกรรมที่กำหนดให้คุณเป็นผู้รับผิดชอบ เมื่อฝ่ายกิจการนักเรียนเปิดระบบให้แล้ว กิจกรรมจะแสดงที่หน้านี้<template v-if="moduleOn('requests')"> · <RouterLink to="/t/requests">ขอจัดกิจกรรม</RouterLink></template></p>
 
     <MyRequestsNote />
 
@@ -68,13 +68,15 @@ import TodayActivities from "../../components/TodayActivities.vue";
 import WorkList from "../../components/WorkList.vue";
 import { followUpReady } from "../../lib/awardFiles";
 import { useRoomBoard } from "../../lib/liveBoard";
+import { moduleOn } from "../../lib/modules";
 
 const semester = ref(null);
 const mine = ref(null); // null ระหว่างโหลด · ใหม่สุดก่อน
 /** กิจกรรมที่จัดแล้วแต่ยังไม่ส่งรายงานหรือภาพ · กิจกรรมก่อนเริ่มใช้รายงานในระบบไม่ต้องส่งย้อนหลัง */
 const { base } = useRoomBoard(() => semester.value?.id);
 const followUp = computed(() => {
-  const since = base.value?.trackedSince;
+  // ปิดการประกวดไว้ตั้งแต่ต้นภาค ไม่มีเอกสารคะแนน: เตือนเฉพาะกิจกรรมใน 30 วันล่าสุด
+  const since = base.value?.trackedSince ?? (moduleOn("contest") ? null : Date.now() - 30 * 86_400_000);
   if (!followUpReady.value || !since || semester.value?.status !== "active") return [];
   return past.value
     .filter((a) => toMs(a.end) > since)

@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
 import { bucket, db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
 import { bool, num, obj, RE, str } from "../lib/validate";
@@ -21,6 +22,7 @@ async function requireRunning(a: ActivityDoc): Promise<void> {
 
 /** ครูที่ปรึกษาเช็กอินว่าอยู่ร่วมกิจกรรมกับนักเรียน (อยู่ในพื้นที่และในเวลากิจกรรม) */
 export const advisorCheckIn = onCall(callOpts(), async (req) => {
+  await requireModule("followUp");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom");
   const d = obj(req.data);
@@ -52,6 +54,7 @@ export const advisorCheckIn = onCall(callOpts(), async (req) => {
 
 /** ครูผู้รับผิดชอบกิจกรรม/ฝ่ายกิจการฯ บันทึกหรือยกเลิกการอยู่ร่วมของครูที่ปรึกษา (กรณี GPS ใช้ไม่ได้ หรือเช็กอินแล้วไม่อยู่) */
 export const setAdvisorPresence = onCall(callOpts(), async (req) => {
+  await requireModule("followUp");
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const id = activityArg(d);
@@ -73,6 +76,7 @@ export const setAdvisorPresence = onCall(callOpts(), async (req) => {
 
 /** รายงานผลการจัดกิจกรรม (ครูผู้รับผิดชอบกิจกรรม/ฝ่ายกิจการฯ) ส่งหลังกิจกรรมจบ แก้ไขได้จนกว่าจะปิดภาคเรียน */
 export const saveActivityReport = onCall(callOpts(), async (req) => {
+  await requireModule("followUp");
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const id = activityArg(d);

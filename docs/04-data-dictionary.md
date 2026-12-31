@@ -54,10 +54,11 @@
 | kiosk.{rateFacePerMin, rateQrPerMin, defaultSharePercent, spare, historyMinActivities, utilization} | number | 8, 12, 10, 1, 5, 0.8 | ค่าเริ่มต้นของสูตร iPad |
 | behaviorExport.columns.{studentId, fullName, classLabel, number, points, detail, dateRange} | string | ชื่อคอลัมน์ภาษาไทย | การจับคู่คอลัมน์ส่งออกคะแนนพฤติกรรม |
 | behaviorExport.sheetName | string | คะแนนพฤติกรรม | ชื่อชีต |
+| modules | map รหัสโมดูล → boolean | {} | โมดูลที่เปิด/ปิด ไม่มีรหัส = เปิด: `face`, `kiosk`, `requests`, `leaves`, `followUp`, `merit`, `contest`, `certificates`, `groups`, `led`, `dailyReport`, `behaviorExport` (แก้ด้วย `manageModules` เท่านั้น) |
 | consent.{version, title, text} | string | 1.0 / … | ข้อความความยินยอม (เปลี่ยน version = ขอความยินยอมใหม่) |
 
 ### `settings/public` — ค่าที่อ่านได้ก่อนเข้าสู่ระบบ (CF)
-`schoolName`, `schoolShortName`, `schoolAddress`, `logoUrl`, `themeColor`, `updatedAt`
+`schoolName`, `schoolShortName`, `schoolAddress`, `logoUrl`, `themeColor`, `modules`, `updatedAt`
 
 ### `settings/consentLetter` — ข้อความในหนังสือขออนุญาตผู้ปกครอง (CF: `saveConsentLetter`)
 | ฟิลด์ | ชนิด | ความหมาย |
@@ -328,7 +329,7 @@
 `activityRatings` = `activityId`, `semesterId`, `stars` (1–5), `comment` **ไม่มีชื่อ รหัส หรือเวลาของผู้ประเมิน** · `ratingSums` = `n`, `sum`, `s1`…`s5` · เอกสารการเช็กอินเก็บเพียง `ratedAt` ว่าประเมินแล้ว ไม่เก็บจำนวนดาว · ครูเห็นผลเมื่อมีผู้ประเมิน 5 คนขึ้นไป
 
 ### `counters/contest` (CF เท่านั้น)
-`since` = เวลาที่คิดคะแนนครั้งแรกหลังอัปเดตเป็น 1.14.0
+`since` = เวลาที่คิดคะแนนครั้งแรกหลังอัปเดตเป็น 1.14.0 · `gaps` = ช่วงที่ปิดโมดูลประเมินและรายงานผล `[{from, to}]` (ms) · `pausedAt` = เริ่มปิดเมื่อ (มีเฉพาะระหว่างปิด)
 
 ### `counters/awardCert_{ปีการศึกษา}` (CF เท่านั้น)
 `n` = เลขที่เกียรติบัตรล่าสุดของปีนั้น ไม่ใช้เลขซ้ำแม้ยกเลิกรางวัล

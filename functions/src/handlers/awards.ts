@@ -3,6 +3,7 @@ import { logger } from "firebase-functions/v2";
 import type { Timestamp } from "firebase-admin/firestore";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { obj, oneOf, RE, str, strArr } from "../lib/validate";
@@ -71,6 +72,7 @@ async function templateArg(v: unknown): Promise<string> {
 
 /** แก้เกณฑ์ให้คะแนนและโควตา แล้วคิดคะแนนของภาคเรียนที่เปิดดูอยู่ใหม่ */
 export const saveAwardRules = onCall(callOpts(heavy), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
@@ -86,6 +88,7 @@ export const saveAwardRules = onCall(callOpts(heavy), async (req) => {
 
 /** คิดคะแนนใหม่ทันที · ภาคเรียนที่ปิดแล้วใช้ผลของนักเรียน ณ วันปิด ไม่ประเมินซ้ำ */
 export const refreshAwardScores = onCall(callOpts(heavy), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   await requireTeacher(ctx, "affairs", "admin");
   const semesterId = semesterArg(obj(req.data));
@@ -124,6 +127,7 @@ async function recipientOf(kind: AwardKind, row: AnyRow): Promise<Partial<AwardD
  * ทุกใบลงทะเบียนคุมพร้อมรหัสตรวจสอบในขั้นตอนเดียวกัน จึงไม่มีเกียรติบัตรที่อยู่นอกทะเบียน
  */
 export const approveAwards = onCall(callOpts({ timeoutSeconds: 120, memory: "512MiB" }), async (req) => {
+  await requireModule("contest");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
@@ -277,6 +281,7 @@ async function classThen(semesterId: string, s: { id: string; data: StudentDoc }
  * also = เลขที่รางวัลอื่นที่ใช้แบบเดียวกันและออกไฟล์พร้อมกัน (ฝ่ายกิจการฯ พิมพ์ทีละหลายใบ) → ได้รหัสตรวจสอบของแต่ละใบกลับไป
  */
 export const getAwardCertificate = onCall(callOpts({ memory: "512MiB" }), async (req) => {
+  await requireModule("certificates");
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const id = str(d.awardId, "รางวัล", { max: 100, pattern: /^[A-Za-z0-9_-]+$/ });

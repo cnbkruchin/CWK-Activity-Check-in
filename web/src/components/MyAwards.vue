@@ -8,7 +8,7 @@
           <span class="small">{{ a.kind === "room" ? `ห้อง ${classLabel(a.classId)}` : a.name }}</span>
           <span class="small muted"> · {{ a.semesterLabel }} · เลขที่ {{ a.certNo }}</span>
         </span>
-        <button class="btn sm primary" type="button" :disabled="!!busy" @click="download(a)">{{ busy === a.id ? "กำลังสร้างไฟล์…" : "ดาวน์โหลดเกียรติบัตร" }}</button>
+        <button v-if="moduleOn('certificates')" class="btn sm primary" type="button" :disabled="!!busy" @click="download(a)">{{ busy === a.id ? "กำลังสร้างไฟล์…" : "ดาวน์โหลดเกียรติบัตร" }}</button>
       </li>
     </ul>
     <button v-if="list.length > shown.length" class="btn sm ghost" type="button" @click="all = true">ดูทั้งหมด {{ list.length }} รางวัล</button>
@@ -21,6 +21,7 @@ import AppIcon from "./AppIcon.vue";
 import { classAwards, downloadAward, myAwards } from "../lib/awardFiles";
 import { errorText } from "../lib/api";
 import { classLabel } from "../lib/labels";
+import { moduleOn } from "../lib/modules";
 import { toast } from "../lib/toast";
 
 const props = defineProps({

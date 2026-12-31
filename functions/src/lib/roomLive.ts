@@ -2,6 +2,7 @@ import type { DocumentSnapshot, Query } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { db, rtdb } from "./firebase";
 import { timesOf, type ActivityDoc } from "./activity";
+import { moduleOn } from "./modules";
 import { getSettings } from "./settings";
 import { refreshRooms } from "./awardScores";
 import { liveCells, type LiveAttendance, type LiveCell } from "./liveCells";
@@ -109,6 +110,7 @@ export const removeLive = (semesterId: string, id: string): Promise<void> => nod
  */
 export async function refreshBoard(id: string, a: ActivityDoc, classIds: string[]): Promise<void> {
   try {
+    if (!(await moduleOn("contest"))) return;
     if (a.status === "closed") await refreshRooms(a.semesterId, classIds);
     else if (isLive(a) && (await nodeRef(a.semesterId, id).child("outUntil").get()).exists()) await updateLive(id, classIds);
   } catch (e) {

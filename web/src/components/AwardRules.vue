@@ -7,6 +7,7 @@
       <span><strong>มีข้อประเมินใหม่ที่ยังไม่ได้ใช้</strong> น้ำหนักที่โรงเรียนตั้งไว้เองยังใช้ตามเดิม ข้อใหม่ของ{{ old.map((k) => AWARD_LABEL[k]).join(" และ") }}จึงมีน้ำหนัก 0</span>
       <div><button class="btn sm" type="button" :disabled="busy" @click="useNew">ใช้น้ำหนักแนะนำชุดใหม่</button> <span class="muted">ยังไม่บันทึกจนกว่าจะกดบันทึกด้านล่าง</span></div>
     </div>
+    <p v-if="closed.length" class="alert info small">โรงเรียนปิดใช้งาน {{ closed.join(" และ ") }} อยู่ ข้อที่ใช้ข้อมูลนี้ไม่นำมาคิดคะแนน</p>
     <fieldset class="card plain" :disabled="!canManage || busy">
       <h2>เกณฑ์ทั่วไป</h2>
       <div class="grid-3">
@@ -53,10 +54,13 @@
 import { computed, ref, watch } from "vue";
 import { AWARD_LABEL, DEFAULT_RULES, KIND_UNIT, KINDS, METRIC_HINT, METRICS, oldRuleKinds, rulesOf, SCOPE_LABEL, SCOPES, TIEBREAKS, weightSum } from "../lib/awards";
 import { call, errorText } from "../lib/api";
+import { MODULES } from "../lib/moduleList";
+import { moduleOn } from "../lib/modules";
 import { toast } from "../lib/toast";
 
 const props = defineProps({ rules: { type: Object, default: null }, semesterId: { type: String, required: true }, canManage: Boolean, ready: Boolean });
 const emit = defineEmits(["saved"]);
+const closed = computed(() => ["face", "followUp"].filter((m) => !moduleOn(m)).map((m) => `“${MODULES[m].label}”`));
 const f = ref(rulesOf(props.rules));
 const busy = ref(false);
 const old = computed(() => oldRuleKinds(props.rules).filter((k) => Object.keys(METRICS[k]).some((m) => props.rules.weights[k][m] === undefined && !f.value.weights[k][m])));

@@ -94,7 +94,7 @@
       <p v-if="busy" class="center"><span class="spinner dark"></span></p>
 
       <InstallHint />
-      <p class="center small"><RouterLink to="/kiosk">เปิดโหมด iPad ส่วนกลาง (kiosk)</RouterLink></p>
+      <p v-if="moduleOn('kiosk')" class="center small"><RouterLink to="/kiosk">เปิดโหมด iPad ส่วนกลาง (kiosk)</RouterLink></p>
     </template>
     <p class="center muted"><VersionLink /></p>
   </main>
@@ -109,6 +109,7 @@ import InstallHint from "../components/InstallHint.vue";
 import VersionLink from "../components/VersionLink.vue";
 import { chooseGroup, linkGmail, loginGoogle, loginStudent, loginTeacherEmail, mailResetLink, signOut, state } from "../lib/state";
 import { errorText } from "../lib/api";
+import { moduleOn } from "../lib/modules";
 import { toast } from "../lib/toast";
 import { normalizeNationalId } from "../lib/nationalId";
 import { arabicDigits } from "../lib/classes";

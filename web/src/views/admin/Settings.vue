@@ -23,8 +23,8 @@
         <div class="grid-3">
           <label class="field">รอบหมุน QR (วินาที)<input v-model.number="s.qr.rotationSec" type="number" min="10" max="120" /></label>
           <label class="field">ผ่อนผันหลังหมดรอบ (วินาที)<input v-model.number="s.qr.graceSec" type="number" min="0" max="120" /></label>
-          <label class="field">เกณฑ์ใบหน้า (Euclidean)<input v-model.number="s.face.threshold" type="number" min="0.3" max="0.7" step="0.01" /></label>
-          <label class="field">เกณฑ์ใบหน้า iPad 1:N<input v-model.number="s.face.kioskThreshold" type="number" min="0.3" max="0.7" step="0.01" /></label>
+          <label v-if="moduleOn('face')" class="field">เกณฑ์ใบหน้า (Euclidean)<input v-model.number="s.face.threshold" type="number" min="0.3" max="0.7" step="0.01" /></label>
+          <label v-if="moduleOn('face') && moduleOn('kiosk')" class="field">เกณฑ์ใบหน้า iPad 1:N<input v-model.number="s.face.kioskThreshold" type="number" min="0.3" max="0.7" step="0.01" /></label>
           <label class="field">รัศมีเริ่มต้น (ม.)<input v-model.number="s.gps.defaultRadiusM" type="number" min="20" max="50" /></label>
           <label class="field">ความแม่นยำ GPS สูงสุด (ม.)<input v-model.number="s.gps.maxAccuracyM" type="number" min="5" max="100" /></label>
         </div>
@@ -40,7 +40,7 @@
         <label class="check"><input v-model="s.presence.checkoutWindowCountsAsEnd" type="checkbox" /> เช็กเอาต์ในช่วงเวลาเช็กเอาต์ ถือว่าอยู่จนจบกิจกรรม</label>
       </section>
 
-      <section class="card stack">
+      <section v-if="moduleOn('requests')" class="card stack">
         <h2>ครูขอจัดกิจกรรม</h2>
         <div class="grid-3">
           <label class="field">ส่งคำขอล่วงหน้าอย่างน้อย (วันทำการ)<input v-model.number="s.requestLeadDays" type="number" min="0" max="30" required /></label>
@@ -73,10 +73,10 @@
         <div class="grid-3">
           <label v-for="r in ['student', ...TEACHER_ROLES]" :key="r" class="field">{{ ROLE_LABEL[r] }}<input v-model.number="s.maxDevicesByRole[r]" type="number" min="1" max="10" /></label>
           <label class="field">session หมดอายุ (วัน)<input v-model.number="s.sessionTtlDays" type="number" min="1" max="90" /></label>
-          <label class="field">maxKiosks<input v-model.number="s.maxKiosks" type="number" min="0" max="100" /></label>
+          <label v-if="moduleOn('kiosk')" class="field">maxKiosks<input v-model.number="s.maxKiosks" type="number" min="0" max="100" /></label>
         </div>
-        <h3>iPad ส่วนกลาง</h3>
-        <div class="grid-3">
+        <h3 v-if="moduleOn('kiosk')">iPad ส่วนกลาง</h3>
+        <div v-if="moduleOn('kiosk')" class="grid-3">
           <label class="field">ความเร็วใบหน้า (คน/นาที)<input v-model.number="s.kiosk.rateFacePerMin" type="number" min="1" max="60" step="0.5" /></label>
           <label class="field">ความเร็ว QR (คน/นาที)<input v-model.number="s.kiosk.rateQrPerMin" type="number" min="1" max="60" step="0.5" /></label>
           <label class="field">kioskShare เริ่มต้น (%)<input v-model.number="s.kiosk.defaultSharePercent" type="number" min="1" max="100" /></label>
@@ -86,7 +86,7 @@
         </div>
       </section>
 
-      <section class="card stack">
+      <section v-if="moduleOn('behaviorExport')" class="card stack">
         <h2>ส่งออกคะแนนพฤติกรรม (การจับคู่คอลัมน์)</h2>
         <div class="grid-2">
           <label v-for="(label, k) in exportLabels" :key="k" class="field">{{ label }}<input v-model="s.behaviorExport.columns[k]" maxlength="60" /></label>
@@ -94,7 +94,7 @@
         </div>
       </section>
 
-      <section class="card stack">
+      <section v-if="moduleOn('face')" class="card stack">
         <h2>ข้อความความยินยอม (PDPA)</h2>
         <p class="small muted">ใช้ทั้งหน้าความยินยอมในแอปและ<RouterLink v-if="canSwitchTo('affairs')" to="/t/consent-letter">หนังสือขออนุญาตผู้ปกครอง</RouterLink><template v-else>หนังสือขออนุญาตผู้ปกครอง (ฝ่ายกิจการนักเรียนดูแล)</template> · แต่ละรายการขึ้นต้นด้วยเลขและจุด เช่น “1. วัตถุประสงค์: …”</p>
         <label class="field">เวอร์ชัน (เปลี่ยนแล้วนักเรียนต้องยินยอมใหม่)<input v-model="s.consent.version" maxlength="20" /></label>
@@ -102,6 +102,7 @@
         <label class="field">ข้อความ<textarea v-model="s.consent.text" rows="12"></textarea></label>
       </section>
 
+      <p v-if="MODULE_IDS.some((m) => !moduleOn(m))" class="small muted">ไม่แสดงค่าของโมดูลที่ปิดอยู่ ค่าที่ตั้งไว้ยังอยู่ครบ · <RouterLink to="/t/admin/modules">โมดูลที่เปิดใช้</RouterLink></p>
       <button class="btn primary xl block" :disabled="busy">บันทึกการตั้งค่า</button>
     </form>
   </main>
@@ -114,6 +115,8 @@ import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
 import { canSwitchTo, state } from "../../lib/state";
 import { ROLE_LABEL, TEACHER_ROLES } from "../../lib/labels";
+import { MODULE_IDS } from "../../lib/moduleList";
+import { moduleOn } from "../../lib/modules";
 import { toast } from "../../lib/toast";
 
 const DEFAULTS = {

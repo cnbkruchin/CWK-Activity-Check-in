@@ -32,6 +32,7 @@ export { onLeaveCreated, onAppealCreated, reviewLeave, recordLeave, reviewAppeal
 export { upsertSemester, processSemester, adjustPoints, refreshClassResults } from "./handlers/results";
 export { importStudents, upsertTeacher, importTeachers, setClassAdvisors, setStudentStatus, saveSettings } from "./handlers/admin";
 export { schoolYearPlan, startSchoolYear } from "./handlers/schoolYear";
+export { manageModules } from "./handlers/modules";
 export { getStudentRecord } from "./handlers/record";
 export { resetTeacherPasswords } from "./handlers/passwords";
 export { startEmailVerification, confirmEmail } from "./handlers/email";

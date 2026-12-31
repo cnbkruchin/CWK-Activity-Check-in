@@ -4,7 +4,7 @@
       <h1>แดชบอร์ด</h1>
       <div class="dash-links">
         <RouterLink class="btn" to="/t/executive">รายงานผู้บริหาร (A4)</RouterLink>
-        <RouterLink class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
+        <RouterLink v-if="moduleOn('led')" class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
       </div>
     </div>
 
@@ -113,6 +113,7 @@ import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, L
 import { db } from "../../firebase";
 import { allSemesters } from "../../lib/semester";
 import { classLabel, classSort } from "../../lib/labels";
+import { moduleOn } from "../../lib/modules";
 import { dateKey, thaiDateShort, thaiDateTime } from "../../lib/time";
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, CategoryScale, BarController, BarElement, Tooltip, Legend);

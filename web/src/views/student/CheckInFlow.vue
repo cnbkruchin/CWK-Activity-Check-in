@@ -138,6 +138,7 @@ async function init() {
     if (kind === "in" && c.checkedInAt) return fail("คุณเช็กอินกิจกรรมนี้ไปแล้ว");
     if (kind === "out" && c.checkedOutAt) return fail("คุณเช็กเอาต์กิจกรรมนี้ไปแล้ว");
     if (kind === "out" && !c.checkedInAt) return fail("ยังไม่ได้เช็กอินกิจกรรมนี้ กรุณาเช็กอินก่อน");
+    if (!c.modes.some((m) => m === "A" || m === "B")) return fail("กิจกรรมนี้เช็กอินด้วยมือถือไม่ได้ กรุณาแสดงบัตร QR ให้ครูสแกน", c.modes.includes("C"));
     if (c.faceStatus !== "approved") {
       return fail("ใบหน้าของคุณยังไม่ได้รับอนุมัติ (หรือไม่ได้ยินยอม) กรุณาให้ครูสแกนบัตร QR (รูปแบบ C) หรือเช็กอินที่ iPad ส่วนกลาง", true);
     }
@@ -189,7 +190,7 @@ async function onFace(res) {
     step.value = "done";
     if (navigator.vibrate) navigator.vibrate(120);
   } catch (e) {
-    fail(errorText(e), e?.details?.code === "face_not_approved");
+    fail(errorText(e), ["face_not_approved", "use_card"].includes(e?.details?.code));
     if (/QR/.test(message.value)) qrToken.value = "";
   }
 }

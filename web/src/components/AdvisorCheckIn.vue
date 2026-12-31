@@ -1,7 +1,7 @@
 <template>
-  <div v-if="rooms.length && ready" class="box">
+  <div v-if="rooms.length && contestReady" class="box">
     <p v-if="me" class="ok-text small">✔ เช็กอินอยู่ร่วมกิจกรรมแล้ว {{ thaiTime(me.at) }}<span v-if="me.by !== 'self'" class="muted"> · บันทึกโดย {{ me.byName }}</span></p>
-    <template v-else>
+    <template v-else-if="followUpReady">
       <button v-if="now >= t.checkInOpen && now <= t.end" class="btn sm primary" type="button" :disabled="busy" @click="checkIn">{{ busy ? "กำลังตรวจตำแหน่ง…" : "เช็กอินครูที่ปรึกษา" }}</button>
       <p class="small muted">{{ now < t.checkInOpen ? `ครูที่ปรึกษาเช็กอินได้ตั้งแต่ ${thaiTime(t.checkInOpen)}` : now <= t.end ? "กดเมื่ออยู่ที่จุดกิจกรรม เพื่อบันทึกว่าอยู่ร่วมกิจกรรมกับนักเรียน" : "ไม่ได้เช็กอินครูที่ปรึกษา ถ้าอยู่ร่วมกิจกรรม ให้ครูผู้รับผิดชอบกิจกรรมบันทึกให้" }}</p>
     </template>
@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { call, errorText } from "../lib/api";
-import { followUpReady as ready } from "../lib/awardFiles";
+import { contestReady, followUpReady } from "../lib/awardFiles";
 import { studentsOfClasses } from "../lib/data";
 import { currentPosition, geoErrorText } from "../lib/geo";
 import { classLabel } from "../lib/labels";

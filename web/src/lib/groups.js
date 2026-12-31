@@ -5,6 +5,8 @@
  *
  * สิทธิ์จริงตรวจจากบทบาทที่ Security Rules และ Cloud Functions · ไฟล์นี้กำหนดว่าแต่ละหน้าที่เห็นอะไร
  */
+import { allows } from "./moduleList.js";
+
 export const GROUPS = {
   student: {
     label: "นักเรียน",
@@ -95,20 +97,23 @@ export function groupForPage({ roles: need, classId }, { roles, group, classes =
 
 const item = (to, label, icon, extra = {}) => ({ to, label, icon, ...extra });
 const DEVICES = item("/t/devices", "บัญชีของฉัน", "user", { short: "บัญชี" });
-const CONTEST = item("/t/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด" });
-const REGISTER = item("/t/certificate-register", "ทะเบียนคุมเกียรติบัตร", "report", { short: "ทะเบียน" });
-const REQUESTS = item("/t/requests", "ขอจัดกิจกรรม", "plus", { short: "ขอจัด" });
-const REQUEST_REGISTER = item("/t/request-register", "ทะเบียนคำขอจัดกิจกรรม", "file", { short: "ทะเบียนคำขอ" });
-const LED = item("/led", "จอ LED", "screen", { newTab: true });
+const CONTEST = item("/t/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด", module: "contest" });
+const REGISTER = item("/t/certificate-register", "ทะเบียนคุมเกียรติบัตร", "report", { short: "ทะเบียน", module: "certificates" });
+const REQUESTS = item("/t/requests", "ขอจัดกิจกรรม", "plus", { short: "ขอจัด", module: "requests" });
+const REQUEST_REGISTER = item("/t/request-register", "ทะเบียนคำขอจัดกิจกรรม", "file", { short: "ทะเบียนคำขอ", module: "requests" });
+const LED = item("/led", "จอ LED", "screen", { newTab: true, module: "led" });
+
+/** หน้ารวมเรื่องรอพิจารณา: ชื่อตามโมดูลที่เปิดอยู่ */
+export const approvalsLabel = (modules) => (!allows(modules, "leaves") ? "คำขอจัดกิจกรรม" : !allows(modules, "requests") ? "คำร้องและใบลา" : "คำขอ คำร้อง และใบลา");
 
 /** เมนูของแต่ละกลุ่ม แบ่งเป็นหมวด */
 const NAV = {
   student: () => [
     ["", [
       item("/s", "หน้าหลัก", "home"),
-      item("/s/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด" }),
+      item("/s/contest", "การประกวดดีเด่น", "trophy", { short: "ประกวด", module: "contest" }),
       item("/s/history", "ชั่วโมงและคะแนน", "chart", { short: "ชั่วโมง/คะแนน" }),
-      item("/s/requests", "ใบลาและคำร้อง", "inbox", { short: "ใบลา/คำร้อง" }),
+      item("/s/requests", "ใบลาและคำร้อง", "inbox", { short: "ใบลา/คำร้อง", module: "leaves" }),
       item("/s/profile", "บัญชีของฉัน", "user", { short: "บัญชี" }),
     ]],
   ],
@@ -118,7 +123,7 @@ const NAV = {
     ["ห้องที่ปรึกษา", classes.map((c) => item(`/t/class/${c}`, `ห้อง ${classLabel(c)}`, "users", { short: classLabel(c) }))],
     ["เอกสาร", [
       item("/t/reports", "รายงาน", "report"),
-      ...(classes.length ? [item("/t/consent-letter", "หนังสือขออนุญาตผู้ปกครอง", "letter", { short: "หนังสือขออนุญาต" })] : []),
+      ...(classes.length ? [item("/t/consent-letter", "หนังสือขออนุญาตผู้ปกครอง", "letter", { short: "หนังสือขออนุญาต", module: "face" })] : []),
     ]],
     ["บัญชี", [DEVICES]],
   ],
@@ -132,24 +137,24 @@ const NAV = {
     ]],
     ["บัญชี", [DEVICES]],
   ],
-  affairs: () => [
+  affairs: ({ modules }) => [
     ["", [item("/t/affairs", "หน้าหลัก", "home")]],
     ["งานกิจกรรม", [
       item("/t/activities", "กิจกรรม", "calendar"),
-      item("/t/approvals", "คำขอ คำร้อง และใบลา", "inbox", { short: "คำขอ/คำร้อง", badge: "approvals" }),
+      item("/t/approvals", approvalsLabel(modules), "inbox", { short: "คำขอ/คำร้อง", badge: "approvals", module: ["requests", "leaves"] }),
       REQUEST_REGISTER,
-      item("/t/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad" }),
+      item("/t/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad", module: "kiosk" }),
       item("/t/semesters", "ภาคเรียนและเกณฑ์", "sliders"),
     ]],
     ["นักเรียน", [
       item("/t/classes", "ห้องเรียน", "users"),
-      item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน" }),
-      item("/t/groups", "กลุ่มนักเรียน", "tag"),
+      item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน", module: "face" }),
+      item("/t/groups", "กลุ่มนักเรียน", "tag", { module: "groups" }),
       item("/t/results", "ผลการประเมิน", "check"),
     ]],
     ["การประกวดดีเด่น", [
-      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด" }),
-      item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล" }),
+      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด", module: "contest" }),
+      item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล", module: "contest" }),
       REGISTER,
     ]],
     ["รายงาน", [
@@ -159,8 +164,8 @@ const NAV = {
       LED,
     ]],
     ["เอกสาร", [
-      item("/t/certificates", "เกียรติบัตร", "award"),
-      item("/t/consent-letter", "หนังสือขออนุญาตผู้ปกครอง", "letter"),
+      item("/t/certificates", "เกียรติบัตร", "award", { module: "certificates" }),
+      item("/t/consent-letter", "หนังสือขออนุญาตผู้ปกครอง", "letter", { module: "face" }),
     ]],
     ["บัญชี", [DEVICES]],
   ],
@@ -170,9 +175,9 @@ const NAV = {
       item("/t/dashboard", "แดชบอร์ด", "chart"),
       item("/t/executive", "รายงานผู้บริหาร", "report", { short: "รายงาน A4" }),
       item("/t/reports", "รายงาน", "file"),
-      item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน" }),
-      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด" }),
-      item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล" }),
+      item("/t/registration", "การลงทะเบียนใบหน้า", "face", { short: "ลงทะเบียน", module: "face" }),
+      item("/t/contest", "กระดานคะแนนสด", "chart", { short: "ประกวด", module: "contest" }),
+      item("/t/awards", "คะแนนห้องและรางวัล", "trophy", { short: "รางวัล", module: "contest" }),
       REGISTER,
       item("/t/activities", "กิจกรรม", "calendar"),
       REQUEST_REGISTER,
@@ -189,18 +194,22 @@ const NAV = {
       item("/t/admin/sessions", "เครื่องที่เข้าสู่ระบบ", "device"),
     ]],
     ["ระบบ", [
-      item("/t/admin/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad" }),
+      item("/t/admin/kiosks", "iPad ส่วนกลาง", "tablet", { short: "iPad", module: "kiosk" }),
+      item("/t/admin/modules", "โมดูลที่เปิดใช้", "grid", { short: "โมดูล" }),
       item("/t/admin/settings", "ตั้งค่าระบบ", "settings"),
       item("/t/admin/activities", "ข้อมูลกิจกรรม", "calendar"),
       item("/t/admin/audit", "ประวัติการใช้งานระบบ", "history"),
-      item("/t/admin/export", "ส่งออกคะแนนพฤติกรรม", "export"),
+      item("/t/admin/export", "ส่งออกคะแนนพฤติกรรม", "export", { module: "behaviorExport" }),
     ]],
     ["บัญชี", [DEVICES]],
   ],
 };
 
-export function navSections(group, { classes = [], classLabel = (c) => c } = {}) {
-  return (NAV[group]?.({ classes, classLabel }) ?? []).filter(([, items]) => items.length).map(([title, items]) => ({ title, items }));
+/** modules = สถานะโมดูลที่บันทึกไว้ เมนูของโมดูลที่ปิดไม่แสดง (หมวดที่ไม่เหลือเมนูก็ไม่แสดง) */
+export function navSections(group, { classes = [], classLabel = (c) => c, modules } = {}) {
+  return (NAV[group]?.({ classes, classLabel, modules }) ?? [])
+    .map(([title, items]) => ({ title, items: items.filter((i) => allows(modules, i.module)) }))
+    .filter((s) => s.items.length);
 }
 
 const TABS = {

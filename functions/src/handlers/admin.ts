@@ -503,6 +503,7 @@ function validateSettings(input: Record<string, unknown>, cur: AppSettings): App
       title: str(s.consent.title, "หัวข้อความยินยอม", { max: 200 }),
       text: str(s.consent.text, "ข้อความยินยอม", { max: 10000 }),
     },
+    modules: cur.modules, // เปลี่ยนที่หน้าโมดูลเท่านั้น (manageModules)
   };
   if (out.windows.onTimeMin > out.windows.lateUntilMin) fail("invalid-argument", "ช่วงตรงเวลาต้องไม่เกินช่วงสาย");
   return out;

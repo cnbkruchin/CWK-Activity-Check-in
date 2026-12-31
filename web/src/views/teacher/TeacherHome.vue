@@ -25,7 +25,7 @@
           <p class="small muted">อัตราเข้าร่วม {{ fmtNum(stats(c).rate ?? 0) }}% · คะแนนรวม {{ (stats(c).points ?? 0).toLocaleString("th-TH") }}</p>
         </template>
         <p v-else class="small muted">ยังไม่มีผลสรุปของภาคเรียนนี้</p>
-        <RoomScore v-if="semester" :class-id="c" :semester-id="semester.id" />
+        <RoomScore v-if="semester && moduleOn('contest')" :class-id="c" :semester-id="semester.id" />
       </RouterLink>
     </section>
     <p v-if="summary && classes.length" class="small muted asof">ผลสรุป ณ {{ thaiDateTime(summary.updatedAt) }}</p>
@@ -52,6 +52,7 @@ import { fmtNum, thaiDateTime, thaiWeekday } from "../../lib/time";
 import { activeSemester } from "../../lib/semester";
 import { activitiesToday, semesterSummary, studentsOfClasses } from "../../lib/data";
 import { regTally } from "../../lib/registration";
+import { moduleOn } from "../../lib/modules";
 import { countOf } from "../../lib/work";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
@@ -87,12 +88,12 @@ const todo = computed(() =>
     const note = classes.value.length > 1 ? `ห้อง ${classLabel(c)}` : "";
     const watchlist = stats(c) ? (stats(c).at_risk ?? 0) + (stats(c).fail ?? 0) : 0;
     return [
-      { key: `n${c}`, label: "ยังไม่ลงทะเบียนใบหน้า", icon: "student", tone: "warn", to: `/t/class/${c}?tab=register`, count: p.follow ?? 0, note: [note, "รวมผู้ที่ไม่อนุมัติและต้องส่งใหม่"].filter(Boolean).join(" · ") },
-      { key: `f${c}`, label: "ใบหน้ารออนุมัติ", icon: "face", to: `/t/class/${c}?tab=faces`, count: p.faces ?? 0, note },
-      { key: `l${c}`, label: "ใบลารออนุมัติ", icon: "letter", to: `/t/class/${c}?tab=leaves`, count: p.leaves ?? 0, note },
+      { module: "face", key: `n${c}`, label: "ยังไม่ลงทะเบียนใบหน้า", icon: "student", tone: "warn", to: `/t/class/${c}?tab=register`, count: p.follow ?? 0, note: [note, "รวมผู้ที่ไม่อนุมัติและต้องส่งใหม่"].filter(Boolean).join(" · ") },
+      { module: "face", key: `f${c}`, label: "ใบหน้ารออนุมัติ", icon: "face", to: `/t/class/${c}?tab=faces`, count: p.faces ?? 0, note },
+      { module: "leaves", key: `l${c}`, label: "ใบลารออนุมัติ", icon: "letter", to: `/t/class/${c}?tab=leaves`, count: p.leaves ?? 0, note },
       { key: `d${c}`, label: "คำขอย้ายเครื่อง", icon: "device", to: `/t/class/${c}?tab=devices`, count: p.devices ?? 0, note },
       { key: `r${c}`, label: "นักเรียนที่ต้องติดตาม", icon: "alert", tone: "warn", to: `/t/class/${c}?tab=students`, count: watchlist, note: [note, "เสี่ยงหรือไม่ผ่านเกณฑ์"].filter(Boolean).join(" · ") },
-    ];
+    ].filter((x) => moduleOn(x.module));
   }),
 );
 

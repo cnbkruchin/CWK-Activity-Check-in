@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { APP_URL, callOpts, QR_SECRET } from "../config";
 import type { Transaction } from "firebase-admin/firestore";
 import { db, FieldValue, Timestamp } from "../lib/firebase";
+import { isOn, requireModule, usableModes } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type TeacherDoc } from "../lib/ctx";
 import { getSettings, type AppSettings, type WindowSettings } from "../lib/settings";
@@ -207,7 +208,7 @@ export const upsertActivity = onCall(callOpts({ timeoutSeconds: 300, memory: "51
     kioskMethod,
   };
   const pctx = await planContext(draft, settings);
-  const enabled = modes.includes("D");
+  const enabled = modes.includes("D") && isOn(settings, "kiosk");
 
   if (dryRun) {
     const result = await db.runTransaction(async (tx) => {
@@ -375,7 +376,7 @@ async function kioskFields(tx: Transaction, id: string, a: ActivityDoc, pctx: Pl
     method: a.kioskMethod,
     spare: a.kioskSpare,
     override,
-    enabled: a.modes.includes("D"),
+    enabled: a.modes.includes("D") && isOn(settings, "kiosk"),
     available: await availableKiosks(tx, a.windowStart.toMillis(), a.windowEnd.toMillis(), id),
     current: a.assignedKiosks ?? [],
   });
@@ -505,6 +506,7 @@ export const extendActivity = onCall(callOpts(), async (req) => {
 
 /** ครูปรับจำนวน iPad เอง (null = กลับไปใช้ค่าที่คำนวณอัตโนมัติ) */
 export const setKioskOverride = onCall(callOpts(), async (req) => {
+  await requireModule("kiosk");
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const id = str(d.id, "รหัสกิจกรรม", { pattern: RE.docId });
@@ -544,6 +546,7 @@ export const getQrToken = onCall(callOpts({ secrets: [QR_SECRET] }), async (req)
   if (a.status !== "published") fail("failed-precondition", "กิจกรรมนี้ยังไม่เผยแพร่หรือปิดไปแล้ว");
   if (!a.modes.includes("A")) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดใช้การสแกน QR (รูปแบบ A)");
   const settings = await getSettings();
+  if (!usableModes(a.modes, settings).includes("A")) fail("failed-precondition", "โรงเรียนปิดการเช็กอินด้วยใบหน้าอยู่ ให้ใช้ปุ่ม “สแกนบัตรนักเรียน” แทน");
   const now = Date.now();
   const rot = settings.qr.rotationSec;
   const slot = currentSlot(now, rot);

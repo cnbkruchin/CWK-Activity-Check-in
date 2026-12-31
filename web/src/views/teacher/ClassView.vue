@@ -143,7 +143,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>เลขที่</th><th>ชื่อ</th><th>ชม.</th><th>สถานะ</th><th>คะแนน</th><th>ใบหน้า</th><th>เครื่อง</th><th></th></tr></thead>
+          <thead><tr><th>เลขที่</th><th>ชื่อ</th><th>ชม.</th><th>สถานะ</th><th>คะแนน</th><th v-if="moduleOn('face')">ใบหน้า</th><th>เครื่อง</th><th></th></tr></thead>
           <tbody>
             <tr v-for="s in students" :key="s.studentId">
               <td>{{ s.number }}</td>
@@ -151,7 +151,7 @@
               <td>{{ hoursText(results[s.studentId]) }}<div v-if="isShare(results[s.studentId])" class="small muted">อบรม {{ trainingText(results[s.studentId]) }}</div></td>
               <td><span v-if="results[s.studentId]" class="badge" :class="STATUS_CLASS[results[s.studentId].status]">{{ statusText(results[s.studentId]) }}</span></td>
               <td>{{ results[s.studentId]?.points ?? 0 }}</td>
-              <td><span class="badge" :class="{ ok: s.faceStatus === 'approved', warn: s.faceStatus === 'pending', bad: s.faceStatus === 'rejected' }">{{ FACE_STATUS_LABEL[s.faceStatus] }}</span></td>
+              <td v-if="moduleOn('face')"><span class="badge" :class="{ ok: s.faceStatus === 'approved', warn: s.faceStatus === 'pending', bad: s.faceStatus === 'rejected' }">{{ FACE_STATUS_LABEL[s.faceStatus] }}</span></td>
               <td>{{ s.boundDeviceId ? "ผูกแล้ว" : "-" }}</td>
               <td class="row">
                 <button class="btn sm" type="button" @click="transcript(s)">Transcript</button>
@@ -266,6 +266,7 @@ import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, serverTimesta
 import { getDownloadURL, ref as sref } from "firebase/storage";
 import { db } from "../../firebase";
 import { storage } from "../../lib/storage";
+import { moduleOn } from "../../lib/modules";
 import { hasRole, myClasses, state } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { activeSemester } from "../../lib/semester";
@@ -295,7 +296,7 @@ const selected = ref(classId.value);
 // ครูที่ปรึกษาเลือกได้เฉพาะห้องของตน · ฝ่ายกิจการฯ เลือกได้ทุกห้อง
 const allClasses = ref([]);
 const classOptions = computed(() => (hasRole("affairs") ? allClasses.value : myClasses()));
-const tabs = {
+const TABS = {
   overview: "ภาพรวม",
   matrix: "การเข้าร่วมรายกิจกรรม",
   students: "สถานะรายคน",
@@ -305,8 +306,11 @@ const tabs = {
   leaves: "ใบลา",
   notes: "หมายเหตุ",
 };
-const tabOf = (v) => (typeof v === "string" && tabs[v] ? v : "overview");
+const TAB_MODULE = { register: "face", faces: "face", leaves: "leaves" };
+const tabs = computed(() => Object.fromEntries(Object.entries(TABS).filter(([k]) => moduleOn(TAB_MODULE[k]))));
+const tabOf = (v) => (typeof v === "string" && tabs.value[v] ? v : "overview");
 const tab = ref(tabOf(route.query.tab));
+watch(tabs, () => (tab.value = tabOf(tab.value)));
 /** ผลประเมินเก่ากว่านี้จะคำนวณใหม่อัตโนมัติเมื่อเปิดหน้า */
 const STALE_MS = 30 * 60_000;
 const JOINED = ["attended", "partial", "no_checkout"];
@@ -473,7 +477,7 @@ async function loadRequests() {
   try {
     const [dr, lv, nt] = await Promise.all([
       getDocs(query(collection(db, "deviceRequests"), cls, where("status", "==", "pending"))),
-      getDocs(query(collection(db, "leaves"), cls, orderBy("createdAt", "desc"))),
+      moduleOn("leaves") ? getDocs(query(collection(db, "leaves"), cls, orderBy("createdAt", "desc"))) : { docs: [] },
       getDocs(query(collection(db, "notes"), cls, orderBy("at", "desc"))),
     ]);
     if (cid !== classId.value) return;

@@ -14,19 +14,20 @@
 
     <section v-if="!alumni" id="card" class="card stack center">
       <h2>บัตร QR ของฉัน</h2>
-      <p class="small muted">ใช้เมื่อเช็กอินกับครู (รูปแบบ C) หรือที่ iPad (รูปแบบ D) กรณีไม่ใช้ใบหน้า</p>
+      <p class="small muted">{{ moduleOn("face") ? "ใช้เมื่อเช็กอินกับครู (รูปแบบ C) หรือที่ iPad (รูปแบบ D) กรณีไม่ใช้ใบหน้า" : "แสดงให้ครูสแกนเพื่อเช็กอินและเช็กเอาต์" }}</p>
       <canvas ref="qrCanvas" class="qr"></canvas>
       <p v-if="cardErr" class="err">{{ cardErr }}</p>
     </section>
 
-    <section v-if="s && !alumni" class="card stack">
+    <!-- ปิดโมดูลใบหน้าแล้ว ยังถอนความยินยอมและลบใบหน้าของตนได้ -->
+    <section v-if="s && !alumni && (moduleOn('face') || s.faceStatus !== 'none')" class="card stack">
       <h2>ข้อมูลใบหน้า (PDPA)</h2>
       <p>สถานะ: <span class="badge">{{ FACE_STATUS_LABEL[s.faceStatus] }}</span></p>
       <p class="small muted" v-if="s.consent">
         {{ s.consent.declined ? "ไม่ยินยอม" : s.consent.withdrawnAt ? "ถอนความยินยอมแล้ว" : "ยินยอมแล้ว" }}
         (ฉบับ {{ s.consent.version }})
       </p>
-      <RouterLink v-if="s.faceStatus !== 'approved' && s.faceStatus !== 'pending'" class="btn" to="/s/onboarding">ให้ความยินยอม / ลงทะเบียนใบหน้า</RouterLink>
+      <RouterLink v-if="moduleOn('face') && s.faceStatus !== 'approved' && s.faceStatus !== 'pending'" class="btn" to="/s/onboarding">ให้ความยินยอม / ลงทะเบียนใบหน้า</RouterLink>
       <button v-if="s.faceStatus !== 'none'" class="btn danger" type="button" :disabled="busy" @click="withdraw">ถอนความยินยอมและลบข้อมูลใบหน้า</button>
     </section>
 
@@ -59,6 +60,7 @@ import { call, errorText } from "../../lib/api";
 import { FACE_STATUS_LABEL, studentClassText } from "../../lib/labels";
 import { thaiDate } from "../../lib/time";
 import { confirmBox } from "../../lib/dialog";
+import { moduleOn } from "../../lib/modules";
 import { toast } from "../../lib/toast";
 import { enablePush } from "../../lib/push";
 

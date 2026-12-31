@@ -12,8 +12,8 @@
           <span class="small muted">{{ a.location?.name || "จุดกิจกรรม" }} · {{ ownerNamesOf(a) }} · เป้าหมาย {{ a.targetCount }} คน</span>
           <div v-if="canRun(a)" class="row">
             <RouterLink class="btn sm primary" :to="`/t/activities/${a.id}`">ติดตามสด</RouterLink>
-            <RouterLink v-if="a.modes?.includes('A')" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
-            <RouterLink v-if="a.modes?.includes('C')" class="btn sm" :to="`/t/activities/${a.id}/scan`">สแกนบัตร</RouterLink>
+            <RouterLink v-if="modesOf(a).includes('A')" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
+            <RouterLink v-if="modesOf(a).includes('C')" class="btn sm" :to="`/t/activities/${a.id}/scan`">สแกนบัตร</RouterLink>
           </div>
           <AdvisorCheckIn v-if="hasRole('homeroom')" :activity="a" />
         </div>
@@ -24,6 +24,7 @@
 
 <script setup>
 import AdvisorCheckIn from "./AdvisorCheckIn.vue";
+import { modesOf } from "../lib/modules";
 import { canSwitchTo, hasRole, ownerNamesOf, ownsActivity } from "../lib/state";
 import { thaiTime } from "../lib/time";
 

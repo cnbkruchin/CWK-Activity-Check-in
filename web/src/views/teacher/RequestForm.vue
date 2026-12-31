@@ -19,7 +19,7 @@
 
       <section class="card stack">
         <h2>นักเรียนที่เข้าร่วม</h2>
-        <TargetPicker v-model="f.spec" :classes="classes" :groups="groups" />
+        <TargetPicker v-model="f.spec" :classes="classes" :groups="shownGroups" />
         <div class="alert" :class="isEmptySpec(f.spec) || check?.unknownStudents.length ? 'warn' : 'info'">
           <template v-if="isEmptySpec(f.spec)">ยังไม่ได้เลือกนักเรียน</template>
           <template v-else>
@@ -46,7 +46,7 @@
 
       <section class="card stack">
         <h2>สิ่งที่ขอให้เตรียม</h2>
-        <label v-for="(label, k) in NEEDS" :key="k" class="check"><input v-model="f.needs" type="checkbox" :value="k" /> {{ label }}</label>
+        <label v-for="(label, k) in needOptions" :key="k" class="check"><input v-model="f.needs" type="checkbox" :value="k" /> {{ label }}</label>
         <label class="field">อื่น ๆ (ถ้ามี)<input v-model.trim="f.needsNote" maxlength="500" placeholder="เช่น เครื่องเสียง เก้าอี้ 100 ตัว" /></label>
       </section>
 
@@ -84,6 +84,7 @@ import TargetPicker from "../../components/TargetPicker.vue";
 import { formOfSaved, isOpen, lastNote, MAX_FILE_MB, MAX_FILES, NEEDS } from "../../lib/activityRequest";
 import { call, errorText } from "../../lib/api";
 import { loadClasses, loadTeachers } from "../../lib/data";
+import { moduleOn } from "../../lib/modules";
 import { loadRequest, requestsReady, useRequestCheck } from "../../lib/requests";
 import { state } from "../../lib/state";
 import { storage } from "../../lib/storage";
@@ -101,8 +102,12 @@ const saved = ref(null); // คำขอเดิมที่กำลังแ�
 const ready = ref(false);
 const busy = ref(false);
 const err = ref("");
-const f = reactive({ name: "", objective: "", date: "", startTime: "09:00", endTime: "12:00", locationName: "", spec: emptySpec(), coTeachers: [], needs: ["qr"], needsNote: "", exceptionReason: "", files: [] });
+const f = reactive({ name: "", objective: "", date: "", startTime: "09:00", endTime: "12:00", locationName: "", spec: emptySpec(), coTeachers: [], needs: [moduleOn("face") ? "qr" : "cards"], needsNote: "", exceptionReason: "", files: [] });
 
+/** สิ่งที่ขอได้ตามโมดูลที่เปิดอยู่ */
+const needOptions = computed(() => Object.fromEntries(Object.entries(NEEDS).filter(([k]) => moduleOn({ qr: "face", ipad: "kiosk" }[k]))));
+const needs = computed(() => f.needs.filter((k) => k in needOptions.value));
+const shownGroups = computed(() => (moduleOn("groups") ? groups.value : groups.value.filter((g) => f.spec.groups.includes(g.id))));
 const returned = computed(() => (saved.value?.status === "returned" ? lastNote(saved.value) : ""));
 const nameOf = (tid) => teachers.value.find((t) => t.id === tid)?.name ?? saved.value?.coTeacherNames?.[saved.value.coTeachers.indexOf(tid)] ?? tid;
 const choices = computed(() => teachers.value.filter((t) => t.active && t.id !== state.claims.tid && !f.coTeachers.includes(t.id)));
@@ -110,7 +115,7 @@ const groupNames = computed(() => ({ ...(saved.value?.targetGroupNames ?? {}), .
 const addTeacher = (tid) => tid && f.coTeachers.push(tid);
 
 const times = computed(() => (f.date && f.startTime && f.endTime && f.endTime > f.startTime ? { start: bangkokIso(f.date, f.startTime), end: bangkokIso(f.date, f.endTime) } : null));
-const input = computed(() => times.value && !isEmptySpec(f.spec) ? { ...(id ? { id } : {}), ...times.value, targetSpec: f.spec, locationName: f.locationName, ipad: f.needs.includes("ipad") } : null);
+const input = computed(() => times.value && !isEmptySpec(f.spec) ? { ...(id ? { id } : {}), ...times.value, targetSpec: f.spec, locationName: f.locationName, ipad: needs.value.includes("ipad") } : null);
 const { check, checking, checkErr } = useRequestCheck(() => input.value);
 // คำขอที่ส่งทันไว้แล้วและไม่ได้เลื่อนวัน ไม่นับว่าส่งช้า (ตรงกับที่เซิร์ฟเวอร์ตรวจ)
 const late = computed(() => !!check.value?.late && !(saved.value && !saved.value.late && toMs(saved.value.start) === Date.parse(times.value?.start)));
@@ -146,9 +151,9 @@ async function save() {
   if (err.value) return;
   busy.value = true;
   try {
-    const { name, objective, locationName, spec, coTeachers, needs, needsNote, exceptionReason } = f;
+    const { name, objective, locationName, spec, coTeachers, needsNote, exceptionReason } = f;
     const files = await upload();
-    await call("saveActivityRequest", { ...(id ? { id } : {}), ...times.value, name, objective, locationName, targetSpec: spec, coTeachers, needs, needsNote, exceptionReason, files });
+    await call("saveActivityRequest", { ...(id ? { id } : {}), ...times.value, name, objective, locationName, targetSpec: spec, coTeachers, needs: needs.value, needsNote, exceptionReason, files });
     toast(saved.value?.status === "pending" ? "บันทึกคำขอแล้ว" : "ส่งคำขอให้ฝ่ายกิจการนักเรียนแล้ว", "ok", 5000);
     router.replace("/t/requests");
   } catch (e) {

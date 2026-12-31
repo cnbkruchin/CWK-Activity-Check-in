@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { callOpts, REGION } from "../config";
 import { db, FieldValue, Timestamp } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { canManageClass, ctxOf, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { bool, num, obj, oneOf, RE, str } from "../lib/validate";
@@ -38,6 +39,7 @@ export const onAppealCreated = onDocumentCreated({ document: "appeals/{id}", reg
 
 /** ครูที่ปรึกษาอนุมัติ/ไม่อนุมัติใบลา */
 export const reviewLeave = onCall(callOpts(), async (req) => {
+  await requireModule("leaves");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
   const d = obj(req.data);
@@ -68,6 +70,7 @@ export const reviewLeave = onCall(callOpts(), async (req) => {
 
 /** ครูที่ปรึกษาบันทึกการลาแทนนักเรียน (อนุมัติทันที) */
 export const recordLeave = onCall(callOpts(), async (req) => {
+  await requireModule("leaves");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
   const d = obj(req.data);
@@ -110,6 +113,7 @@ export const recordLeave = onCall(callOpts(), async (req) => {
  * grant = true จะบันทึกการเข้าร่วมให้ (ชั่วโมงเต็มกิจกรรม + คะแนน) พร้อมเหตุผล
  */
 export const reviewAppeal = onCall(callOpts(), async (req) => {
+  await requireModule("leaves");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);

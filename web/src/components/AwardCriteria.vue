@@ -8,7 +8,7 @@
         <li>ผู้ที่ลาและได้รับอนุมัติไม่เสียคะแนน · นักเรียนที่มีบันทึกทุจริตหรือไม่ผ่านเกณฑ์ชั่วโมงไม่ได้รับการเสนอชื่อ</li>
         <li>ระบบเสนอชื่อตามคะแนน ครูที่ปรึกษาให้ความเห็นต่อนักเรียนในห้อง แล้วฝ่ายกิจการนักเรียนเป็นผู้อนุมัติ โดยอนุมัติให้ตนเองไม่ได้</li>
         <li>เกียรติบัตรทุกใบมีเลขที่ในทะเบียนคุม พร้อม QR และรหัสสำหรับ<RouterLink to="/verify">ตรวจสอบว่าเป็นของจริง</RouterLink></li>
-        <li v-if="isStudent">คะแนนไม่ถูกต้อง เช่น มาแล้วแต่ไม่มีชื่อ <RouterLink to="/s/requests">ยื่นคำร้อง</RouterLink>ได้</li>
+        <li v-if="isStudent && moduleOn('leaves')">คะแนนไม่ถูกต้อง เช่น มาแล้วแต่ไม่มีชื่อ <RouterLink to="/s/requests">ยื่นคำร้อง</RouterLink>ได้</li>
         <li v-if="since" class="muted">ข้อร่วมประเมิน ครูอยู่ร่วมกิจกรรม และรายงาน นับเฉพาะกิจกรรมที่จัดตั้งแต่ {{ thaiDate(since) }} ซึ่งเป็นวันที่เริ่มใช้</li>
       </ul>
     </section>
@@ -30,6 +30,7 @@
 <script setup>
 import { computed } from "vue";
 import { AWARD_LABEL, KIND_UNIT, KINDS, METRIC_HINT, SCOPE_LABEL, scoreText, TIEBREAKS, usedMetrics } from "../lib/awards";
+import { moduleOn } from "../lib/modules";
 import { hasRole } from "../lib/state";
 import { thaiDate } from "../lib/time";
 

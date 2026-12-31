@@ -43,6 +43,7 @@ import { db } from "../../firebase";
 import { classLabel } from "../../lib/labels";
 import { activeSemester } from "../../lib/semester";
 import { loadClasses, semesterSummary } from "../../lib/data";
+import { moduleOn } from "../../lib/modules";
 import { countOf } from "../../lib/work";
 import { fmtNum, thaiDateTime } from "../../lib/time";
 import { errorText } from "../../lib/api";
@@ -78,7 +79,7 @@ onMounted(async () => {
   try {
     const [list, sem] = await Promise.all([loadClasses(), activeSemester()]);
     classes.value = list;
-    const [s, devices, leaves, faces] = await Promise.all([sem ? semesterSummary(sem.id) : null, waitingByClass("deviceRequests"), waitingByClass("leaves"), facesByClass()]);
+    const [s, devices, leaves, faces] = await Promise.all([sem ? semesterSummary(sem.id) : null, waitingByClass("deviceRequests"), moduleOn("leaves") ? waitingByClass("leaves") : {}, moduleOn("face") ? facesByClass() : {}]);
     summary.value = s;
     Object.assign(waits, { devices, leaves, faces });
   } catch (e) {

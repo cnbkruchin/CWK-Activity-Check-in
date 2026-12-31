@@ -1,14 +1,16 @@
 // คำขอจัดกิจกรรม: อ่านจากฐานข้อมูล ตรวจเวลาทับกัน และสร้างบันทึกข้อความ
-import { onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { collection, doc, documentId, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { sortMine } from "./activityRequest";
 import { call, errorText } from "./api";
+import { moduleOn } from "./modules";
 import { state } from "./state";
 import { serverSince } from "./version";
 
-/** ระบบหลังบ้านรับคำขอจัดกิจกรรมแล้ว */
-export const requestsReady = serverSince("1.16.0");
+const since116 = serverSince("1.16.0");
+/** ระบบหลังบ้านรับคำขอจัดกิจกรรมแล้ว และเปิดโมดูลนี้อยู่ */
+export const requestsReady = computed(() => since116.value && moduleOn("requests"));
 
 const list = async (...conds) => (await getDocs(query(collection(db, "activityRequests"), ...conds))).docs.map((d) => ({ id: d.id, ...d.data() }));
 
@@ -34,7 +36,8 @@ export async function activitiesByIds(ids) {
   return out;
 }
 
-/** ตรวจจำนวนนักเรียน เวลาทับกัน และ iPad ที่เซิร์ฟเวอร์ทุกครั้งที่ข้อมูลเปลี่ยน (getInput คืน null = ยังกรอกไม่ครบ) */
+/** ใช้ทั้งตอนครูส่งคำขอและตอนฝ่ายกิจการฯ สร้างกิจกรรม จึงใช้ได้แม้ปิดโมดูลขอจัดกิจกรรม
+ * ตรวจจำนวนนักเรียน เวลาทับกัน และ iPad ที่เซิร์ฟเวอร์ทุกครั้งที่ข้อมูลเปลี่ยน (getInput คืน null = ยังกรอกไม่ครบ) */
 export function useRequestCheck(getInput, { delay = 600 } = {}) {
   const check = ref(null);
   const checking = ref(false);
@@ -45,7 +48,7 @@ export function useRequestCheck(getInput, { delay = 600 } = {}) {
     const input = getInput();
     const my = ++seq;
     checkErr.value = "";
-    if (!input || !requestsReady.value) {
+    if (!input || !since116.value) {
       check.value = null;
       checking.value = false;
       return;
@@ -60,7 +63,7 @@ export function useRequestCheck(getInput, { delay = 600 } = {}) {
     if (my === seq) checking.value = false;
   }
   watch(
-    () => JSON.stringify([getInput(), requestsReady.value]),
+    () => JSON.stringify([getInput(), since116.value]),
     () => {
       clearTimeout(timer);
       timer = setTimeout(run, delay);

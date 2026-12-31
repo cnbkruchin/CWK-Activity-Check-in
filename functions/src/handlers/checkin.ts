@@ -3,6 +3,7 @@ import type { Timestamp } from "firebase-admin/firestore";
 import { callOpts, QR_SECRET } from "../config";
 import { db, FieldValue } from "../lib/firebase";
 import { fail } from "../lib/errors";
+import { usableModes } from "../lib/modules";
 import { canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
 import { bool, classLabel, num, obj, oneOf, RE, str } from "../lib/validate";
@@ -42,7 +43,7 @@ export const getCheckInContext = onCall(callOpts(), async (req) => {
     radiusM: a.radiusM,
     maxAccuracyM: settings.gps.maxAccuracyM,
     location: a.location,
-    modes: a.modes,
+    modes: usableModes(a.modes, settings),
     status: a.status,
   };
 });
@@ -65,9 +66,10 @@ async function selfCheck(req: CallableRequest, kind: "in" | "out") {
   if (!a.modes.includes(mode)) {
     fail("failed-precondition", mode === "A" ? "กิจกรรมนี้ไม่ได้เปิดให้สแกน QR ด้วยมือถือ" : "กิจกรรมนี้ไม่ได้เปิดให้พิมพ์รหัสเช็กอิน");
   }
+  const settings = await getSettings();
+  if (!usableModes(a.modes, settings).includes(mode)) fail("failed-precondition", "โรงเรียนปิดการเช็กอินด้วยใบหน้าอยู่ กรุณาแสดงบัตร QR ให้ครูสแกน", { code: "use_card" });
 
   // 1) เวลา (ใช้เวลาเซิร์ฟเวอร์เสมอ)
-  const settings = await getSettings();
   const now = Date.now();
   const times = timesOf(a, settings);
   if (kind === "in") {
@@ -173,6 +175,7 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
   const a = await loadActivity(activityId);
   const t = await requireActivityManager(ctx, a);
   if (a.status !== "published") fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดอยู่");
+  const settings = await getSettings();
 
   let studentId: string;
   let mode: "C" | "M";
@@ -182,7 +185,7 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
     if (!v.ok) fail("invalid-argument", "QR บนบัตรไม่ถูกต้องหรือไม่ใช่บัตรของระบบ");
     studentId = v.studentId;
     mode = "C";
-    if (!a.modes.includes("C")) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดใช้การสแกนบัตร (รูปแบบ C)");
+    if (!usableModes(a.modes, settings).includes("C")) fail("failed-precondition", "กิจกรรมนี้ไม่ได้เปิดใช้การสแกนบัตร (รูปแบบ C)");
   } else {
     studentId = str(d.studentId, "รหัสนักเรียน", { pattern: RE.studentId });
     mode = "M";
@@ -194,7 +197,6 @@ export const teacherCheckIn = onCall(callOpts({ secrets: [QR_SECRET] }), async (
   if (s.status !== "active") fail("failed-precondition", "นักเรียนคนนี้ไม่อยู่ในสถานะใช้งาน");
   if (!isTargeted(a, studentId, s)) fail("failed-precondition", `${s.fullName} (${classLabel(s.classId)}) ไม่อยู่ในกลุ่มเป้าหมายของกิจกรรมนี้`);
 
-  const settings = await getSettings();
   const now = Date.now();
   const times = timesOf(a, settings);
   // บันทึกแทนหลังกิจกรรมจบ (เช่น เปิดกิจกรรมที่ปิดแล้วอีกครั้ง): ใช้เวลาเริ่ม/จบของกิจกรรม ไม่ใช่เวลาที่กดบันทึก

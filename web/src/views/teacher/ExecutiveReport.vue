@@ -10,7 +10,7 @@
         </div>
         <div class="row">
           <button v-if="canProcess" class="btn" type="button" :disabled="busy" @click="processNow">{{ busy ? "กำลังประมวลผล…" : "ประมวลผลข้อมูลล่าสุด" }}</button>
-          <RouterLink class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
+          <RouterLink v-if="moduleOn('led')" class="btn" to="/led" target="_blank">เปิดจอ LED</RouterLink>
           <button class="btn primary" type="button" :disabled="!summary" @click="print">พิมพ์ / บันทึก PDF (A4)</button>
         </div>
       </div>
@@ -212,6 +212,7 @@ import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
+import { moduleOn } from "../../lib/modules";
 import { hasRole, ownerNamesOf, state } from "../../lib/state";
 import { activityRows, classStats, executiveFindings, gradeStats, kpis, loadSemesterSummary, pct, statusColors, statusLabels, weeklyTrend } from "../../lib/insights";
 import { fmtNum, thaiDate, thaiDateShort, thaiDateTime, toMs } from "../../lib/time";

@@ -4,6 +4,7 @@ import { logger } from "firebase-functions/v2";
 import type { DocumentSnapshot, Query } from "firebase-admin/firestore";
 import { callOpts, REGION } from "../config";
 import { bucket, db, FieldValue, Timestamp } from "../lib/firebase";
+import { moduleOn, requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
@@ -94,6 +95,7 @@ export async function buildDailyReport(key: string): Promise<string> {
 export const dailyReport = onSchedule(
   { schedule: "0 17 * * *", timeZone: "Asia/Bangkok", region: REGION, memory: "1GiB", timeoutSeconds: 300 },
   async () => {
+    if (!(await moduleOn("dailyReport"))) return;
     const key = dateKey(Date.now());
     const path = await buildDailyReport(key);
     logger.info("สร้างรายงานประจำวันแล้ว", { path });
@@ -116,6 +118,7 @@ export const runDailyReport = onCall(callOpts({ memory: "1GiB", timeoutSeconds: 
  * เลือกภาคเรียน หรือช่วงวันที่ → รวมคะแนนที่ยังไม่เคยส่งออก บันทึก exportedBatchId ใน ledger เพื่อกันส่งซ้ำ
  */
 export const exportBehaviorScores = onCall(callOpts({ timeoutSeconds: 300, memory: "512MiB" }), async (req) => {
+  await requireModule("behaviorExport");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "admin");
   const d = obj(req.data);

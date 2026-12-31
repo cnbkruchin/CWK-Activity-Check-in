@@ -79,9 +79,9 @@
             <label v-if="signsReady" class="btn sm" :class="{ disabled: busy || tpl.blocks.length >= 20 || signCount >= 3 }">+ เพิ่มลายเซ็น
               <input class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="addSign" />
             </label>
-            <button v-if="award && followUpReady && !tpl.blocks.some((b) => b.kind === 'qr')" class="btn sm" type="button" :disabled="tpl.blocks.length >= 20 || !page" @click="placeQr">ย้าย QR ตรวจสอบ</button>
+            <button v-if="award && contestReady && !tpl.blocks.some((b) => b.kind === 'qr')" class="btn sm" type="button" :disabled="tpl.blocks.length >= 20 || !page" @click="placeQr">ย้าย QR ตรวจสอบ</button>
           </div>
-          <p v-if="award && followUpReady" class="small muted">เกียรติบัตรดีเด่นทุกใบมี QR และรหัสตรวจสอบ ระบบหาที่ว่างวางให้เอง หรือกำหนดตำแหน่งเองก็ได้</p>
+          <p v-if="award && contestReady" class="small muted">เกียรติบัตรดีเด่นทุกใบมี QR และรหัสตรวจสอบ ระบบหาที่ว่างวางให้เอง หรือกำหนดตำแหน่งเองก็ได้</p>
           <p v-if="signCount" class="small muted">ภาพลายเซ็นเก็บแยกจากแบบ อ่านได้เฉพาะฝ่ายกิจการนักเรียนและผู้ดูแลระบบ ผู้รับรางวัลเห็นบนเกียรติบัตรของตนเท่านั้น</p>
 
           <fieldset v-if="sel" class="stack">
@@ -137,7 +137,7 @@ import { onBeforeRouteLeave } from "vue-router";
 import PaperPreview from "../../components/PaperPreview.vue";
 import { awardData, awardTemplate, BACKGROUNDS, buildCertificate, builtinForm, certificateData, defaultTemplate, isAwardTemplate, rotateTemplate, sampleAward, sampleResult, unknownVariables, variablesOf } from "../../lib/certificate";
 import { certificateAssets, loadTemplates, readFormImage, readSignature } from "../../lib/paperAssets";
-import { awardsReady as signsReady, followUpReady, qrOf } from "../../lib/awardFiles";
+import { awardsReady as signsReady, contestReady, qrOf } from "../../lib/awardFiles";
 import { A4 } from "../../lib/paper";
 import { activeSemester } from "../../lib/semester";
 import { call, errorText } from "../../lib/api";
@@ -178,7 +178,7 @@ const award = computed(() => !!tpl.value && isAwardTemplate(tpl.value));
 const variables = computed(() => (tpl.value ? variablesOf(tpl.value) : {}));
 const signCount = computed(() => tpl.value?.blocks.filter((b) => b.kind === "sign").length ?? 0);
 const data = computed(() => award.value ? awardData({ ...sampleAward(longName.value), semesterLabel: semester.value?.label ?? sampleAward().semesterLabel, date: dateKey() }, state.publicSettings.schoolName) : certificateData(sampleResult(longName.value), semester.value ?? { label: "ภาคเรียนที่ 2 ปีการศึกษา 2569" }, Date.now(), state.publicSettings.schoolName));
-const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value, signs: signs.value, qr: award.value && followUpReady.value ? qrOf("TEST00000000", null) : null }) : null));
+const page = computed(() => (tpl.value && assets.value ? buildCertificate(drawable.value, data.value, { ...assets.value, image: image.value, signs: signs.value, qr: award.value && contestReady.value ? qrOf("TEST00000000", null) : null }) : null));
 // ระหว่างพิมพ์ตัวเลขในช่อง ค่าอาจว่างชั่วคราว
 const drawable = computed(() => ({ ...tpl.value, blocks: tpl.value.blocks.map((b) => ({ ...b, size: Math.min(120, Math.max(6, Number(b.size) || 6)) })) }));
 const ratioDiffers = computed(() => {

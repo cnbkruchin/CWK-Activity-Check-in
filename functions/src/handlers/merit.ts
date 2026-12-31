@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import type { Timestamp } from "firebase-admin/firestore";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireStudent, requireTeacher } from "../lib/ctx";
 import { num, obj, oneOf, RE, str, strArr } from "../lib/validate";
@@ -22,6 +23,7 @@ async function requireOpenSemester(a: ActivityDoc): Promise<void> {
 
 /** บันทึกความดีให้นักเรียนที่มาร่วมกิจกรรม (ครูผู้รับผิดชอบกิจกรรม/ฝ่ายกิจการฯ) คนละ 1 ครั้งต่อกิจกรรม */
 export const giveMerit = onCall(callOpts(), async (req) => {
+  await requireModule("merit");
   const ctx = ctxOf(req);
   const d = obj(req.data);
   const id = activityArg(d);
@@ -100,6 +102,7 @@ export const removeMerit = onCall(callOpts(), async (req) => {
  * ไม่ระบุชื่อ: คำตอบไม่เก็บรหัสนักเรียนและเวลา รายการเช็กอินจดเพียงว่าประเมินแล้ว
  */
 export const rateActivity = onCall(callOpts(), async (req) => {
+  await requireModule("followUp");
   const s = await requireStudent(ctxOf(req));
   const d = obj(req.data);
   const id = activityArg(d);

@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher } from "../lib/ctx";
 import { obj, RE, str } from "../lib/validate";
@@ -15,6 +16,7 @@ import { expandTargetSpec, readSpec, resyncActivityTargets, unknownStudentsMessa
  * แก้ไขกลุ่มแล้ว กิจกรรมที่ยังไม่ปิดซึ่งใช้กลุ่มนี้จะได้สมาชิกล่าสุดอัตโนมัติ
  */
 export const saveStudentGroup = onCall(callOpts({ timeoutSeconds: 300 }), async (req) => {
+  await requireModule("groups");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);

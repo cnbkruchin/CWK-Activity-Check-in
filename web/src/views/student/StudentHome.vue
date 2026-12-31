@@ -1,5 +1,6 @@
 <template>
   <main class="container">
+    <template v-if="moduleOn('face')">
     <div v-if="needConsent" class="alert warn stack">
       <strong>{{ consentOutdated ? "ข้อความความยินยอมมีการปรับปรุง" : "ยังไม่ได้ตั้งค่าการยืนยันตัวตนด้วยใบหน้า" }}</strong>
       <span class="small">อ่านข้อมูลการเก็บใบหน้า แล้วเลือกยินยอมหรือไม่ยินยอม (ไม่ยินยอมยังเช็กอินด้วยบัตร QR ได้โดยไม่เสียสิทธิ์)</span>
@@ -10,6 +11,7 @@
       <span>ใบหน้าไม่ผ่านการอนุมัติ: {{ student.faceNote }}</span>
       <RouterLink class="btn" to="/s/onboarding">ลงทะเบียนใบหน้าใหม่</RouterLink>
     </div>
+    </template>
 
     <section v-for="a in actionable" :key="`now-${a.id}`" class="card now">
       <span class="badge ok">{{ canIn(a) ? "เปิดเช็กอินแล้ว" : "เปิดเช็กเอาต์แล้ว" }}</span>
@@ -44,7 +46,7 @@
       </ul>
     </section>
 
-    <RoomScore v-if="semester && state.claims.classId" :key="state.claims.classId" :class-id="state.claims.classId" :semester-id="semester.id" list />
+    <RoomScore v-if="semester && state.claims.classId && moduleOn('contest')" :key="state.claims.classId" :class-id="state.claims.classId" :semester-id="semester.id" list />
 
     <h2>กิจกรรมวันนี้และที่กำลังจะมาถึง</h2>
     <div v-if="loading" class="card"><div class="skeleton"></div></div>
@@ -64,8 +66,9 @@
       </p>
       <div class="row">
         <span class="small muted">{{ hint(a) }}</span>
+        <RouterLink v-if="showCard(a)" class="btn sm" to="/s/profile#card">แสดงบัตร QR ให้ครูสแกน</RouterLink>
       </div>
-      <p v-if="a.modes?.includes('D') && !a.modes.includes('A') && !a.modes.includes('B')" class="small muted">กิจกรรมนี้เช็กอินที่ iPad ส่วนกลางหน้างาน</p>
+      <p v-if="modesOf(a).includes('D') && !byPhone(a)" class="small muted">กิจกรรมนี้เช็กอินที่ iPad ส่วนกลางหน้างาน</p>
     </article>
 
     <h2>กิจกรรมที่ผ่านมา</h2>
@@ -84,7 +87,7 @@
           </tbody>
         </table>
       </div>
-      <RouterLink class="btn ghost" to="/s/requests">มีปัญหา? ยื่นคำร้อง/ใบลา</RouterLink>
+      <RouterLink v-if="moduleOn('leaves')" class="btn ghost" to="/s/requests">มีปัญหา? ยื่นคำร้อง/ใบลา</RouterLink>
     </div>
     <InstallHint />
   </main>
@@ -106,6 +109,7 @@ import MyAwards from "../../components/MyAwards.vue";
 import RateActivity from "../../components/RateActivity.vue";
 import RoomScore from "../../components/RoomScore.vue";
 import { followUpReady } from "../../lib/awardFiles";
+import { modesOf, moduleOn } from "../../lib/modules";
 import { RATE_DAYS } from "../../lib/merits";
 
 const router = useRouter();
@@ -132,7 +136,7 @@ let redirected = false;
 watch(
   () => [student.value?.id, needConsent.value, state.settings],
   () => {
-    if (!redirected && student.value && state.settings && needConsent.value) {
+    if (!redirected && student.value && state.settings && needConsent.value && moduleOn("face")) {
       redirected = true;
       router.push("/s/onboarding");
     }
@@ -141,17 +145,14 @@ watch(
 );
 
 const times = (a) => windowTimes(a, state.settings?.windows);
-const canIn = (a) => {
-  if (a.status !== "published" || att[a.id]?.checkInAt) return false;
-  if (!a.modes?.some((m) => m === "A" || m === "B")) return false;
-  const s = checkInState(now.value, times(a));
-  return s === "on_time" || s === "late";
-};
-const canOut = (a) => {
-  if (a.status !== "published" || !att[a.id]?.checkInAt || att[a.id]?.checkOutAt) return false;
-  if (!a.modes?.some((m) => m === "A" || m === "B")) return false;
-  return checkOutState(now.value, times(a)) === "open";
-};
+/** เช็กอินเองด้วยมือถือได้ */
+const byPhone = (a) => modesOf(a).some((m) => m === "A" || m === "B");
+const openIn = (a) => a.status === "published" && !att[a.id]?.checkInAt && ["on_time", "late"].includes(checkInState(now.value, times(a)));
+const openOut = (a) => a.status === "published" && !!att[a.id]?.checkInAt && !att[a.id].checkOutAt && checkOutState(now.value, times(a)) === "open";
+const canIn = (a) => byPhone(a) && openIn(a);
+const canOut = (a) => byPhone(a) && openOut(a);
+/** กิจกรรมที่เช็กอินด้วยมือถือไม่ได้ และถึงเวลาแล้ว: ให้เปิดบัตรให้ครูสแกน */
+const showCard = (a) => !byPhone(a) && modesOf(a).includes("C") && (openIn(a) || openOut(a));
 function hint(a) {
   const t = times(a);
   if (a.status === "cancelled") return "ยกเลิกกิจกรรม";
@@ -159,6 +160,7 @@ function hint(a) {
   if (now.value < t.checkInOpen) return `เปิดเช็กอิน ${thaiTime(t.checkInOpen)}`;
   if (att[a.id]?.checkInAt && now.value < t.checkOutOpen) return `เปิดเช็กเอาต์ ${thaiTime(t.checkOutOpen)}`;
   if (!att[a.id]?.checkInAt && now.value > t.checkInClose) return "ปิดเช็กอินแล้ว";
+  if (showCard(a)) return att[a.id]?.checkInAt ? "เปิดเช็กเอาต์แล้ว" : "เปิดเช็กอินแล้ว";
   return "";
 }
 

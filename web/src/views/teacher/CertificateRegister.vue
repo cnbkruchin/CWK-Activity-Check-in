@@ -12,7 +12,7 @@
       </div>
     </header>
 
-    <BackendNotice v-if="serverVersion !== undefined && !followUpReady" need="1.14.0" />
+    <BackendNotice v-if="serverVersion !== undefined && !contestReady" need="1.14.0" />
     <template v-else>
       <p v-if="busy === 'sync'" class="alert info">กำลังนำเกียรติบัตรที่ออกก่อนหน้านี้เข้าทะเบียน…</p>
       <p v-if="missing && !busy" class="alert warn">มีเกียรติบัตรที่ออกก่อนใช้ทะเบียน {{ missing }} ใบ ให้ฝ่ายกิจการนักเรียนเปิดหน้านี้ ระบบจะลงทะเบียนให้</p>
@@ -58,7 +58,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../firebase";
 import { call, errorText } from "../../lib/api";
-import { followUpReady } from "../../lib/awardFiles";
+import { contestReady } from "../../lib/awardFiles";
 import { AWARD_LABEL, awardNote, KINDS } from "../../lib/awards";
 import { codeText } from "../../lib/certQr";
 import { COLUMNS, countText, filterRegister, registerSheet, STATUS } from "../../lib/register";
@@ -89,7 +89,7 @@ async function read() {
   if (!years.value.includes(year.value)) year.value = years.value[0] ?? null;
 }
 async function load() {
-  if (!followUpReady.value) return;
+  if (!contestReady.value) return;
   try {
     await read();
     if (missing.value && hasRole("affairs")) {
@@ -104,7 +104,7 @@ async function load() {
   busy.value = "";
   loading.value = false;
 }
-watch(followUpReady, load, { immediate: true });
+watch(contestReady, load, { immediate: true });
 
 async function xlsx() {
   const { saveXlsx } = await import("../../lib/reports");

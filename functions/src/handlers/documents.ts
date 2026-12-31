@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { callOpts } from "../config";
 import { db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireTeacher } from "../lib/ctx";
 import { bool, obj, RE, str } from "../lib/validate";
@@ -13,6 +14,7 @@ import { MAX_TEMPLATES, mergeSigns, validateCertificateTemplate, validateConsent
  * ภาพลายเซ็นเก็บที่ certificateSigns/{id} อ่านได้เฉพาะฝ่ายกิจการฯ และผู้ดูแลระบบ (ผู้รับรางวัลได้ผ่าน getAwardCertificate)
  */
 export const saveCertificateTemplate = onCall(callOpts(), async (req) => {
+  await requireModule("certificates");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
@@ -90,6 +92,7 @@ export const deleteCertificateTemplate = onCall(callOpts(), async (req) => {
 
 /** ข้อความในหนังสือขออนุญาตผู้ปกครอง (รายการข้อมูลที่เก็บ/สิทธิ์ ใช้จากข้อความความยินยอมในหน้าตั้งค่า) */
 export const saveConsentLetter = onCall(callOpts(), async (req) => {
+  await requireModule("face");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);

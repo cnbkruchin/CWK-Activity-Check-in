@@ -1,10 +1,10 @@
 <template>
   <main class="container">
-    <h1>คำขอ คำร้อง และใบลา</h1>
-    <div class="tabs">
-      <button :class="{ active: tab === 'requests' }" type="button" @click="pick('requests')">ขอจัดกิจกรรม <b v-if="requests.length" class="n">{{ requests.length }}</b></button>
-      <button :class="{ active: tab === 'appeals' }" type="button" @click="pick('appeals')">คำร้องรอพิจารณา <b v-if="appeals.length" class="n">{{ appeals.length }}</b></button>
-      <button :class="{ active: tab === 'leaves' }" type="button" @click="pick('leaves')">ใบลารอพิจารณา <b v-if="leaves.length" class="n">{{ leaves.length }}</b></button>
+    <h1>{{ approvalsLabel(state.publicSettings.modules) }}</h1>
+    <div v-if="moduleOn('requests') || moduleOn('leaves')" class="tabs">
+      <button v-if="moduleOn('requests')" :class="{ active: tab === 'requests' }" type="button" @click="pick('requests')">ขอจัดกิจกรรม <b v-if="requests.length" class="n">{{ requests.length }}</b></button>
+      <button v-if="moduleOn('leaves')" :class="{ active: tab === 'appeals' }" type="button" @click="pick('appeals')">คำร้องรอพิจารณา <b v-if="appeals.length" class="n">{{ appeals.length }}</b></button>
+      <button v-if="moduleOn('leaves')" :class="{ active: tab === 'leaves' }" type="button" @click="pick('leaves')">ใบลารอพิจารณา <b v-if="leaves.length" class="n">{{ leaves.length }}</b></button>
     </div>
 
     <template v-if="tab === 'requests'">
@@ -60,22 +60,26 @@ import { storage } from "../../lib/storage";
 import { call, errorText } from "../../lib/api";
 import { APPEAL_TYPE_LABEL, classLabel, LEAVE_TYPE_LABEL } from "../../lib/labels";
 import { thaiDateTime } from "../../lib/time";
+import { approvalsLabel } from "../../lib/groups";
+import { moduleOn } from "../../lib/modules";
+import { state } from "../../lib/state";
 import { refreshWork } from "../../lib/work";
 import { askReason } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 import { pendingRequests, requestsReady } from "../../lib/requests";
 
 const asked = useRoute().query.tab;
-const tab = ref(["requests", "appeals", "leaves"].includes(asked) ? asked : "appeals");
+const usable = (t) => ["requests", "appeals", "leaves"].includes(t) && moduleOn(t === "requests" ? t : "leaves");
+const tab = ref(usable(asked) ? asked : moduleOn("leaves") ? "appeals" : "requests");
 const requests = ref([]);
-let picked = !!asked;
+let picked = usable(asked);
 const pick = (t) => {
   picked = true;
   tab.value = t;
 };
 /** เปิดจากเมนูโดยไม่ระบุแท็บ: ไปที่แท็บแรกที่มีงานค้าง */
 const land = () => {
-  if (!picked) tab.value = requests.value.length ? "requests" : appeals.value.length || !leaves.value.length ? "appeals" : "leaves";
+  if (!picked && moduleOn("leaves")) tab.value = requests.value.length ? "requests" : appeals.value.length || !leaves.value.length ? "appeals" : "leaves";
 };
 const appeals = ref([]);
 const leaves = ref([]);
@@ -83,15 +87,16 @@ const notes = reactive({});
 const loading = ref(true);
 
 async function load() {
+  const waiting = async (name) => (moduleOn("leaves") ? (await getDocs(query(collection(db, name), where("status", "==", "pending"), orderBy("createdAt", "desc")))).docs : []);
   const [a, l, r] = await Promise.all([
-    getDocs(query(collection(db, "appeals"), where("status", "==", "pending"), orderBy("createdAt", "desc"))),
-    getDocs(query(collection(db, "leaves"), where("status", "==", "pending"), orderBy("createdAt", "desc"))),
+    waiting("appeals"),
+    waiting("leaves"),
     requestsReady.value ? pendingRequests() : [],
   ]);
   // กิจกรรมที่จัดก่อนต้องเตรียมก่อน
   requests.value = r.sort((x, y) => x.start.toMillis() - y.start.toMillis());
-  appeals.value = a.docs.map((d) => ({ id: d.id, ...d.data() }));
-  leaves.value = l.docs.map((d) => ({ id: d.id, ...d.data() }));
+  appeals.value = a.map((d) => ({ id: d.id, ...d.data() }));
+  leaves.value = l.map((d) => ({ id: d.id, ...d.data() }));
   refreshWork({ maxAge: 0 }); // ตัวเลขบนเมนู
 }
 
@@ -139,5 +144,5 @@ onMounted(() =>
     }),
 );
 // ทราบเวอร์ชันของระบบหลังบ้านหลังเปิดหน้านี้
-watch(requestsReady, () => load().then(land).catch((e) => toast(errorText(e), "bad")));
+watch(() => [requestsReady.value, moduleOn("leaves")], () => load().then(land).catch((e) => toast(errorText(e), "bad")));
 </script>

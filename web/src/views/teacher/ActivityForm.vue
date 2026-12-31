@@ -95,7 +95,7 @@
           </template>
           <p v-else class="small muted">ชั่วโมงของกิจกรรมซ่อมนี้นำไปเพิ่มชั่วโมงอบรมที่ผ่าน (ไม่เกินชั่วโมงอบรมทั้งหมด)</p>
         </template>
-        <TargetPicker v-model="f.spec" :classes="classes" :groups="groups" />
+        <TargetPicker v-model="f.spec" :classes="classes" :groups="shownGroups" />
         <div class="alert" :class="targetSummaryClass">
           <template v-if="isEmptySpec(f.spec)">ยังไม่ได้เลือกกลุ่มเป้าหมาย</template>
           <template v-else-if="keepsTargets">
@@ -118,6 +118,7 @@
       <section class="card stack">
         <h2>รูปแบบการเช็กอิน</h2>
         <label v-for="(v, k) in modeOptions" :key="k" class="check"><input v-model="f.modes" type="checkbox" :value="k" /> {{ v }}</label>
+        <p v-if="closedModes.length" class="small muted">กิจกรรมนี้เลือกไว้ แต่โรงเรียนปิดใช้งานอยู่: {{ closedModes.map((m) => MODE_LABEL[m]).join(" · ") }} ใช้ครูสแกนบัตร QR แทน และกลับมาใช้ได้เมื่อเปิดอีกครั้ง</p>
         <details>
           <summary>ช่วงเวลา (ค่าเริ่มต้นจากหน้าตั้งค่า)</summary>
           <div class="grid-3">
@@ -130,11 +131,11 @@
         </details>
       </section>
 
-      <section v-if="f.modes.includes('D')" class="card stack">
+      <section v-if="f.modes.includes('D') && moduleOn('kiosk')" class="card stack">
         <h2>iPad ส่วนกลาง</h2>
         <label class="check"><input v-model="f.noPhones" type="checkbox" /> กิจกรรมนี้ห้ามนำมือถือ (ทุกคนใช้ iPad = 100%)</label>
         <div class="grid-3">
-          <label class="field">วิธีบน iPad
+          <label v-if="moduleOn('face')" class="field">วิธีบน iPad
             <select v-model="f.kioskMethod"><option value="face">สแกนใบหน้า (1:N)</option><option value="qr">QR บนบัตร</option></select>
           </label>
           <label class="field">สัดส่วนผู้ใช้ iPad % (ว่าง = อัตโนมัติ)<input v-model="f.kioskShare" type="number" min="1" max="100" :disabled="f.noPhones" /></label>
@@ -203,6 +204,8 @@ import { DEFAULT_WINDOWS } from "../../lib/windows";
 import { studentsToRepair } from "../../lib/hours";
 import { copyOfForm, formOfActivity, isEnded, keepOpenOptions, replaceMissingGroups } from "../../lib/activityForm";
 import { windowOver } from "../../lib/activityActions";
+import { usableModes } from "../../lib/moduleList";
+import { moduleOn } from "../../lib/modules";
 import { toast } from "../../lib/toast";
 import { refreshWork } from "../../lib/work";
 
@@ -226,7 +229,9 @@ const plan = ref(null);
 const planErr = ref("");
 const assigned = ref([]);
 const targetCount = ref(0);
-const modeOptions = { A: MODE_LABEL.A, B: MODE_LABEL.B, C: MODE_LABEL.C, D: MODE_LABEL.D };
+/** รูปแบบที่เลือกได้ตามโมดูลที่เปิด · รูปแบบที่เลือกไว้ก่อนปิดโมดูลยังเก็บไว้กับกิจกรรม */
+const modeOptions = computed(() => Object.fromEntries(["A", "B", "C", "D"].filter((m) => moduleOn(m === "D" ? "kiosk" : m === "C" ? null : "face")).map((m) => [m, MODE_LABEL[m]])));
+const closedModes = computed(() => f.modes.filter((m) => !(m in modeOptions.value)));
 const shareSourceText = { no_phones: "ห้ามนำมือถือ", override: "กำหนดเอง", history: "ค่าเฉลี่ยจริง", default: "ค่าเริ่มต้น" };
 const defaultPoints = computed(() => state.settings?.points?.perActivity ?? 5);
 const utilization = computed(() => state.settings?.kiosk?.utilization ?? 0.8);
@@ -250,10 +255,10 @@ const f = reactive({
   isRemedial: false,
   countsHours: true,
   remedialFor: "",
-  modes: ["A", "C"],
+  modes: moduleOn("face") ? ["A", "C"] : ["C"],
   windows: { ...DEFAULT_WINDOWS, ...(state.settings?.windows ?? {}) },
   noPhones: false,
-  kioskMethod: "face",
+  kioskMethod: moduleOn("face") ? "face" : "qr",
   kioskShare: "",
   kioskSpare: "",
   kioskCountOverride: "",
@@ -276,6 +281,8 @@ const over = computed(() => {
 const keepsTargets = computed(() => ended.value && !reopening.value && JSON.stringify(f.spec) === JSON.stringify(specOfActivity(source.value)));
 
 const { preview: targetPreview, previewing, previewErr } = useTargetPreview(() => f.spec);
+/** ปิดโมดูลกลุ่มนักเรียน: เลือกกลุ่มใหม่ไม่ได้ แต่กลุ่มที่กิจกรรมใช้อยู่ยังเห็นและเอาออกได้ */
+const shownGroups = computed(() => (moduleOn("groups") ? groups.value : groups.value.filter((g) => f.spec.groups?.includes(g.id))));
 const groupNames = computed(() => ({ ...(source.value?.targetGroupNames ?? {}), ...Object.fromEntries(groups.value.map((g) => [g.id, g.name])) }));
 const targetSummaryClass = computed(() => {
   if (keepsTargets.value) return "info";
@@ -368,7 +375,7 @@ watch(
   () => [f.date, f.startTime, f.endTime, JSON.stringify(f.spec), f.owners.join(), f.modes.join(), JSON.stringify(f.windows), f.noPhones, f.kioskMethod, f.kioskShare, f.kioskSpare, f.kioskCountOverride, reopening.value],
   () => {
     clearTimeout(timer);
-    if (!f.modes.includes("D") || (ended.value && !reopening.value)) return;
+    if (!f.modes.includes("D") || !moduleOn("kiosk") || (ended.value && !reopening.value)) return;
     timer = setTimeout(preview, 600);
   },
 );
@@ -468,6 +475,7 @@ onMounted(async () => {
       targetCount.value = a.targetCount ?? 0;
     }
   }
+  if (!id) f.modes = usableModes(f.modes, state.publicSettings.modules); // กิจกรรมใหม่ใช้เฉพาะรูปแบบที่เปิดอยู่
   ready.value = true;
 });
 </script>

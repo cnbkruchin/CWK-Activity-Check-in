@@ -33,11 +33,11 @@
       <p class="small muted">
         {{ thaiWeekday(a.start) }} {{ thaiTime(a.start) }}–{{ thaiTime(a.end) }} · {{ a.type }} · {{ fmtNum(a.hours) }} ชม. ·
         เป้าหมาย {{ a.targetCount }} คน ({{ targetsText(a) }}) · ผู้รับผิดชอบ {{ ownerNamesOf(a) }}
-        <span v-if="a.modes?.includes('D')"> · iPad {{ a.assignedKiosks?.length ?? 0 }}/{{ a.kioskCountOverride ?? a.kioskCountAuto }} เครื่อง</span>
+        <span v-if="modesOf(a).includes('D')"> · iPad {{ a.assignedKiosks?.length ?? 0 }}/{{ a.kioskCountOverride ?? a.kioskCountAuto }} เครื่อง</span>
       </p>
       <div class="row">
         <RouterLink class="btn sm" :to="`/t/activities/${a.id}`">{{ isEnded(a) ? "ดูรายละเอียด" : "ติดตามสด" }}</RouterLink>
-        <RouterLink v-if="a.status === 'published' && a.modes?.includes('A') && canManage(a)" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
+        <RouterLink v-if="a.status === 'published' && modesOf(a).includes('A') && canManage(a)" class="btn sm" :to="`/t/activities/${a.id}/qr`">จอ QR</RouterLink>
         <template v-if="isAffairs">
           <RouterLink class="btn sm" :to="`/t/activities/${a.id}/edit`">แก้ไข</RouterLink>
           <button v-if="isEnded(a)" class="btn sm" type="button" :disabled="busyId === a.id" @click="act(a, reopenActivity)">เปิดอีกครั้ง</button>
@@ -54,6 +54,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { collection, getDocs, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../firebase";
+import { modesOf } from "../../lib/modules";
 import { hasRole, ownerNamesOf, ownsActivity, state } from "../../lib/state";
 import { activitiesOwnedBy } from "../../lib/data";
 import { allSemesters } from "../../lib/semester";

@@ -31,7 +31,7 @@
 
     <section v-if="showCerts" class="card stack">
       <div class="row between"><h2>เกียรติบัตรผู้ผ่าน</h2><button class="btn sm" type="button" @click="showCerts = false">ปิด</button></div>
-      <CertificateIssue :semester="semester" :passers="passers" />
+      <CertificateIssue v-if="moduleOn('certificates')" :semester="semester" :passers="passers" />
     </section>
 
     <div class="grid-3 kpis">
@@ -75,6 +75,7 @@ import { classesOf } from "../../lib/data";
 import { classLabel, classSort, passersOf, STATUS_CLASS } from "../../lib/labels";
 import { hoursText, statusLabelsOf, statusText, trainingText } from "../../lib/hours";
 import { askForm, confirmBox, reasonField } from "../../lib/dialog";
+import { moduleOn } from "../../lib/modules";
 import { toast } from "../../lib/toast";
 
 const semesters = ref([]);

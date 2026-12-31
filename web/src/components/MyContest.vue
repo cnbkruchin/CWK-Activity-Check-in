@@ -1,5 +1,5 @@
 <template>
-  <BackendNotice v-if="!followUpReady && serverVersion !== undefined" need="1.14.0" text="คะแนนรายบุคคลดูได้" />
+  <BackendNotice v-if="!contestReady && serverVersion !== undefined" need="1.14.0" text="คะแนนรายบุคคลดูได้" />
   <div v-else-if="!data && !err" class="card"><div class="skeleton tall"></div></div>
   <p v-else-if="err" class="alert bad">{{ err }} <button class="btn sm" type="button" @click="load">ลองใหม่</button></p>
   <template v-else>
@@ -20,7 +20,7 @@ import BackendNotice from "./BackendNotice.vue";
 import ClassNominees from "./ClassNominees.vue";
 import ScoreCard from "./ScoreCard.vue";
 import { call, errorText } from "../lib/api";
-import { followUpReady } from "../lib/awardFiles";
+import { contestReady } from "../lib/awardFiles";
 import { hasRole } from "../lib/state";
 import { thaiDateTime } from "../lib/time";
 import { serverVersion } from "../lib/version";
@@ -35,7 +35,7 @@ const props = defineProps({
 const data = ref(null);
 const err = ref("");
 async function load() {
-  if (!followUpReady.value) return;
+  if (!contestReady.value) return;
   err.value = "";
   try {
     data.value = await call("getContest", { semesterId: props.semesterId });
@@ -43,5 +43,5 @@ async function load() {
     err.value = errorText(e);
   }
 }
-watch(() => [followUpReady.value, props.updated], load, { immediate: true });
+watch(() => [contestReady.value, props.updated], load, { immediate: true });
 </script>

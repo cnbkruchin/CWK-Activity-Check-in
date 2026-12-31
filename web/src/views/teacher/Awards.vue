@@ -32,13 +32,13 @@
 
     <!-- อนุมัติแล้ว -->
     <template v-else-if="tab === 'approved'">
-      <section v-if="awards.length && followUpReady" class="card row between">
+      <section v-if="awards.length && contestReady" class="card row between">
         <div>
           <strong>{{ board ? "ประกาศผลแล้ว" : "ยังไม่ประกาศผล" }}</strong>
           <div class="small muted">{{ board ? `ประกาศเมื่อ ${thaiDateTime(board.announcedAt)} โดย ${board.announcedByName} · อนุมัติหรือยกเลิกรางวัลเพิ่ม ประกาศปรับตามเอง` : "ผู้รับเห็นรางวัลของตนแล้ว กดประกาศเมื่อต้องการให้ทุกคนในโรงเรียนเห็นรายชื่อ" }}</div>
         </div>
         <div class="row">
-          <RouterLink class="btn sm" to="/t/certificate-register">ทะเบียนคุม</RouterLink>
+          <RouterLink v-if="certificates" class="btn sm" to="/t/certificate-register">ทะเบียนคุม</RouterLink>
           <button v-if="canManage" class="btn sm" :class="{ primary: !board }" type="button" :disabled="!!busy" @click="announce(!board)">{{ board ? "ยกเลิกการประกาศ" : "ประกาศผล" }}</button>
         </div>
       </section>
@@ -46,7 +46,7 @@
       <section v-for="g in approvedGroups" :key="g.kind" class="card">
         <div class="row between">
           <h2>{{ AWARD_LABEL[g.kind] }} <span class="muted">({{ g.list.length }})</span></h2>
-          <div class="row">
+          <div v-if="certificates" class="row">
             <button class="btn sm" type="button" :disabled="!!busy" @click="pdf(g.list, AWARD_LABEL[g.kind])">{{ busy === "pdf" ? "กำลังสร้างไฟล์…" : "เกียรติบัตรทั้งหมด (PDF)" }}</button>
             <button v-if="canManage" class="btn sm" type="button" :disabled="!!busy" @click="changeCertificate(g)">เปลี่ยนแบบ/วันที่มอบ</button>
           </div>
@@ -62,7 +62,7 @@
                 <td class="right">{{ scoreText(a.score) }}</td>
                 <td class="nowrap small">{{ thaiDate(a.date) }}</td>
                 <td class="right nowrap">
-                  <button class="btn sm" type="button" :disabled="!!busy" @click="pdf([a], a.name)">PDF</button>
+                  <button v-if="certificates" class="btn sm" type="button" :disabled="!!busy" @click="pdf([a], a.name)">PDF</button>
                   <button v-if="canManage" class="btn sm ghost remove" type="button" :disabled="!!busy" @click="revoke(a)">ยกเลิก</button>
                 </td>
               </tr>
@@ -70,7 +70,7 @@
           </table>
         </div>
       </section>
-      <p v-if="awards.length" class="small muted">ผู้รับรางวัลดาวน์โหลดเกียรติบัตรของตนได้จากหน้าหลักในแอป · รางวัลห้องเรียนดาวน์โหลดได้ทุกคนในห้อง</p>
+      <p v-if="awards.length && certificates" class="small muted">ผู้รับรางวัลดาวน์โหลดเกียรติบัตรของตนได้จากหน้าหลักในแอป · รางวัลห้องเรียนดาวน์โหลดได้ทุกคนในห้อง</p>
     </template>
 
     <!-- คะแนนและการเสนอชื่อ -->
@@ -132,7 +132,8 @@ import { db } from "../../firebase";
 import BackendNotice from "../../components/BackendNotice.vue";
 import AwardRules from "../../components/AwardRules.vue";
 import { AWARD_LABEL, awardId, awardNote, awardSheets, certOrder, groupLabel, groupOf, KIND_LABEL, KIND_UNIT, KINDS, METRIC_HINT, oldRuleKinds, OUT_LABEL, overQuota, PROPOSAL_CLASS, PROPOSAL_LABEL, proposalStates, rankOf, rowNote, rulesOf, SCOPE_LABEL, scoreText, usedMetrics } from "../../lib/awards";
-import { awardsReady, downloadAwards, followUpReady, semesterAwards } from "../../lib/awardFiles";
+import { moduleOn } from "../../lib/modules";
+import { awardsReady, downloadAwards, contestReady, semesterAwards } from "../../lib/awardFiles";
 import { isAwardTemplate } from "../../lib/certificate";
 import { loadTemplates } from "../../lib/paperAssets";
 import { call, errorText } from "../../lib/api";
@@ -171,7 +172,7 @@ const scope = computed(() => rules.value.quota[tab.value]?.scope);
 const allRows = computed(() => ({ room: rooms.value?.rows ?? [], student: students.value ?? [], advisor: teachers.value?.advisor ?? [], organizer: teachers.value?.organizer ?? [] }));
 const rows = computed(() => (allRows.value[tab.value] ?? []).filter((r) => !grade.value || tab.value === "organizer" || r.grade === Number(grade.value)));
 const metrics = computed(() => (KIND_LABEL[tab.value] ? usedMetrics(rules.value, tab.value) : []));
-const oldKinds = computed(() => (followUpReady.value ? oldRuleKinds(saved.value) : []));
+const oldKinds = computed(() => (contestReady.value ? oldRuleKinds(saved.value) : []));
 const opinionOf = (r) => (tab.value === "student" ? opinions.value.get(r.id) : undefined);
 /** อนุมัติรางวัลให้ตนเองไม่ได้ (เซิร์ฟเวอร์ตรวจซ้ำ) */
 const isSelf = (r) => (tab.value === "advisor" || tab.value === "organizer") && r.id === state.claims.tid;
@@ -250,13 +251,17 @@ const refresh = () => run("refresh", async () => {
   return "คิดคะแนนใหม่แล้ว";
 });
 
+/** ปิดโมดูลเกียรติบัตร: อนุมัติรางวัลได้ตามปกติ ออกเกียรติบัตรได้เมื่อเปิดอีกครั้ง */
+const certificates = computed(() => moduleOn("certificates"));
 /** ช่องเลือกแบบเกียรติบัตรและวันที่มอบ */
 async function certificateFields(current = {}) {
+  const date = { key: "date", label: "วันที่มอบ", type: "date", value: current.date ?? dateKey(), validate: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? "" : "กรุณาเลือกวันที่มอบ") };
+  if (!certificates.value) return [date];
   const templates = (await loadTemplates()).filter(isAwardTemplate);
   const known = templates.some((t) => t.id === current.templateId);
   return [
     { key: "templateId", label: "แบบเกียรติบัตร", value: known ? current.templateId : current.date ? "" : (templates[0]?.id ?? ""), options: [...templates.map((t) => ({ value: t.id, label: t.name })), { value: "", label: "แบบรางวัลมาตรฐานของระบบ" }], hint: "ออกแบบเองได้ที่หน้า “ออกแบบเกียรติบัตร” ปุ่ม “+ แบบรางวัล”" },
-    { key: "date", label: "วันที่มอบ", type: "date", value: current.date ?? dateKey(), validate: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? "" : "กรุณาเลือกวันที่มอบ") },
+    date,
   ];
 }
 

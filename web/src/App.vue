@@ -42,7 +42,7 @@ import AppIcon from "./components/AppIcon.vue";
 import AppShell from "./components/AppShell.vue";
 import DialogHost from "./components/DialogHost.vue";
 import { signOut, state } from "./lib/state";
-import { homePath, pageGroup } from "./router";
+import { closedModule, homePath, pageGroup } from "./router";
 import { toast, toasts } from "./lib/toast";
 import { applyUpdate, nextVersion, updateReady } from "./lib/updates";
 import { justUpdated, RELEASE, rememberVersion } from "./lib/version";
@@ -91,6 +91,15 @@ watch(
   () => {
     const to = router.currentRoute.value;
     if (state.group && to.meta.roles && !pageGroup(to)) router.replace(homePath());
+  },
+);
+
+// ผู้ดูแลระบบปิดโมดูลของหน้าที่เปิดอยู่
+watch(
+  () => state.publicSettings.modules,
+  () => {
+    const to = router.currentRoute.value;
+    if (state.group && to.meta.roles && closedModule(to)) router.replace(homePath());
   },
 );
 

@@ -4,6 +4,7 @@ import type { SemesterDoc } from "./results";
 import { classLabel } from "./validate";
 import { dateKey, dayRange, round2, weekKey } from "./time";
 import { rebuildAwardScores } from "./awardScores";
+import { moduleOn } from "./modules";
 
 export interface ClassCell {
   /** จำนวนที่คาดว่าจะเข้าร่วม */
@@ -138,7 +139,7 @@ export async function rebuildSemesterSummary(semesterId: string): Promise<void> 
     updatedAt: FieldValue.serverTimestamp(),
   });
   // คะแนนการประกวดของปีที่ผ่านไปแล้วคงตามวันปิดภาค (ห้องที่ปรึกษาและสถานะนักเรียนเปลี่ยนไปหมดแล้ว)
-  if (!sem.frozen) await rebuildAwardScores(semesterId, sem, results, held);
+  if (!sem.frozen && (await moduleOn("contest"))) await rebuildAwardScores(semesterId, sem, results, held);
 }
 
 /** สรุปกิจกรรมประจำวัน summaries/day_{YYYY-MM-DD} */

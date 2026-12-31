@@ -20,7 +20,7 @@
     <p v-if="summary" class="small muted asof">ผลการประเมินและอัตราเข้าร่วม ณ {{ thaiDateTime(summary.updatedAt) }}</p>
     <p v-else-if="!loading" class="small muted asof">ยังไม่มีผลสรุปของภาคเรียนนี้ ระบบสรุปให้ทุกคืนและเมื่อปิดกิจกรรม</p>
 
-    <RouterLink v-if="register" class="card register" to="/t/registration">
+    <RouterLink v-if="register && moduleOn('face')" class="card register" to="/t/registration">
       <span class="row between">
         <strong>การลงทะเบียนใบหน้า</strong>
         <span class="small">ลงทะเบียนแล้ว <b>{{ register.registered.toLocaleString("th-TH") }}</b> / {{ register.total.toLocaleString("th-TH") }} คน<template v-if="register.registeredPercent != null"> ({{ register.registeredPercent }}%)</template></span>
@@ -28,7 +28,7 @@
       <RegisterMeter :totals="register" legend />
     </RouterLink>
 
-    <SetupList v-if="canManage && !loading" title="เตรียมงานกิจกรรมให้พร้อม" name="affairs" :load="setupItems" />
+    <SetupList v-if="canManage && !loading" :key="`${moduleOn('face')}${moduleOn('certificates')}`" title="เตรียมงานกิจกรรมให้พร้อม" name="affairs" :load="setupItems" />
 
     <div class="cols">
       <WorkList v-if="canManage" title="งานรอดำเนินการ" :items="todo" :loading="loadingTodo" />
@@ -60,6 +60,7 @@ import { fmtNum, thaiDateTime, thaiWeekday } from "../../lib/time";
 import { activeSemester } from "../../lib/semester";
 import { activitiesToday, loadClasses, semesterSummary } from "../../lib/data";
 import { declinedOf, regTotals } from "../../lib/registration";
+import { moduleOn } from "../../lib/modules";
 import { countOf, refreshWork, work } from "../../lib/work";
 import { toast } from "../../lib/toast";
 import { errorText } from "../../lib/api";
@@ -106,21 +107,21 @@ const watchRooms = computed(() =>
 );
 
 const todo = computed(() => [
-  { label: "ครูขอจัดกิจกรรม", icon: "calendar", to: "/t/approvals?tab=requests", count: work.requests ?? 0, note: "ตรวจคำขอแล้วเปิดระบบให้" },
-  { label: "คำร้องรอพิจารณา", icon: "inbox", to: "/t/approvals?tab=appeals", count: work.appeals ?? 0 },
-  { label: "ใบลารอพิจารณา", icon: "letter", to: "/t/approvals?tab=leaves", count: work.leaves ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
-  { label: "ใบหน้ารออนุมัติ", icon: "face", to: "/t/classes?show=pending", count: faces.value ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
+  { module: "requests", label: "ครูขอจัดกิจกรรม", icon: "calendar", to: "/t/approvals?tab=requests", count: work.requests ?? 0, note: "ตรวจคำขอแล้วเปิดระบบให้" },
+  { module: "leaves", label: "คำร้องรอพิจารณา", icon: "inbox", to: "/t/approvals?tab=appeals", count: work.appeals ?? 0 },
+  { module: "leaves", label: "ใบลารอพิจารณา", icon: "letter", to: "/t/approvals?tab=leaves", count: work.leaves ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
+  { module: "face", label: "ใบหน้ารออนุมัติ", icon: "face", to: "/t/classes?show=pending", count: faces.value ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
   { label: "คำขอย้ายเครื่อง", icon: "device", to: "/t/classes?show=pending", count: devices.value ?? 0, note: "ครูที่ปรึกษาพิจารณาได้เช่นกัน" },
-]);
+].filter((x) => moduleOn(x.module)));
 
 /** รายการที่ฝ่ายกิจการฯ ตั้งครั้งเดียว */
 async function setupItems() {
   const [letter, template] = await Promise.all([getDoc(doc(db, "settings/consentLetter")), getDocs(query(collection(db, "certificateTemplates"), limit(1)))]);
   return [
     { label: "ภาคเรียนที่เปิดใช้งาน", note: "กำหนดวันและเกณฑ์ชั่วโมงก่อนสร้างกิจกรรม", to: "/t/semesters", done: !!semester.value },
-    { label: "หนังสือขออนุญาตผู้ปกครอง", note: "อัปโหลดตราครุฑ และกรอกชื่อผู้ลงนาม", to: "/t/consent-letter", done: !!letter.get("garuda") && !!letter.get("signerName") },
-    { label: "แบบเกียรติบัตร", note: "เลือกหรืออัปโหลดภาพฟอร์มแล้วบันทึก", to: "/t/certificates", done: !template.empty },
-  ];
+    { module: "face", label: "หนังสือขออนุญาตผู้ปกครอง", note: "อัปโหลดตราครุฑ และกรอกชื่อผู้ลงนาม", to: "/t/consent-letter", done: !!letter.get("garuda") && !!letter.get("signerName") },
+    { module: "certificates", label: "แบบเกียรติบัตร", note: "เลือกหรืออัปโหลดภาพฟอร์มแล้วบันทึก", to: "/t/certificates", done: !template.empty },
+  ].filter((x) => moduleOn(x.module));
 }
 
 /** ยอดการลงทะเบียนใบหน้า นับที่เซิร์ฟเวอร์ ไม่โหลดรายชื่อทั้งโรงเรียน */
@@ -151,7 +152,7 @@ function loadTodo() {
 watch(canManage, (v) => v && loadTodo(), { immediate: true });
 
 onMounted(async () => {
-  loadRegister();
+  if (moduleOn("face")) loadRegister();
   activitiesToday().then(
     (list) => (today.value = list),
     (e) => {

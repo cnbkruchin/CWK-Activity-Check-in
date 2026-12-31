@@ -128,6 +128,14 @@ export interface ActivityInput {
   /** ส่งรายงานผลการจัดกิจกรรมแล้ว */
   reported?: boolean;
 }
+/** ช่วงที่มีการประเมิน การเช็กอินของครูที่ปรึกษา และรายงาน: เริ่มเมื่อ since เว้นช่วงที่ปิดโมดูลนี้ (gaps) */
+export interface Tracking {
+  since: number;
+  gaps: { from: number; to: number }[];
+}
+/** กิจกรรมที่จบก่อนเริ่มใช้ หรือช่วงประเมินทับกับช่วงที่ปิดโมดูล ไม่มีใครทำได้ครบ จึงไม่นำมาหักคะแนน */
+export const isTracked = (end: number, t: Tracking): boolean => end > t.since && !t.gaps.some((g) => end < g.to && end + RATE_DAYS * 86_400_000 > g.from);
+
 export interface TeacherInput {
   id: string;
   name: string;

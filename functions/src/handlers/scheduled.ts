@@ -9,6 +9,7 @@ import { canAutoClose } from "../lib/activityEdit";
 import { finalizeActivity } from "../lib/finalize";
 import { activeSemesterId, recomputeResults } from "../lib/results";
 import { rebuildDaySummary, rebuildSemesterSummary } from "../lib/summaries";
+import { moduleOn } from "../lib/modules";
 import { healLive } from "../lib/roomLive";
 import { backfillRegister } from "../lib/certRegister";
 import { isVerifyUid, VERIFY_DAYS } from "../lib/mailUser";
@@ -35,7 +36,7 @@ export const autoCloseActivities = onSchedule(
         logger.error("ปิดกิจกรรมอัตโนมัติไม่สำเร็จ", { id: d.id, error: String(e) });
       }
     }
-    await healLive();
+    if (await moduleOn("contest")) await healLive();
     await rebuildDaySummary();
   },
 );

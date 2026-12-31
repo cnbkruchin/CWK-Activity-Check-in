@@ -43,17 +43,17 @@
         <div class="kpi"><div class="v">{{ stats.onTime }} / {{ stats.late }}</div><div class="l">ตรงเวลา / สาย</div></div>
         <div class="kpi"><div class="v">{{ stats.out }}</div><div class="l">เช็กเอาต์แล้ว</div></div>
         <div class="kpi"><div class="v">{{ Math.max(0, (students.length || a.targetCount || 0) - stats.in) }}</div><div class="l">ยังไม่มา</div></div>
-        <div class="kpi"><div class="v">{{ stats.kiosk }}</div><div class="l">ผ่าน iPad</div></div>
+        <div v-if="stats.kiosk || moduleOn('kiosk')" class="kpi"><div class="v">{{ stats.kiosk }}</div><div class="l">ผ่าน iPad</div></div>
       </div>
 
       <section v-if="canManage && a.status === 'published'" class="card">
         <h2>เครื่องมือหน้างาน</h2>
         <div class="row">
-          <RouterLink v-if="a.modes.includes('A') && !over" class="btn primary" :to="`/t/activities/${id}/qr`">🖥 เปิดจอ QR หมุน</RouterLink>
-          <RouterLink v-if="a.modes.includes('C') && !over" class="btn" :to="`/t/activities/${id}/scan`">📷 สแกนบัตรนักเรียน (C)</RouterLink>
+          <RouterLink v-if="modes.includes('A') && !over" class="btn primary" :to="`/t/activities/${id}/qr`">🖥 เปิดจอ QR หมุน</RouterLink>
+          <RouterLink v-if="modes.includes('C') && !over" class="btn" :to="`/t/activities/${id}/scan`">📷 สแกนบัตรนักเรียน (C)</RouterLink>
           <button class="btn" type="button" @click="showManual = !showManual">✍️ เช็กอินแทน</button>
           <button class="btn" type="button" @click="extend">⏱ ขยายเวลา</button>
-          <button v-if="a.modes.includes('D')" class="btn" type="button" @click="showPin">🔑 PIN สำหรับ iPad</button>
+          <button v-if="modes.includes('D')" class="btn" type="button" @click="showPin">🔑 PIN สำหรับ iPad</button>
           <label class="btn">📷 ส่งภาพกิจกรรม<input type="file" accept="image/*" multiple hidden @change="uploadActivityPhotos(id, $event.target)" /></label>
           <button class="btn danger" type="button" @click="setStatus('close')">ปิดกิจกรรม</button>
         </div>
@@ -73,7 +73,7 @@
         </form>
       </section>
 
-      <section v-if="a.modes.includes('D')" class="card">
+      <section v-if="modes.includes('D')" class="card">
         <div class="row between">
           <h2>iPad ส่วนกลาง</h2>
           <span class="small">{{ a.kioskPlan?.message }}</span>
@@ -125,7 +125,7 @@
       <template v-if="a.status === 'published' || a.status === 'closed'">
         <ActivityAdvisors v-if="followUpReady" :activity="a" :can-manage="!!canManage" />
         <ActivityReport :activity="a" :can-manage="!!canManage" :can-rate="!!canManage || hasRole('executive')" :per-class="perClass" />
-        <ActivityMerits v-if="followUpReady && canManage" :activity-id="id" :students="students" :att="att" />
+        <ActivityMerits v-if="contestReady && moduleOn('merit') && canManage" :activity-id="id" :students="students" :att="att" />
       </template>
 
       <section v-if="rejections.length" class="card">
@@ -188,7 +188,8 @@ import { fmtNum, serverNow, thaiDateTime, thaiTime, thaiWeekday, toMs } from "..
 import { windowTimes } from "../../lib/windows";
 import { isEnded } from "../../lib/activityForm";
 import { cancelActivity, clearAttendance, deleteActivity, reopenActivity, uploadActivityPhotos, windowOver } from "../../lib/activityActions";
-import { followUpReady } from "../../lib/awardFiles";
+import { contestReady, followUpReady } from "../../lib/awardFiles";
+import { modesOf, moduleOn } from "../../lib/modules";
 import { alertBox, askForm, askReason, confirmBox, reasonField } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
 import ActivityAdvisors from "../../components/ActivityAdvisors.vue";
@@ -215,6 +216,8 @@ const busy = ref(false);
 const now = ref(serverNow());
 const unsubs = [];
 
+/** รูปแบบเช็กอินที่ใช้ได้จริง (โมดูลที่ปิดใช้ครูสแกนบัตรแทน) */
+const modes = computed(() => modesOf(a.value));
 const isAffairs = computed(() => hasRole("affairs"));
 const over = computed(() => !!a.value && windowOver(a.value, now.value));
 

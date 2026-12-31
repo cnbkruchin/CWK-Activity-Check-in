@@ -3,9 +3,11 @@ import { db, FieldValue } from "./firebase";
 import type { ActivityDoc } from "./activity";
 import type { StudentDoc, TeacherDoc } from "./ctx";
 import type { SemesterDoc } from "./results";
-import { awardRulesOf, computeAwardScores, rankRooms, type ActivityInput, type AwardKind, type AwardRules, type CareInput, type RegisterInput, type ResultInput, type RoomRow } from "./awards";
+import { awardRulesOf, computeAwardScores, isTracked, rankRooms, type ActivityInput, type AwardKind, type AwardRules, type CareInput, type RegisterInput, type ResultInput, type RoomRow, type Tracking } from "./awards";
 import { careOf, type CareRequest } from "./care";
 import { classLabel } from "./validate";
+import { isOn } from "./modules";
+import { getSettings } from "./settings";
 import { dayRange, toMs } from "./time";
 
 export const GRADES = [1, 2, 3, 4, 5, 6] as const;
@@ -24,13 +26,15 @@ export type StoredRoom = RoomRow & { prevRank: number | null };
  * เวลาที่เริ่มมีการประเมินกิจกรรม การเช็กอินของครูที่ปรึกษา และรายงานผลในระบบ (บันทึกครั้งแรกที่คิดคะแนนหลังอัปเดตเป็น 1.14.0)
  * กิจกรรมที่จบไปก่อนหน้านั้นไม่มีใครทำ 3 อย่างนี้ได้ จึงไม่นำมาหักคะแนน
  */
-async function trackedSince(): Promise<number> {
-  const ref = db.doc("counters/contest");
-  const since = (await ref.get()).get("since") as number | undefined;
-  if (since !== undefined) return since;
-  const now = Date.now();
-  await ref.create({ since: now }).catch(() => undefined); // คำนวณพร้อมกันสองงาน ใช้เวลาแรกที่บันทึก
-  return ((await ref.get()).get("since") as number | undefined) ?? now;
+export const TRACKING = db.doc("counters/contest");
+async function trackedSince(): Promise<Tracking & { since: number }> {
+  let doc = await TRACKING.get();
+  if (doc.get("since") === undefined) {
+    await TRACKING.set({ since: Date.now() }, { merge: true });
+    doc = await TRACKING.get();
+  }
+  const paused = doc.get("pausedAt") as number | undefined;
+  return { since: doc.get("since") as number, gaps: [...((doc.get("gaps") as Tracking["gaps"] | undefined) ?? []), ...(paused ? [{ from: paused, to: Infinity }] : [])] };
 }
 
 const msOrNull = (v: unknown): number | null => (v ? toMs(v) : null);
@@ -83,14 +87,16 @@ export async function rebuildAwardScores(
 ): Promise<void> {
   const finalized = sem.status === "closed";
   const perActivity = async (col: string) => (held.length ? db.getAll(...held.map(({ doc }) => db.doc(`${col}/${doc.id}`))) : []);
-  const [rules, teacherSnap, students, ratings, presence, since] = await Promise.all([
+  const [rules, teacherSnap, students, ratings, presence, tracking, settings] = await Promise.all([
     loadAwardRules(),
     db.collection("teachers").where("active", "==", true).get(),
     currentStudents(),
     perActivity("ratingSums"),
     perActivity("advisorPresence"),
     trackedSince(),
+    getSettings(),
   ]);
+  const faces = isOn(settings, "face"); // ปิดโมดูลใบหน้า: ไม่นำการลงทะเบียนและการอนุมัติใบหน้ามาคิดคะแนนครูที่ปรึกษา
   const activities = held.map(({ doc, totals }, i): ActivityInput => {
     const a = doc.data() as ActivityDoc;
     const rating = ratings[i].exists ? { n: ratings[i].get("n") as number, sum: ratings[i].get("sum") as number } : undefined;
@@ -103,7 +109,7 @@ export async function rebuildAwardScores(
       photos: a.photos?.length ?? 0,
       totals,
       rating,
-      tracked: (a.windowEnd ?? a.end).toMillis() > since,
+      tracked: isTracked((a.windowEnd ?? a.end).toMillis(), tracking),
       present: Object.keys((presence[i].get("people") as Record<string, unknown> | undefined) ?? {}),
       reported: !!a.reportedAt,
     };
@@ -112,13 +118,13 @@ export async function rebuildAwardScores(
     const t = d.data() as TeacherDoc;
     return { id: d.id, name: t.name, position: t.position ?? "", department: t.department ?? "", homeroomClasses: t.homeroomClasses ?? [] };
   });
-  const care = await careOfSemester(semesterId, sem, students.faces, teachers);
+  const care = await careOfSemester(semesterId, sem, faces ? students.faces : [], teachers);
   // ระหว่างภาค: ไม่นำผลของนักเรียนที่ย้ายออกมาจัดอันดับ · ปิดภาคแล้วใช้รายชื่อ ณ วันปิด (รวมคนที่จบการศึกษาไปแล้ว)
   const rows = results.docs.filter((d) => finalized || students.ids.has(d.get("studentId") as string));
-  const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: students.register, care, rules });
+  const scores = computeAwardScores({ results: rows.map((d) => ({ activities: [], points: 0, ...d.data() }) as unknown as ResultInput), activities, teachers, register: faces ? students.register : {}, care, rules });
 
   const counted = activities.filter((a) => a.closed && !a.isRemedial).map((a) => a.id).sort();
-  const base = { semesterId, finalized, rules, activities: counted.length, trackedSince: since, updatedAt: FieldValue.serverTimestamp() };
+  const base = { semesterId, finalized, rules, activities: counted.length, trackedSince: tracking.since, updatedAt: FieldValue.serverTimestamp() };
   const roomRef = db.doc(`awardScores/${scoreDocId(semesterId, "room")}`);
   const old = await roomRef.get();
   const before = new Map(((old.get("rows") as StoredRoom[] | undefined) ?? []).map((r) => [r.id, r]));

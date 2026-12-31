@@ -219,6 +219,22 @@ describe("ใบลา", () => {
     await assertFails(deleteDoc(doc(db, "leaves/l-approved")));
     await assertSucceeds(deleteDoc(doc(db, "leaves/l-mine")));
   });
+  it("ปิดโมดูลใบลาและคำร้อง: ยื่นใหม่ไม่ได้ แต่ลบใบที่รออยู่และอ่านของเดิมได้ · เปิดโมดูลอื่นไม่เกี่ยวกัน", async () => {
+    const db = as("stu_10001", STUDENT);
+    const appeal = { studentId: "10001", studentName: "ด.ช.ทดสอบ หนึ่ง", classId: "m1-1", activityId: "act1", activityName: "อบรมคุณธรรม", semesterId: "2569-2", type: "missing_checkin", detail: "เช็กอินแล้วไม่ขึ้น", evidencePath: null, status: "pending", createdAt: serverTimestamp() };
+    const save = (modules) => env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "settings/public"), { schoolName: "โรงเรียนทดสอบ", ...(modules ? { modules } : {}) }));
+    await save(null); // ตั้งค่าไว้ก่อนมีโมดูล
+    await assertSucceeds(setDoc(doc(db, "leaves/m1"), leave()));
+    await save({ kiosk: false });
+    await assertSucceeds(setDoc(doc(db, "appeals/m1"), appeal));
+    await save({ leaves: false });
+    await assertFails(setDoc(doc(db, "leaves/m2"), leave()));
+    await assertFails(setDoc(doc(db, "appeals/m2"), appeal));
+    await assertSucceeds(getDoc(doc(db, "leaves/l-approved")));
+    await assertSucceeds(deleteDoc(doc(db, "leaves/m1")));
+    await save({ leaves: true });
+    await assertSucceeds(setDoc(doc(db, "leaves/m2"), leave()));
+  });
   it("ครูที่ปรึกษาเห็นเฉพาะใบลาของห้องตนเอง ฝ่ายกิจการฯ เห็นทุกห้อง", async () => {
     await assertSucceeds(getDoc(doc(as("t-home-uid", HOMEROOM), "leaves/l-mine")));
     await assertFails(getDoc(doc(as("t-home-uid", HOMEROOM), "leaves/l-other")));

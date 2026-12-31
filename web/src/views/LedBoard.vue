@@ -141,6 +141,7 @@ import { activeSemester } from "../lib/semester";
 import { state } from "../lib/state";
 import { scoreText } from "../lib/awards";
 import { useRoomBoard } from "../lib/liveBoard";
+import { moduleOn } from "../lib/modules";
 import { gradeStats, kpis, pct, statusColors, statusLabels } from "../lib/insights";
 import { dateKey, hm, serverNow, thaiDate, thaiWeekday, toMs } from "../lib/time";
 
@@ -173,6 +174,7 @@ const grades = computed(() => gradeStats(summary.value));
 const { board: liveBoard } = useRoomBoard(() => semester.value?.id);
 const board = computed(() => liveBoard.value ?? { rows: [], running: [] });
 const race = computed(() => {
+  if (!moduleOn("contest")) return [];
   const grades = [...new Set(board.value.rows.map((r) => r.grade))].sort();
   const top = grades.length > 3 ? 3 : 6;
   return grades.map((grade) => ({ grade, rows: board.value.rows.filter((r) => r.grade === grade && r.gradeRank).slice(0, top) })).filter((g) => g.rows.length);

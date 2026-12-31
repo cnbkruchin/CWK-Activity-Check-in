@@ -7,7 +7,8 @@
 
     <!-- รายงานประจำวัน -->
     <section v-if="tab === 'daily'" class="card stack">
-      <p class="small muted">ระบบสร้าง PDF สรุปการเข้าร่วมประจำวันอัตโนมัติเวลา 17:00 น. ทุกวัน</p>
+      <p v-if="!moduleOn('dailyReport')" class="small muted">ปิดการสร้างรายงานอัตโนมัติอยู่ เลือกวันที่แล้วกดสร้างได้</p>
+      <p v-else class="small muted">ระบบสร้าง PDF สรุปการเข้าร่วมประจำวันอัตโนมัติเวลา 17:00 น. ทุกวัน</p>
       <div v-if="canRunDaily" class="row">
         <input v-model="dailyDate" type="date" style="max-width: 200px" />
         <button class="btn" type="button" :disabled="busy" @click="runDaily">สร้างรายงานวันนี้/วันที่เลือก</button>
@@ -89,6 +90,7 @@ import { useRoute } from "vue-router";
 import { db } from "../../firebase";
 import { storage } from "../../lib/storage";
 import CertificateIssue from "../../components/CertificateIssue.vue";
+import { moduleOn } from "../../lib/modules";
 import { hasRole, myClasses, ownsActivity } from "../../lib/state";
 import { call, errorText } from "../../lib/api";
 import { allSemesters } from "../../lib/semester";
@@ -106,8 +108,8 @@ const isOwner = computed(() => hasRole("activity_owner"));
 /** รายงานตามหน้าที่: ผู้รับผิดชอบกิจกรรม = รายกิจกรรมของตน · ครูที่ปรึกษา = ห้องของตน · ที่เหลือ = ทั้งโรงเรียน */
 const tabs = computed(() => {
   if (isOwner.value) return { activity: TABS.activity };
-  const { summary, ...rest } = TABS;
-  return isSchoolWide.value ? { ...rest, summary } : rest;
+  const { summary, cert, ...rest } = TABS;
+  return { ...rest, ...(isSchoolWide.value ? { summary } : {}), ...(moduleOn("certificates") ? { cert } : {}) };
 });
 const canRunDaily = computed(() => hasRole("affairs", "executive"));
 const semesters = ref([]);
@@ -248,6 +250,7 @@ watch(semesterId, () => {
   classesOf(semester.value).then((l) => (classes.value = l), () => undefined);
 });
 watch(tab, (t) => t === "daily" && loadDays());
+watch(tabs, (t) => tab.value in t || (tab.value = "activity"));
 watch([tab, semesterId, classId], () => tab.value === "cert" && semesterId.value && loadPassers());
 onMounted(async () => {
   semesters.value = await allSemesters();

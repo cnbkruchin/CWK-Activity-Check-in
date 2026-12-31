@@ -3,7 +3,7 @@
     <div class="row between">
       <h2>รายงานผลการจัดกิจกรรม</h2>
       <span class="row">
-        <span class="badge" :class="sent ? 'ok' : ended ? 'warn' : ''">{{ sent ? "ส่งรายงานแล้ว" : ended ? "ยังไม่ส่งรายงาน" : "ส่งได้หลังกิจกรรมจบ" }}</span>
+        <span v-if="ready" class="badge" :class="sent ? 'ok' : ended ? 'warn' : ''">{{ sent ? "ส่งรายงานแล้ว" : ended ? "ยังไม่ส่งรายงาน" : "ส่งได้หลังกิจกรรมจบ" }}</span>
         <span class="badge" :class="activity.photos?.length ? 'ok' : ended ? 'warn' : ''">{{ activity.photos?.length ? `ภาพ ${activity.photos.length} ภาพ` : "ยังไม่มีภาพ" }}</span>
       </span>
     </div>

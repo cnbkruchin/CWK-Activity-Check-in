@@ -79,6 +79,7 @@ import { hasRole, myClasses, state } from "../lib/state";
 import { GROUPS, groupsOf, mobileTabs, navSections } from "../lib/groups";
 import { classLabel, studentClassText } from "../lib/labels";
 import { myDoc, myEmail, myKind } from "../lib/email";
+import { moduleOn } from "../lib/modules";
 import { refreshWork, work } from "../lib/work";
 
 defineEmits(["logout"]);
@@ -98,7 +99,7 @@ function openSwitch() {
   open.value = true;
 }
 const logo = computed(() => state.publicSettings.logoUrl || `${import.meta.env.BASE_URL}icons/icon-192.png`);
-const sections = computed(() => navSections(state.group, { classes: myClasses(), classLabel }));
+const sections = computed(() => navSections(state.group, { classes: myClasses(), classLabel, modules: state.publicSettings.modules }));
 const tabs = computed(() => mobileTabs(state.group, sections.value));
 
 const displayName = computed(() => (state.kind === "student" ? state.student?.fullName : state.teacher?.name ?? state.user?.email) ?? "");
@@ -107,7 +108,7 @@ const accountPath = computed(() => (isStudent.value ? "/s/profile#email" : "/t/d
 
 const HOMES = Object.values(GROUPS).map((g) => g.home);
 const isActive = (n) => route.path === n.to || (!HOMES.includes(n.to) && route.path.startsWith(`${n.to}/`));
-const badge = (n) => (n.badge === "approvals" ? (work.requests ?? 0) + (work.appeals ?? 0) + (work.leaves ?? 0) : 0);
+const badge = (n) => (n.badge === "approvals" ? (moduleOn("requests") ? (work.requests ?? 0) : 0) + (moduleOn("leaves") ? (work.appeals ?? 0) + (work.leaves ?? 0) : 0) : 0);
 
 // ตัวเลขงานค้างบนเมนู อัปเดตเมื่อเปลี่ยนหน้า (ไม่เกินนาทีละครั้ง)
 watch(

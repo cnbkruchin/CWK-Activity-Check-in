@@ -3,7 +3,7 @@
     <header class="page-head">
       <div>
         <h1>ดูแลระบบ</h1>
-        <p class="muted small">บัญชีผู้ใช้ iPad และการตั้งค่าระบบ · {{ thaiWeekday(Date.now()) }}</p>
+        <p class="muted small">บัญชีผู้ใช้ โมดูล และการตั้งค่าระบบ · {{ thaiWeekday(Date.now()) }}</p>
       </div>
       <div class="row">
         <RouterLink class="btn primary" to="/t/admin/students">นำเข้านักเรียน</RouterLink>
@@ -29,7 +29,7 @@
       </RouterLink>
     </div>
 
-    <SetupList v-if="!loading" title="ตั้งค่าระบบให้พร้อมใช้งาน" name="admin" :load="setupItems" />
+    <SetupList v-if="!loading" :key="`${moduleOn('kiosk')}`" title="ตั้งค่าระบบให้พร้อมใช้งาน" name="admin" :load="setupItems" />
 
     <div class="cols">
       <section class="card">
@@ -51,7 +51,7 @@
         <div v-if="!logs" class="skeleton" aria-label="กำลังโหลด"></div>
         <p v-else-if="!logs.length" class="muted">ยังไม่มีรายการ</p>
         <ul v-else class="logs">
-          <li v-for="l in logs" :key="l.id"><span><strong>{{ AUDIT_LABEL[l.action] ?? l.action }}</strong><small class="muted">{{ l.actorName }}</small></span><small class="muted">{{ thaiDateTime(l.at) }}</small></li>
+          <li v-for="l in logs" :key="l.id"><span><strong>{{ auditText(l) }}</strong><small class="muted">{{ l.actorName }}</small></span><small class="muted">{{ thaiDateTime(l.at) }}</small></li>
         </ul>
       </section>
     </div>
@@ -65,12 +65,14 @@ import { computed, onMounted, ref } from "vue";
 import { collection, getDocs, limit, orderBy, query } from "firebase/firestore";
 import { db } from "../../firebase";
 import { canSwitchTo, state } from "../../lib/state";
-import { AUDIT_LABEL } from "../../lib/audit";
+import { auditText } from "../../lib/audit";
 import { classLabel } from "../../lib/labels";
 import { GROUP_IDS, GROUPS } from "../../lib/groups";
 import { thaiDateTime, thaiWeekday } from "../../lib/time";
 import { loadClasses, loadTeachers } from "../../lib/data";
 import { store } from "../../lib/platform";
+import { MODULE_IDS } from "../../lib/moduleList";
+import { moduleOn } from "../../lib/modules";
 import { backendStatus } from "../../lib/semver";
 import { recheckBackend } from "../../lib/backend";
 import { RELEASE, serverVersion } from "../../lib/version";
@@ -98,8 +100,9 @@ const tiles = computed(() => [
   { label: "นักเรียน", value: studentCount.value.toLocaleString("th-TH"), note: `${classes.value.length} ห้อง`, to: "/t/admin/students" },
   { label: "บัญชีครู", value: active.value.length.toLocaleString("th-TH"), note: `ปิดใช้งาน ${teachers.value.length - active.value.length}`, to: "/t/admin/teachers" },
   { label: "ห้องที่ไม่มีครูที่ปรึกษา", value: noAdvisor.value.length, note: noAdvisor.value.length ? "ต้องกำหนดครู" : "ครบทุกห้อง", bad: noAdvisor.value.length > 0, to: "/t/admin/teachers?tab=advisors" },
-  { label: "iPad ที่จับคู่แล้ว", value: paired.value, note: `ใช้ได้สูงสุด ${state.settings?.maxKiosks ?? 10} เครื่อง`, to: "/t/admin/kiosks" },
-]);
+  { module: "kiosk", label: "iPad ที่จับคู่แล้ว", value: paired.value, note: `ใช้ได้สูงสุด ${state.settings?.maxKiosks ?? 10} เครื่อง`, to: "/t/admin/kiosks" },
+  { label: "โมดูลที่เปิดใช้", value: MODULE_IDS.filter(moduleOn).length, note: `จากทั้งหมด ${MODULE_IDS.length}`, to: "/t/admin/modules" },
+].filter((x) => moduleOn(x.module)));
 
 /** รายการที่ผู้ดูแลระบบตั้งครั้งเดียว (ภาคเรียน หนังสือ และเกียรติบัตรอยู่ที่หน้าหลักของฝ่ายกิจการฯ) */
 async function setupItems() {
@@ -109,8 +112,8 @@ async function setupItems() {
     { label: "รายชื่อนักเรียน", note: "นำเข้าจาก Excel หรือ CSV", to: "/t/admin/students", done: studentCount.value > 0 },
     { label: "ครูที่ปรึกษาครบทุกห้อง", note: `ยังไม่มี ${rooms.length} ห้อง: ${rooms.slice(0, 6).map((c) => classLabel(c.id)).join(", ")}${rooms.length > 6 ? " …" : ""}`, to: "/t/admin/teachers?tab=advisors", done: !rooms.length },
     { label: "โลโก้โรงเรียน", note: "แสดงในแอป เกียรติบัตร และรายงาน", to: "/t/admin/settings", done: !!state.publicSettings.logoUrl },
-    { label: "iPad ส่วนกลาง", note: "จับคู่อย่างน้อย 1 เครื่อง หากใช้การเช็กอินด้วย iPad", to: "/t/admin/kiosks", done: paired.value > 0 },
-  ];
+    { module: "kiosk", label: "iPad ส่วนกลาง", note: "จับคู่อย่างน้อย 1 เครื่อง หากใช้การเช็กอินด้วย iPad", to: "/t/admin/kiosks", done: paired.value > 0 },
+  ].filter((x) => moduleOn(x.module));
 }
 
 // บัญชีที่เป็นผู้ดูแลระบบอย่างเดียวเคยเห็นเมนูงานกิจกรรมในกลุ่มนี้ จึงบอกว่าย้ายไปอยู่ที่ใด

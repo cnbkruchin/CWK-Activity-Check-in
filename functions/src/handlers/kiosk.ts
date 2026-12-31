@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { createPublicKey, pbkdf2Sync, randomBytes, randomInt, timingSafeEqual, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import { APP_URL, callOpts, QR_SECRET } from "../config";
 import { auth, db, FieldValue, Timestamp } from "../lib/firebase";
+import { isOn, requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { ctxOf, requireKiosk, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
@@ -73,6 +74,7 @@ async function assertKioskQuota(): Promise<void> {
 
 /** ฝ่ายกิจการฯ หรือผู้ดูแลระบบสร้างเครื่อง iPad ส่วนกลาง (ไม่เกิน settings.maxKiosks ซึ่งผู้ดูแลระบบกำหนด) */
 export const createKiosk = onCall(callOpts(), async (req) => {
+  await requireModule("kiosk");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
@@ -105,6 +107,7 @@ export const createKiosk = onCall(callOpts(), async (req) => {
  * - ตั้ง PIN ออกจากโหมด kiosk ใหม่ได้ (เว้นว่าง = ใช้ PIN เดิม)
  */
 export const newKioskPairingCode = onCall(callOpts(), async (req) => {
+  await requireModule("kiosk");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "affairs", "admin");
   const d = obj(req.data);
@@ -132,6 +135,7 @@ export const newKioskPairingCode = onCall(callOpts(), async (req) => {
 
 /** iPad สแกน QR จับคู่ครั้งเดียว → custom token (claim kiosk ที่ไม่ผูกกับผู้ใช้) */
 export const kioskPair = onCall(callOpts(), async (req) => {
+  await requireModule("kiosk");
   const d = obj(req.data);
   const code = str(d.code, "รหัสจับคู่", { pattern: /^[A-Z0-9]{8}$/ }).toUpperCase();
   const jwk = obj(d.publicKeyJwk);
@@ -220,6 +224,7 @@ export const revokeKiosk = onCall(callOpts(), async (req) => {
  * - ส่ง descriptor เฉพาะนักเรียนกลุ่มเป้าหมายที่ยินยอมและได้รับอนุมัติแล้ว (iPad เก็บแบบเข้ารหัสใน IndexedDB)
  */
 export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSeconds: 120 }), async (req) => {
+  await requireModule("kiosk");
   const ctx = ctxOf(req);
   const k = await requireKiosk(ctx);
   const d = obj(req.data);
@@ -268,7 +273,10 @@ export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSecond
       if (x.exists && x.get("status") === "active") students.push(x.data() as StudentDoc);
     });
   }
-  const approved = students.filter((s) => s.faceStatus === "approved").map((s) => s.studentId);
+  // ปิดโมดูลใบหน้า: ไม่ส่งข้อมูลใบหน้าลงเครื่อง ใช้บัตร QR อย่างเดียว
+  const settings = await getSettings();
+  const faces = isOn(settings, "face");
+  const approved = faces ? students.filter((s) => s.faceStatus === "approved").map((s) => s.studentId) : [];
   const profiles = new Map<string, string[]>();
   for (let i = 0; i < approved.length; i += 100) {
     const snaps = await db.getAll(...approved.slice(i, i + 100).map((x) => db.doc(`faceProfiles/${x}`)));
@@ -278,7 +286,6 @@ export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSecond
       }
     });
   }
-  const settings = await getSettings();
   await db.doc(`kiosks/${k.id}`).update({ "stats.activityId": activityId, "stats.openedAt": FieldValue.serverTimestamp() });
   return {
     activity: {
@@ -288,7 +295,7 @@ export const kioskOpenActivity = onCall(callOpts({ memory: "1GiB", timeoutSecond
       start: a.start.toMillis(),
       end: a.end.toMillis(),
       times: timesOf(a, settings),
-      kioskMethod: a.kioskMethod,
+      kioskMethod: faces ? a.kioskMethod : "qr",
       noPhones: a.noPhones,
     },
     serverNow: Date.now(),

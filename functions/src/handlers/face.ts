@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { callOpts } from "../config";
 import { bucket, db, FieldValue } from "../lib/firebase";
+import { requireModule } from "../lib/modules";
 import { fail } from "../lib/errors";
 import { canManageClass, ctxOf, requireStudent, requireTeacher, type StudentDoc } from "../lib/ctx";
 import { getSettings } from "../lib/settings";
@@ -29,6 +30,7 @@ export async function deleteFaceData(studentId: string): Promise<void> {
 
 /** บันทึกความยินยอมเก็บข้อมูลใบหน้า (นักเรียน + ยืนยันผู้ปกครองลงนามแล้ว) */
 export const submitConsent = onCall(callOpts(), async (req) => {
+  await requireModule("face");
   const ctx = ctxOf(req);
   const s = await requireStudent(ctx);
   const d = obj(req.data);
@@ -58,6 +60,7 @@ export const submitConsent = onCall(callOpts(), async (req) => {
 
 /** ลงทะเบียนใบหน้า 3 มุม (ตรง ซ้าย ขวา) + ภาพย่อ 1 ภาพ รอครูที่ปรึกษาอนุมัติ */
 export const enrollFace = onCall(callOpts({ memory: "512MiB" }), async (req) => {
+  await requireModule("face");
   const ctx = ctxOf(req);
   const s = await requireStudent(ctx);
   const settings = await getSettings();
@@ -114,6 +117,7 @@ export const enrollFace = onCall(callOpts({ memory: "512MiB" }), async (req) => 
 
 /** ครูที่ปรึกษาอนุมัติ/ไม่อนุมัติใบหน้า */
 export const reviewFace = onCall(callOpts(), async (req) => {
+  await requireModule("face");
   const ctx = ctxOf(req);
   const t = await requireTeacher(ctx, "homeroom", "affairs", "admin");
   const d = obj(req.data);

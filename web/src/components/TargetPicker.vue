@@ -5,7 +5,7 @@
       <span><strong>นักเรียนทุกคน (ทุกคนต้องเข้า)</strong><br /><span class="small muted">รวม {{ totalStudents }} คน และห้องที่นำเข้าภายหลังโดยอัตโนมัติ</span></span>
     </label>
 
-    <div v-if="groups" class="block">
+    <div v-if="groups && (groups.length || moduleOn('groups'))" class="block">
       <div class="row between">
         <h3>กลุ่มนักเรียนที่ตั้งไว้ล่วงหน้า</h3>
         <RouterLink v-if="canManageGroups" class="small" to="/t/groups">จัดการกลุ่ม →</RouterLink>
@@ -96,6 +96,7 @@
 import { computed, ref, watch } from "vue";
 import { studentsByIds, studentsOfClasses } from "../lib/data";
 import { classLabel } from "../lib/labels";
+import { moduleOn } from "../lib/modules";
 import { hasRole } from "../lib/state";
 import { cloneSpec, parseStudentIds } from "../lib/targets";
 import { toast } from "../lib/toast";
@@ -109,7 +110,7 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue"]);
 
 const spec = computed(() => cloneSpec(props.modelValue));
-const canManageGroups = computed(() => hasRole("affairs"));
+const canManageGroups = computed(() => hasRole("affairs") && moduleOn("groups"));
 const pickClass = ref("");
 const pickStudents = ref([]);
 const pickLoading = ref(false);

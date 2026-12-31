@@ -13,7 +13,7 @@ import {
   signOut as fbSignOut,
   updatePassword,
 } from "firebase/auth";
-import { doc, getDoc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { call, errorText } from "./api";
 import { deviceLabel, isIOS, isStandalone, platformName, store, uuid } from "./platform";
@@ -22,6 +22,15 @@ import { serverVersion } from "./version";
 import { toast } from "./toast";
 import { classLabel } from "./labels";
 import { activeRole, defaultGroup, GROUPS, groupsOf } from "./groups";
+
+const MODULES_KEY = "cwk.modules"; // สถานะโมดูลครั้งล่าสุด เมนูจึงถูกต้องตั้งแต่เปิดแอปและตอนไม่มีเน็ต
+function savedModules() {
+  try {
+    return JSON.parse(store.get(MODULES_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
 
 export const state = reactive({
   ready: false,
@@ -32,7 +41,7 @@ export const state = reactive({
   kind: null, // student | teacher | kiosk | unlinked
   student: null,
   teacher: null,
-  publicSettings: { schoolName: "โรงเรียนจุนวิทยาคม", schoolShortName: "", schoolAddress: "อำเภอจุน จังหวัดพะเยา", logoUrl: "", themeColor: "#5b2a86" },
+  publicSettings: { schoolName: "โรงเรียนจุนวิทยาคม", schoolShortName: "", schoolAddress: "อำเภอจุน จังหวัดพะเยา", logoUrl: "", themeColor: "#5b2a86", modules: savedModules() },
   settings: null,
   session: { status: "none", error: null, details: null },
   unlinkedEmail: null,
@@ -111,14 +120,17 @@ export const ownsActivity = (a) => !!a && !!state.claims.tid && (a.owner === sta
 /** ชื่อครูผู้รับผิดชอบทั้งหมดของกิจกรรม */
 export const ownerNamesOf = (a) => (a?.ownerNames?.length ? a.ownerNames.join(", ") : a?.ownerName ?? "");
 
-/** โหลดค่าที่เปิดเผยได้ (ชื่อโรงเรียน โลโก้ สีธีม) */
-async function loadPublicSettings() {
-  try {
-    const snap = await getDoc(doc(db, "settings/public"));
-    if (snap.exists()) Object.assign(state.publicSettings, snap.data());
-  } catch {
-    /* ใช้ค่าเริ่มต้น */
-  }
+/** ค่าที่เปิดเผยได้ (ชื่อโรงเรียน โลโก้ สีธีม โมดูลที่เปิดใช้) ฟังสด: ผู้ดูแลระบบเปิด/ปิดโมดูลแล้วทุกเครื่องเปลี่ยนตามทันที */
+function loadPublicSettings() {
+  onSnapshot(
+    doc(db, "settings/public"),
+    (snap) => {
+      if (!snap.exists()) return;
+      Object.assign(state.publicSettings, snap.data());
+      store.set(MODULES_KEY, JSON.stringify(state.publicSettings.modules ?? {}));
+    },
+    () => undefined, // ใช้ค่าเริ่มต้น
+  );
 }
 watch(
   () => state.publicSettings.themeColor,
